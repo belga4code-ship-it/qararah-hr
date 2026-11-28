@@ -3,6 +3,7 @@ import Image from "next/image";
 import type { ReactNode } from "react";
 import LogoutButton from "@/components/LogoutButton";
 import MobileWorkspaceNavigation from "@/components/MobileWorkspaceNavigation";
+import EmployeeQuickSearch from "@/components/EmployeeQuickSearch";
 import { createClient } from "@/lib/supabase/server";
 
 const navigation = [
@@ -23,7 +24,7 @@ const navigation = [
 const roleNames: Record<string, string> = { admin: "مدير النظام", hr: "مدير الموارد البشرية", branch_manager: "مدير الفرع", accountant: "محاسب", auditor: "مراجع الحسابات", employee: "موظف", yard_supervisor: "مسؤول ساحة" };
 type AccessProfile = { role?: string; user_roles?: string[] | null; additional_permissions?: string[] | null };
 
-export default async function EmployeeWorkspace({ children, userName, email, roleLabel, breadcrumb, initialAccessProfile }: { children: ReactNode; userName: string; email: string; roleLabel: string; breadcrumb: string; initialAccessProfile?: AccessProfile | null }) {
+export default async function EmployeeWorkspace({ children, userName, email, roleLabel, breadcrumb, initialAccessProfile, searchValue = "" }: { children: ReactNode; userName: string; email: string; roleLabel: string; breadcrumb: string; initialAccessProfile?: AccessProfile | null; searchValue?: string }) {
   let accessProfile: AccessProfile | null = initialAccessProfile ?? null;
   if (!initialAccessProfile) {
     const supabase = await createClient();
@@ -77,7 +78,7 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
       <div className="employee-sidebar-footer"><div className="employee-sidebar-user"><span className="employee-sidebar-avatar">{userName.trim().charAt(0) || "م"}</span><div><strong>{userName}</strong><small>{roleDisplay}</small></div></div><div className="employee-sidebar-status"><i />نظام الموارد البشرية</div><LogoutButton /></div>
     </aside>
     <section className="workspace employee-workspace">
-      <header className="topbar"><div className="breadcrumb"><Link href="/">نظام الموارد البشرية</Link><span>/</span>{breadcrumb}</div><div className="mobile-account-actions"><LogoutButton /></div><div className="profile"><div className="avatar">{userName.trim().charAt(0) || "م"}</div><div><strong>{userName}</strong><span>{roleDisplay} · {email}</span></div></div></header>
+      <header className="topbar"><div className="breadcrumb"><Link href="/">نظام الموارد البشرية</Link><span>/</span>{breadcrumb}</div>{canSee("/employees") && <EmployeeQuickSearch initialValue={searchValue} />}<div className="mobile-account-actions"><LogoutButton /></div><div className="profile"><div className="avatar">{userName.trim().charAt(0) || "م"}</div><div><strong>{userName}</strong><span>{roleDisplay} · {email}</span></div></div></header>
       {children}
     </section>
     <MobileWorkspaceNavigation items={mobileItems} roleLabel={roleLabel} breadcrumb={breadcrumb} />

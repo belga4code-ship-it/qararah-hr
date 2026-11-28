@@ -25,6 +25,7 @@ const groupFields: [string, string[]][] = [["البيانات الوظيفية",
 export default function EmployeeEditor({ employeeId, initialValues, canEdit, branches, departments, jobTitles }: { employeeId: string; initialValues: EditValues; canEdit: boolean; branches: Option[]; departments: Option[]; jobTitles: TitleOption[] }) {
   const [values, setValues] = useState<EditValues>(() => ({ ...initialValues, ...Object.fromEntries(Object.entries(initialValues).filter(([key]) => key !== "source_data").map(([key, value]) => [key, typeof value === "string" ? toWesternDigits(value) : value])), source_data: Object.fromEntries(Object.entries(initialValues.source_data).map(([key, value]) => [key, typeof value === "string" ? toWesternDigits(value) : value])) } as EditValues));
   const [saving, setSaving] = useState(false);
+  const [statusSaving, setStatusSaving] = useState(false);
   const [message, setMessage] = useState<{text:string;error:boolean}|null>(null);
   const set = (key: keyof EditValues, value: string) => setValues((current) => ({ ...current, [key]: toWesternDigits(value) }));
   const visibleTitles = useMemo(() => jobTitles.filter((item) => !values.department_name || !item.department_id || departments.find((d) => d.id === item.department_id)?.name === values.department_name), [jobTitles, departments, values.department_name]);
@@ -76,8 +77,29 @@ export default function EmployeeEditor({ employeeId, initialValues, canEdit, bra
     } finally { setSaving(false); }
   }
 
+  async function changeEmploymentStatus(nextStatus: "suspended" | "active") {
+    const action = nextStatus === "suspended" ? "إيقاف" : "إعادة تفعيل";
+    const confirmation = nextStatus === "suspended"
+      ? `هل تريد إيقاف الموظف ${values.full_name}؟ لن يُحذف ملفه أو سجلاته.`
+      : `هل تريد إعادة تفعيل الموظف ${values.full_name}؟`;
+    if (!window.confirm(confirmation)) return;
+    setStatusSaving(true);
+    setMessage(null);
+    const supabase = createClient();
+    const { data, error } = await supabase.from("employees").update({ status: nextStatus }).eq("id", employeeId).select("id").maybeSingle();
+    setStatusSaving(false);
+    if (error || !data) {
+      setMessage({ text: error?.message ?? `تعذر ${action} الموظف. تحقق من صلاحياتك.`, error: true });
+      return;
+    }
+    const statusLabel = statusArabic[nextStatus] ?? nextStatus;
+    setValues((current) => ({ ...current, status: nextStatus, source_data: { ...current.source_data, "الحالة": statusLabel } }));
+    setMessage({ text: nextStatus === "suspended" ? "تم إيقاف الموظف. بقي ملفه وسجلاته محفوظة." : "تمت إعادة تفعيل الموظف.", error: false });
+  }
+
   function field(key: string): ReactNode {
     if (key === "attendance_required") return <label className="employee-field employee-attendance-field" key={key}><span>هل الموظف ملزم بتسجيل الحضور والانصراف؟</span><div className="employee-attendance-choice"><input type="checkbox" checked={values.attendance_required} onChange={(event) => setValues((current) => ({ ...current, attendance_required: event.target.checked }))} disabled={!canEdit} /><strong>{values.attendance_required ? "نعم، مطلوب منه البصمة" : "لا، غير ملزم بالبصمة"}</strong></div><small>عند إلغاء الخيار لن يُدرج الموظف في تقرير الحضور والانصراف.</small></label>;
+    if (key === "status") return <div className="employee-status-control" key={key}><label className="employee-field"><span>الحالة</span><select value={values.status} onChange={(event) => set("status", event.target.value)} disabled={!canEdit}>{statusOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>{canEdit && values.status !== "terminated" && <button className={`employee-status-action ${values.status === "suspended" ? "reactivate" : "suspend"}`} type="button" disabled={statusSaving || saving} onClick={() => void changeEmploymentStatus(values.status === "suspended" ? "active" : "suspended")}>{statusSaving ? "جارٍ تحديث الحالة…" : values.status === "suspended" ? "إعادة تفعيل الموظف" : "إيقاف هذا الموظف"}</button>}</div>;
     const current = String(values[key as keyof EditValues] ?? "");
     const common = { value: current, onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => set(key as keyof EditValues, event.target.value), disabled: !canEdit };
     return <label className="employee-field" key={key}><span>{valueLabels[key] ?? key}</span>{key === "status" ? <select {...common}>{statusOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select> : key === "branch_name" ? <input {...common} list="branch-options" /> : key === "department_name" ? <input {...common} list="department-options" /> : key === "job_title_name" ? <input {...common} list="title-options" /> : key === "notes" || key === "address" ? <textarea {...common} rows={key === "notes" ? 3 : 2} /> : <input {...common} type="text" dir="ltr" inputMode={["hired_on", "salary_updated_on", "date_of_birth", "residency_expires_on", "entered_libya_on", "salary_amount", "graduation_year"].includes(key) ? "decimal" : undefined} placeholder={["hired_on", "salary_updated_on", "date_of_birth", "residency_expires_on", "entered_libya_on"].includes(key) ? "YYYY-MM-DD" : undefined} />}</label>;

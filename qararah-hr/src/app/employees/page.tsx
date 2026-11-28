@@ -7,7 +7,8 @@ import EmployeesList, { type EmployeeListRow } from "./EmployeesList";
 
 export const instant = false;
 
-export default async function EmployeesPage() {
+export default async function EmployeesPage({ searchParams }: { searchParams: Promise<{ search?: string }> }) {
+  const { search = "" } = await searchParams;
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
@@ -21,8 +22,9 @@ export default async function EmployeesPage() {
 
   const { data } = await supabase
     .from("employees")
-    .select("id,employee_number,first_name,last_name,full_name,zkt_user_id,status,branch:branches(name),department:departments(name),job_title:job_titles(name)")
+    .select("id,employee_number,first_name,last_name,full_name,zkt_user_id,attendance_required,status,branch:branches(name),department:departments(name),job_title:job_titles(name)")
     .order("employee_number");
+  const canCreate = hasRole("admin", "hr");
   const employees = (data ?? []) as unknown as EmployeeListRow[];
   const canEdit = hasRole("admin", "hr") || permissions.includes("employees.edit");
 
@@ -30,11 +32,11 @@ export default async function EmployeesPage() {
   const displayName = profile.full_name || user.email || "مستخدم النظام";
 
   return (
-    <EmployeeWorkspace userName={displayName} email={user.email ?? ""} roleLabel={roleLabel} breadcrumb="الموظفون" initialAccessProfile={profile}>
+    <EmployeeWorkspace userName={displayName} email={user.email ?? ""} roleLabel={roleLabel} breadcrumb="الموظفون" initialAccessProfile={profile} searchValue={search}>
       <div className="employees-page">
       <div className="page-content">
-        <div className="welcome-row"><div><p className="eyebrow">إدارة ملفات العاملين</p><h1>الموظفون</h1><p className="welcome-copy">بيانات واضحة وسهلة القراءة لكل الموظفين المسجلين.</p></div>{canEdit && <Link className="primary-button" href="/employees/import"><span>⇧</span> استيراد موظفين</Link>}</div>
-        <section className="panel employees-table-panel"><div className="panel-heading employees-heading"><div><h2>بيانات الموظفين</h2><p>{employees.length} موظف مسجل</p></div><span className="employees-hint">اضغط على «فتح الملف» لعرض البيانات وتعديلها</span></div><EmployeesList employees={employees} canEdit={canEdit} /></section>
+        <div className="welcome-row"><div><p className="eyebrow">إدارة ملفات العاملين</p><h1>الموظفون</h1><p className="welcome-copy">بيانات واضحة وسهلة القراءة لكل الموظفين المسجلين.</p></div><div className="employees-page-actions">{canCreate && <Link className="primary-button" href="/employees/new"><span>＋</span> إضافة موظف</Link>}{canEdit && <Link className="secondary-button" href="/employees/import"><span>⇧</span> استيراد موظفين</Link>}</div></div>
+        <section className="panel employees-table-panel"><div className="panel-heading employees-heading"><div><h2>بيانات الموظفين</h2><p>{employees.length} موظف مسجل</p></div><span className="employees-hint">اضغط على «فتح الملف» لعرض البيانات وتعديلها</span></div><EmployeesList employees={employees} canEdit={canEdit} initialQuery={search} /></section>
       </div>
       </div>
     </EmployeeWorkspace>

@@ -64,7 +64,7 @@ export default async function Home() {
     ]);
     const activeRequestIds = [...new Set([...(directSteps ?? []), ...(sharedSteps ?? [])].map((step) => step.event_id))];
     if (!activeRequestIds.length) return { requests: [] as PendingRequest[], count: 0 };
-    let requestQuery = supabase.from("hr_events").select("id,event_type,details,created_at,employee:employees!inner(full_name,first_name,last_name,employee_number,branch_id)", { count: "exact" }).in("id", activeRequestIds).eq("status", "pending").order("created_at", { ascending: false });
+    let requestQuery = supabase.from("hr_events").select("id,event_type,details,created_at,employee:employees!inner(full_name,first_name,last_name,employee_number,branch_id)", { count: "exact" }).in("id", activeRequestIds).eq("status", "pending").order("created_at", { ascending: true });
     if (isBranchManager && !isHeadOffice && !permissions.includes("effects.view_all")) requestQuery = requestQuery.eq("branch_id", profile.branch_id ?? "00000000-0000-0000-0000-000000000000");
     const { data, count } = await requestQuery.limit(12);
     const requests = (data ?? []) as unknown as PendingRequest[];
@@ -129,12 +129,15 @@ export default async function Home() {
   const reviewCount = requiredAttendance.filter((row) => ["needs_review", "incomplete", "absent"].includes(row.status)).length;
   const presentPercent = attendanceRequiredEmployees.length ? Math.round((presentCount / attendanceRequiredEmployees.length) * 100) : 0;
   const exceptions = requiredAttendance.filter((row) => ["needs_review", "incomplete", "absent"].includes(row.status)).slice(0, 8);
-  const inboxTasks: Array<{ id: string; kind: "request" | "evaluation" | "goal" | "attendance"; title: string; detail: string; href: string; label: string; urgent: boolean }> = [];
+  const inboxTasks: Array<{ id: string; kind: "request" | "evaluation" | "goal" | "attendance"; title: string; detail: string; href: string; label: string; urgent: boolean; stale?: boolean }> = [];
   for (const request of managerRequests.slice(0, 5)) {
     const employee = Array.isArray(request.employee) ? request.employee[0] : request.employee;
     const eventLabel: Record<string, string> = { leave: "إجازة", permission: "إذن خروج", late_permission: "إذن تأخير", deduction: "خصم", mission: "مأمورية", new_hire: "تعيين جديد", termination: "إنهاء خدمة" };
     const employeeName = employee?.full_name || [employee?.first_name, employee?.last_name].filter(Boolean).join(" ") || "موظف";
-    inboxTasks.push({ id: `request-${request.id}`, kind: "request", title: `${eventLabel[request.event_type] ?? "طلب موارد بشرية"} · ${employeeName}`, detail: `${employee?.employee_number ?? ""} · ينتظر قرارك`, href: "/effects", label: "اتخاذ قرار", urgent: true });
+    const pendingHours = Math.max(0, Math.floor((now.getTime() - new Date(request.created_at).getTime()) / 3_600_000));
+    const stale = pendingHours >= 48;
+    const pendingFor = pendingHours >= 48 ? `معلق منذ ${toWesternDigits(Math.floor(pendingHours / 24))} يوم` : pendingHours >= 1 ? `معلق منذ ${toWesternDigits(pendingHours)} ساعة` : "وصل حديثًا";
+    inboxTasks.push({ id: `request-${request.id}`, kind: "request", title: `${eventLabel[request.event_type] ?? "طلب موارد بشرية"} · ${employeeName}`, detail: `${employee?.employee_number ?? ""} · ${stale ? "تجاوز مهلة المتابعة" : "ينتظر قرارك"} · ${pendingFor}`, href: "/effects", label: "اتخاذ قرار", urgent: true, stale });
   }
   for (const employee of managerEvaluations.slice(0, 4)) {
     inboxTasks.push({ id: `evaluation-${employee.id}`, kind: "evaluation", title: `تقييم ${employee.name}`, detail: `${employee.employeeNumber} · تقييم هذا الشهر لم يُرسل بعد`, href: "/evaluations", label: "بدء التقييم", urgent: true });
@@ -173,7 +176,7 @@ export default async function Home() {
 
           <section className="work-inbox" aria-label="صندوق مهامك">
             <div className="work-inbox-heading"><div><span className="work-inbox-icon">✓</span><span><h2>صندوق مهامك</h2><small>الطلبات والتقييمات ومواعيد المهام التي تحتاج متابعتك</small></span></div><span className="work-inbox-count">{toWesternDigits(inboxTaskCount)} مهمة</span></div>
-            {inboxTasks.length ? <div className="work-inbox-list">{inboxTasks.slice(0, 9).map((task) => <article className={`work-inbox-item ${task.kind}${task.urgent ? " urgent" : ""}`} key={task.id}>
+            {inboxTasks.length ? <div className="work-inbox-list">{[...inboxTasks].sort((a, b) => Number(Boolean(b.stale)) - Number(Boolean(a.stale)) || Number(b.urgent) - Number(a.urgent)).slice(0, 9).map((task) => <article className={`work-inbox-item ${task.kind}${task.urgent ? " urgent" : ""}${task.stale ? " stale" : ""}`} key={task.id}>
               <span className="work-inbox-item-icon" aria-hidden="true">{task.kind === "request" ? "◷" : task.kind === "evaluation" ? "☆" : task.kind === "goal" ? "◎" : "◉"}</span>
               <span className="work-inbox-item-copy"><b>{task.title}</b><small>{task.detail}</small></span>
               <span className="work-inbox-item-label">{task.label}</span>
