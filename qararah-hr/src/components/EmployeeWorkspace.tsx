@@ -20,24 +20,32 @@ const navigation = [
   { label: "الإبلاغ", href: "/report", icon: "!", breadcrumb: "الإبلاغ" },
   { label: "سجل التدقيق", href: "/audit", icon: "◉", breadcrumb: "سجل التدقيق" },
   { label: "التقارير", href: "/attendance/report", icon: "▥", breadcrumb: "التقرير الأسبوعي" },
+  { label: "متابعة الاجتماعات", href: "/meeting-followup", icon: "☑", breadcrumb: "متابعة الاجتماعات" },
 ];
 
 const roleNames: Record<string, string> = { admin: "مدير النظام", hr: "مدير الموارد البشرية", branch_manager: "مدير الفرع", accountant: "محاسب", auditor: "مراجع الحسابات", employee: "موظف", yard_supervisor: "مسؤول ساحة" };
-type AccessProfile = { role?: string; user_roles?: string[] | null; additional_permissions?: string[] | null };
+type AccessProfile = { role?: string; branch_id?: string | null; user_roles?: string[] | null; additional_permissions?: string[] | null };
 
 export default async function EmployeeWorkspace({ children, userName, email, roleLabel, breadcrumb, initialAccessProfile, searchValue = "" }: { children: ReactNode; userName: string; email: string; roleLabel: string; breadcrumb: string; initialAccessProfile?: AccessProfile | null; searchValue?: string }) {
   let accessProfile: AccessProfile | null = initialAccessProfile ?? null;
+  let supabaseClient: Awaited<ReturnType<typeof createClient>> | null = null;
   if (!initialAccessProfile) {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    supabaseClient = await createClient();
+    const { data: { user } } = await supabaseClient.auth.getUser();
     if (user) {
-      const extendedProfile = await supabase.from("profiles").select("role,user_roles,additional_permissions").eq("id", user.id).maybeSingle();
+      const extendedProfile = await supabaseClient.from("profiles").select("role,user_roles,additional_permissions,branch_id").eq("id", user.id).maybeSingle();
       if (extendedProfile.data) accessProfile = extendedProfile.data as unknown as AccessProfile;
       else if (extendedProfile.error && /user_roles|additional_permissions/i.test(extendedProfile.error.message)) {
-        const legacyProfile = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+        const legacyProfile = await supabaseClient.from("profiles").select("role,branch_id").eq("id", user.id).maybeSingle();
         accessProfile = legacyProfile.data as unknown as AccessProfile;
       }
     }
+  }
+  let isHeadOfficeMisrata = false;
+  if (accessProfile?.branch_id) {
+    supabaseClient ??= await createClient();
+    const { data } = await supabaseClient.rpc("is_meeting_followup_user");
+    isHeadOfficeMisrata = data === true;
   }
   const roles = [...new Set([roleLabel, accessProfile?.role, ...((accessProfile?.user_roles as string[] | null) ?? [])].filter((role): role is string => Boolean(role)))];
   const permissions = (accessProfile?.additional_permissions as string[] | null) ?? [];
@@ -57,6 +65,7 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
     if (href === "/my-evaluations" || href === "/report") return true;
     if (href === "/attendance/report") return hasRole("admin", "hr", "auditor", "branch_manager") || hasPermission("reports.view_all", "reports.export");
     if (href === "/audit") return hasRole("admin", "hr") || hasPermission("audit.view");
+    if (href === "/meeting-followup") return isHeadOfficeMisrata;
     return false;
   };
   const roleDisplay = [...new Set([...(accessProfile?.user_roles as string[] | null ?? []), accessProfile?.role].filter((role): role is string => Boolean(role)))].map((role) => roleNames[role] ?? role).join(" · ") || roleLabel;

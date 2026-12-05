@@ -21,7 +21,7 @@ export default function MobileWorkspaceNavigation({ items, roleLabel, breadcrumb
   const [moreOpen, setMoreOpen] = useState(false);
   const isBasicEmployee = roleLabel.startsWith("موظف");
   const shortcuts = isBasicEmployee
-    ? employeeShortcuts
+    ? [...employeeShortcuts, ...items.filter((item) => item.href === "/meeting-followup")]
     : primaryRoutes.flatMap((href) => {
       const item = items.find((candidate) => candidate.href === href);
       return item ? [item] : [];
