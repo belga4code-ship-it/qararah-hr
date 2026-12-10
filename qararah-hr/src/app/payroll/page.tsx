@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import EmployeeWorkspace from "@/components/EmployeeWorkspace";
 import { loadAccessProfile } from "@/lib/supabase/profile";
 import { createClient } from "@/lib/supabase/server";
-import PayrollWorkspace, { type PayrollItem } from "./PayrollWorkspace";
+import PayrollWorkspace, { type AttendanceRecord, type AttendanceReview, type PayrollAuditEntry, type PayrollItem, type PayrollRequest, type RequestEvent } from "./PayrollWorkspace";
 import "./payroll.css";
 
 export const instant = false;
@@ -35,8 +35,10 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
     ?? (isBranchManager && !canManageAll ? profile.branch_id : branches[0]?.id ?? null);
   let run: Record<string, unknown> | null = null;
   let items: PayrollItem[] = [];
-  let attendanceRecords: { employee_id: string; attendance_date: string; first_in: string | null; status: string }[] = [];
-  let requestEvents: { id: string; employee_id: string; event_type: string; effective_date: string; end_date: string | null; status: string; reason: string | null; details: Record<string, unknown> | null }[] = [];
+  let requests: PayrollRequest[] = [];
+  let auditEntries: PayrollAuditEntry[] = [];
+  let attendanceRecords: AttendanceRecord[] = [];
+  let requestEvents: RequestEvent[] = [];
   if (selectedBranchId) {
     const { data: runData, error: runError } = await supabase.from("payroll_runs")
       .select("id,period_month,branch_id,status,created_by,created_at,approved_by,approved_at")
@@ -48,22 +50,59 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
         .select("id,employee_id,employee_number,employee_name,salary_amount,payroll_lines(id,line_type,description,amount,source_event_id,created_at)")
         .eq("payroll_run_id", String(run.id)).order("employee_name");
       if (itemError) throw itemError;
-      items = (itemData ?? []) as unknown as PayrollItem[];
-      const employeeIds = items.map((item) => item.employee_id);
-      if (employeeIds.length) {
-        const [{ data: employeeData, error: employeeError }, { data: attendanceData, error: attendanceError }, { data: eventData, error: eventError }] = await Promise.all([
-          supabase.from("employees").select("id,attendance_required").in("id", employeeIds),
-          supabase.from("attendance_records").select("employee_id,attendance_date,first_in,status").eq("branch_id", selectedBranchId).gte("attendance_date", `${month}-01`).lte("attendance_date", `${month}-${new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate().toString().padStart(2, "0")}`).in("employee_id", employeeIds),
-          supabase.from("hr_events").select("id,employee_id,event_type,effective_date,end_date,status,reason,details").eq("branch_id", selectedBranchId).in("event_type", ["leave", "late_permission", "permission", "mission"]).lte("effective_date", `${month}-${new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate().toString().padStart(2, "0")}`).or(`effective_date.gte.${month}-01,end_date.gte.${month}-01`),
-        ]);
-        if (employeeError) throw employeeError;
-        if (attendanceError) throw attendanceError;
-        if (eventError) throw eventError;
-        const attendanceRequired = new Map((employeeData ?? []).map((employee) => [employee.id, employee.attendance_required !== false]));
-        items = items.map((item) => ({ ...item, attendance_required: attendanceRequired.get(item.employee_id) ?? true }));
-        attendanceRecords = (attendanceData ?? []) as typeof attendanceRecords;
-        requestEvents = (eventData ?? []) as typeof requestEvents;
+      const baseItems = (itemData ?? []) as unknown as Omit<PayrollItem, "attendance_required" | "attendance_review">[];
+      const employeeIds = baseItems.map((item) => item.employee_id);
+      const start = `${month}-01`;
+      const [yearNumber, monthNumber] = month.split("-").map(Number);
+      const endExclusive = `${monthNumber === 12 ? yearNumber + 1 : yearNumber}-${String(monthNumber === 12 ? 1 : monthNumber + 1).padStart(2, "0")}-01`;
+      const [{ data: attendanceSettings, error: settingsError }, { data: requestData, error: requestError }] = await Promise.all([
+        employeeIds.length ? supabase.from("employees").select("id,attendance_required").in("id", employeeIds) : Promise.resolve({ data: [], error: null }),
+        supabase.from("hr_events").select("id,employee_id,event_type,status,effective_date,end_date,reason,decision_reason,details,amount,amount_unit,decision_at,approved_at")
+          .eq("branch_id", selectedBranchId).in("event_type", ["leave", "permission", "late_permission", "mission", "deduction"])
+          .lt("effective_date", endExclusive).or(`effective_date.gte.${start},end_date.gte.${start}`).order("effective_date", { ascending: true }).range(0, 999),
+      ]);
+      if (settingsError) throw settingsError;
+      if (requestError) throw requestError;
+      const requiredByEmployee = new Map((attendanceSettings ?? []).map((row) => [row.id as string, row.attendance_required as boolean]));
+      const attendanceRows: { employee_id: string; attendance_date: string; status: string; first_in: string | null; last_out: string | null }[] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await supabase.from("attendance_records").select("employee_id,attendance_date,status,first_in,last_out")
+          .eq("branch_id", selectedBranchId).gte("attendance_date", start).lt("attendance_date", endExclusive)
+          .order("attendance_date", { ascending: true }).range(offset, offset + 999);
+        if (error) throw error;
+        const page = (data ?? []) as typeof attendanceRows;
+        attendanceRows.push(...page);
+        if (page.length < 1000) break;
       }
+      const attendanceByEmployee = new Map<string, AttendanceReview>();
+      for (const row of attendanceRows) {
+        const current = attendanceByEmployee.get(row.employee_id) ?? { total: 0, late: 0, absent: 0, incomplete: 0, needsReview: 0, missingPunch: 0 };
+        current.total += 1;
+        if (row.status === "late") current.late += 1;
+        if (row.status === "absent") current.absent += 1;
+        if (row.status === "incomplete") current.incomplete += 1;
+        if (row.status === "needs_review") current.needsReview += 1;
+        if (["present", "late", "on_mission"].includes(row.status) && (!row.first_in || !row.last_out)) current.missingPunch += 1;
+        attendanceByEmployee.set(row.employee_id, current);
+      }
+      items = baseItems.map((item) => ({
+        ...item,
+        attendance_required: requiredByEmployee.get(item.employee_id) ?? true,
+        attendance_review: attendanceByEmployee.get(item.employee_id) ?? { total: 0, late: 0, absent: 0, incomplete: 0, needsReview: 0, missingPunch: 0 },
+      }));
+      requests = (requestData ?? []) as unknown as PayrollRequest[];
+      requestEvents = (requestData ?? []) as unknown as RequestEvent[];
+      attendanceRecords = attendanceRows.map(({ employee_id, attendance_date, status, first_in }) => ({ employee_id, attendance_date, status, first_in }));
+      const auditIds = [String(run.id), ...baseItems.map((item) => item.id), ...baseItems.flatMap((item) => item.payroll_lines.map((line) => line.id))];
+      for (let offset = 0; offset < auditIds.length; offset += 75) {
+        const { data: auditData, error: auditError } = await supabase.from("audit_log")
+          .select("id,entity_table,entity_id,employee_id,action,changed_fields,old_data,new_data,created_at,actor:profiles!audit_log_actor_id_fkey(full_name),employee:employees!audit_log_employee_id_fkey(full_name,first_name,last_name,employee_number)")
+          .eq("branch_id", selectedBranchId).in("entity_id", auditIds.slice(offset, offset + 75)).order("created_at", { ascending: false }).limit(100);
+        if (auditError) throw auditError;
+        auditEntries.push(...((auditData ?? []) as unknown as PayrollAuditEntry[]));
+      }
+      auditEntries.sort((a, b) => b.created_at.localeCompare(a.created_at));
+      auditEntries = auditEntries.slice(0, 100);
     }
   }
   const branchName = branches.find((branch) => branch.id === selectedBranchId)?.name ?? "";
@@ -71,7 +110,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
 
   return <EmployeeWorkspace userName={profile.full_name || user.email || "مستخدم النظام"} email={user.email ?? ""} roleLabel={roleLabel} breadcrumb="الرواتب" initialAccessProfile={profile}>
     <main className="payroll-page page-content" dir="rtl">
-      <PayrollWorkspace month={month} branchId={selectedBranchId ?? ""} branchName={branchName} branches={canManageAll ? branches : []} run={run as never} items={items} attendanceRecords={attendanceRecords} requestEvents={requestEvents} canManage={Boolean(selectedBranchId)} />
+      <PayrollWorkspace month={month} branchId={selectedBranchId ?? ""} branchName={branchName} branches={canManageAll ? branches : []} run={run as never} items={items} requests={requests} auditEntries={auditEntries} attendanceRecords={attendanceRecords} requestEvents={requestEvents} canManage={Boolean(selectedBranchId)} />
     </main>
   </EmployeeWorkspace>;
 }
