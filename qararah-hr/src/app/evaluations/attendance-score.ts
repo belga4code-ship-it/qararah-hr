@@ -1,8 +1,7 @@
-import { lateMinutesAfter915 } from "@/lib/attendance";
-
 export type AttendanceScoreRecord = { attendance_date: string; first_in: string | null; last_out: string | null; status: string; exception_note: string | null; reviewed_at: string | null };
 export type AttendanceScoreImport = { source_file: string; period_start: string | null; period_end: string | null };
 export type AttendanceScoreEvent = { event_type: string; effective_date: string; end_date: string | null };
+export type AttendanceScoreSchedule = { weekday: number; start_time: string | null; end_time: string | null };
 export type AttendanceScoreResult = {
   state: "ready" | "provisional" | "exempt" | "incomplete" | "unavailable";
   reason: string;
@@ -56,23 +55,30 @@ function importedRanges(imports: AttendanceScoreImport[]) {
   return imports.filter((item) => item.period_start && item.period_end).map((item) => ({ start: item.period_start!, end: item.period_end! }));
 }
 
-export function calculateAttendanceScore({ employeeRequired, month, records, imports, events }: {
+export function calculateAttendanceScore({ employeeRequired, month, records, imports, events, schedules = [] }: {
   employeeRequired: boolean;
   month: string;
   records: AttendanceScoreRecord[];
   imports: AttendanceScoreImport[];
   events: AttendanceScoreEvent[];
+  schedules?: AttendanceScoreSchedule[];
 }): AttendanceScoreResult {
   const empty = { scheduleAvailable: true, expectedDays: 0, presentDays: 0, absentDays: 0, completePunchDays: 0, lateDays: 0, lateMinutes: 0, earlyDays: 0, earlyMinutes: 0, incompletePunchDays: 0, missingPunchDays: 0, missingPunches: 0, missingDates: [] as string[], unresolvedDates: [] as string[], importFiles: [...new Set(imports.map((item) => item.source_file).filter(Boolean))], daily: [] as AttendanceScoreResult["daily"] };
   if (!employeeRequired) return { ...empty, state: "exempt", reason: "الموظف معفى من تسجيل البصمة؛ لا تُحتسب له درجة حضور آلية.", score: null };
 
-  // Company-wide schedule supplied by HR: Saturday–Thursday, 09:00–17:00,
-  // with Thursday ending at 14:30. The established monthly report considers
-  // arrivals after 09:15 late, so the shared rule grants a 15-minute grace.
-  const workDays = new Set([0, 1, 2, 3, 4, 6]); // Friday (5) is the weekly day off.
+  // Schedule indexes: Saturday=0 ... Thursday=5, Friday=6. If the table is not
+  // installed yet, use the currently agreed company-wide default.
+  const scheduleByWeekday = new Map(schedules.map((item) => [item.weekday, item]));
+  const scheduledWeekdays = schedules.length
+    ? new Set(schedules.filter((item) => item.start_time && item.end_time).map((item) => (item.weekday + 6) % 7))
+    : new Set([0, 1, 2, 3, 4, 6]); // Sunday–Thursday and Saturday; Friday off.
   const scheduleForDate = (date: string) => {
     const day = new Date(`${date}T12:00:00Z`).getUTCDay();
-    return { startMinute: 9 * 60, endMinute: day === 4 ? 14 * 60 + 30 : 17 * 60 };
+    const weekday = (day + 1) % 7;
+    const row = scheduleByWeekday.get(weekday);
+    const start = row ? row.start_time?.slice(0, 5) ?? null : weekday === 6 ? null : "09:00";
+    const end = row ? row.end_time?.slice(0, 5) ?? null : weekday <= 4 ? "17:30" : weekday === 5 ? "14:30" : null;
+    return { startMinute: start ? minutesOf(start) : null, endMinute: end ? minutesOf(end) : null };
   };
   const start = `${month}-01`;
   const endDate = new Date(`${start}T12:00:00Z`);
@@ -100,7 +106,7 @@ export function calculateAttendanceScore({ employeeRequired, month, records, imp
   const expected = new Set<string>();
   for (let date = new Date(`${start}T12:00:00Z`); date.toISOString().slice(0, 10) <= end; date.setUTCDate(date.getUTCDate() + 1)) {
     const key = date.toISOString().slice(0, 10);
-    if (!workDays.has(date.getUTCDay()) || !coveredDates.has(key)) continue;
+    if (!scheduledWeekdays.has(date.getUTCDay()) || !coveredDates.has(key)) continue;
     const record = byDate.get(key);
     const approvedLeave = leaveEvents.some((event) => containsDate(event, key));
     if (approvedLeave || record?.status === "leave" || record?.status === "on_mission") continue;
@@ -128,6 +134,7 @@ export function calculateAttendanceScore({ employeeRequired, month, records, imp
     }
     result.presentDays++;
     const { startMinute, endMinute } = scheduleForDate(date);
+    if (startMinute === null || endMinute === null) continue;
     scheduledMinutes += endMinute - startMinute;
     const complete = Boolean(record.first_in && record.last_out);
     if (complete) result.completePunchDays++;
@@ -140,7 +147,7 @@ export function calculateAttendanceScore({ employeeRequired, month, records, imp
     const earlyAuthorized = earlyPermissionEvents.some((event) => containsDate(event, date));
     const firstMinute = record.first_in ? minutesOf(record.first_in) : null;
     const lastMinute = record.last_out ? minutesOf(record.last_out) : null;
-    const reportLateMinutes = firstMinute !== null ? lateMinutesAfter915(record.first_in) ?? 0 : 0;
+    const reportLateMinutes = firstMinute !== null ? Math.max(0, firstMinute - startMinute - 15) : 0;
     const late = lateAuthorized ? 0 : reportLateMinutes;
     const early = !earlyAuthorized && lastMinute !== null ? Math.max(0, endMinute - lastMinute) : 0;
     if (late > 0) { result.lateDays++; result.lateMinutes += late; }

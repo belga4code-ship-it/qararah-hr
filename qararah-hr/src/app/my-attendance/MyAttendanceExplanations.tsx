@@ -27,7 +27,7 @@ export default function MyAttendanceExplanations({ records, explanations: initia
 
   function openExplanation(row: OwnAttendanceRow) {
     const existing = explanationByRecord.get(row.id);
-    if (existing?.status !== "rejected") return;
+    if (existing && existing.status !== "rejected") return;
     setSelected(row);
     setKind(row.status === "incomplete" ? "incomplete" : row.status === "needs_review" ? "review" : "late");
     setText(existing?.explanation ?? "");

@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { loadAccessProfile } from "@/lib/supabase/profile";
 import EvaluationsWorkspace from "./EvaluationsWorkspace";
 import { type EvaluationAssignment, type EvaluationRecord, type EvaluatorOption, type EvaluatedEmployee } from "./evaluation-model";
+import { type SalesReview } from "./SalesEvaluationReviewBoard";
 
 export const instant = false;
 
@@ -25,6 +26,8 @@ export default async function EvaluationsPage({ searchParams }: { searchParams: 
   const isAuditor = roles.includes("auditor");
   const isBranchManager = roles.includes("branch_manager");
   const isHR = roles.some((role) => ["admin", "hr"].includes(role));
+  const canImportSales = isHR;
+  const canViewSalesReviews = isHR || isBranchManager;
   const canAssignEvaluators = isHR || permissions.includes("evaluations.assign");
   const canEvaluateAll = isAuditor || permissions.includes("evaluations.evaluate");
   const canViewAll = isHR || isAuditor || canAssignEvaluators || canEvaluateAll || permissions.includes("evaluations.view_all");
@@ -39,11 +42,14 @@ export default async function EvaluationsPage({ searchParams }: { searchParams: 
     .from("employees")
     .select("id,employee_number,first_name,last_name,full_name,status,attendance_required,branch_id,department_id,job_title:job_titles(name),branch:branches(name),department:departments(name)")
     .order("employee_number");
-  const [{ data: employeeData }, { data: evaluationData }, { data: evaluatorProfiles, error: evaluatorProfilesError }] = await Promise.all([
+  const [{ data: employeeData }, { data: evaluationData }, { data: evaluatorProfiles, error: evaluatorProfilesError }, { data: salesGoalData }, { data: salesReviewData, error: salesReviewError }] = await Promise.all([
     canViewAll ? employeeQuery : assignedIds.length ? employeeQuery.in("id", assignedIds) : Promise.resolve({ data: [] }),
     supabase.from("evaluations").select("id,employee_id,period_month,evaluator_id,total_score,max_score,status,notes,evaluation_items(criterion,score,max_score,evidence)").eq("period_month", monthStart),
     canAssignEvaluators ? supabase.from("profiles").select("id,employee_id,full_name") : Promise.resolve({ data: [], error: null }),
+    canImportSales ? supabase.from("employee_goals").select("id,employee_id,title,target_value,actual_value").eq("period_month", monthStart).is("deleted_at", null) : Promise.resolve({ data: [], error: null }),
+    canViewSalesReviews ? supabase.from("sales_evaluation_reviews").select("id,employee_id,branch_id,period_month,target_value,actual_value,attainment_percent,proposed_score,invoice_count,returned_invoice_count,new_customer_count,collected_amount,size_order_count,stage_summary,source_files,review_status,manager_score,manager_note,prepared_at,decided_at,decided_by,decided_by_name,employee:employees!sales_evaluation_reviews_employee_id_fkey(full_name,first_name,last_name,employee_number,branch:branches(name))").eq("period_month", monthStart).order("employee_id") : Promise.resolve({ data: [], error: null }),
   ]);
+  const salesTargets = (salesGoalData ?? []).filter((goal) => /مبيعات/.test(goal.title) && !/إجمالي|تراكمي|ربح|الفرع/.test(goal.title)).map((goal) => ({ goal_id: goal.id, employee_id: goal.employee_id, title: goal.title, target_value: goal.target_value === null ? null : Number(goal.target_value), actual_value: goal.actual_value === null ? null : Number(goal.actual_value) }));
 
   const employees = (employeeData ?? []).map((row) => {
     const job = row.job_title as unknown as { name: string } | null;
@@ -80,6 +86,11 @@ export default async function EvaluationsPage({ searchParams }: { searchParams: 
         canEvaluateAll={canEvaluateAll}
         isBranchManager={isBranchManager}
         canViewReport={canViewAll || isBranchManager}
+        canImportSales={canImportSales}
+        canViewSalesReviews={canViewSalesReviews}
+        salesReviews={(salesReviewData ?? []) as unknown as SalesReview[]}
+        salesReviewsUnavailable={Boolean(salesReviewError && /sales_evaluation_reviews|schema cache/i.test(salesReviewError.message))}
+        salesTargets={salesTargets}
       />
     </main>
   </EmployeeWorkspace>;

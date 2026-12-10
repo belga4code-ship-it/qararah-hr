@@ -4,11 +4,13 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type F
 import { createClient } from "@/lib/supabase/client";
 import { toWesternDigits } from "@/lib/digits";
 import { employeeName, monthLabel, seedScores, templateFor, type EvaluatedEmployee, type EvaluationRecord, type Criterion } from "./evaluation-model";
-import { calculateAttendanceScore, type AttendanceScoreEvent, type AttendanceScoreImport, type AttendanceScoreRecord, type AttendanceScoreResult } from "./attendance-score";
+import { calculateAttendanceScore, type AttendanceScoreEvent, type AttendanceScoreImport, type AttendanceScoreRecord, type AttendanceScoreResult, type AttendanceScoreSchedule } from "./attendance-score";
 import "./EvaluationDialog.css";
 
 const attendanceCriterion = "الالتزام بالحضور وإدارة الوقت وإنجاز المهام";
+const salesTargetCriterion = "تحقيق نسبة المبيعات المستهدفة خلال الشهر";
 const emptyAttendanceResult: AttendanceScoreResult = { state: "unavailable", reason: "لم يتم تحميل تفاصيل الحضور بعد.", score: null, scheduleAvailable: false, expectedDays: 0, presentDays: 0, absentDays: 0, completePunchDays: 0, lateDays: 0, lateMinutes: 0, earlyDays: 0, earlyMinutes: 0, incompletePunchDays: 0, missingPunchDays: 0, missingPunches: 0, missingDates: [], unresolvedDates: [], importFiles: [], daily: [] };
+const loadingAttendanceResult: AttendanceScoreResult = { ...emptyAttendanceResult, reason: "جارٍ تحميل سجلات الشهر…" };
 const dayLabel = (date: string) => new Intl.DateTimeFormat("ar-LY", { weekday: "long", day: "numeric", month: "short", timeZone: "Africa/Tripoli" }).format(new Date(`${date}T12:00:00Z`));
 const minutesLabel = (value: number) => `${toWesternDigits(Math.floor(value / 60))} س ${toWesternDigits(value % 60)} د`;
 
@@ -38,6 +40,10 @@ export default function EvaluationDialog({ employee, month, userId, existing, on
   const ownEvaluation = existing?.evaluator_id === userId && existing.employee_id === employee?.id && existing.period_month.slice(0, 7) === month ? existing : null;
   const savedItems = new Map(ownEvaluation?.evaluation_items?.map((item) => [item.criterion, item]));
   const savedAttendance = savedItems.get(attendanceCriterion);
+  const savedAttendanceScore = savedAttendance?.score;
+  const savedAttendanceMaxScore = savedAttendance?.max_score;
+  const savedAttendanceEvidence = savedAttendance?.evidence;
+  const hasSavedAttendance = Boolean(savedAttendance);
   const savedManualReason = savedAttendance?.evidence?.match(/قرار يدوي:\s*([^·]+)/)?.[1]?.trim() ?? "";
   const [scores, setScores] = useState<Criterion[]>(() => {
     const defaults = seedScores(employee?.job_title_name ?? "");
@@ -59,7 +65,9 @@ export default function EvaluationDialog({ employee, month, userId, existing, on
   const attendanceTouchedRef = useRef(Boolean(savedAttendance?.max_score === 100 && savedManualReason));
   const [attendanceSystemAccepted, setAttendanceSystemAccepted] = useState(savedAttendance?.max_score === 100 && !savedManualReason);
   const [attendanceDecisionReason, setAttendanceDecisionReason] = useState(savedManualReason);
-  const [attendanceData, setAttendanceData] = useState<AttendanceScoreResult>(emptyAttendanceResult);
+  const [attendanceData, setAttendanceData] = useState<AttendanceScoreResult>(() => employee?.attendance_required === false
+    ? { ...emptyAttendanceResult, state: "exempt", reason: "الموظف معفى من تسجيل البصمة؛ لا يُحتسب بند حضور آلي في تقييمه." }
+    : employee ? loadingAttendanceResult : emptyAttendanceResult);
   const attendanceItem = scores.find((item) => item.name === attendanceCriterion);
   const attendancePercent = attendanceItem?.scorePercent ?? 75;
   const total = scores.reduce((sum, item) => sum + (item.name === attendanceCriterion ? (item.scorePercent ?? 75) / 25 : item.score), 0);
@@ -79,14 +87,11 @@ export default function EvaluationDialog({ employee, month, userId, existing, on
   }, [attendanceDetailsOpen]);
 
   useEffect(() => {
-    if (!employee) return;
-    if (!employee.attendance_required) {
-      setAttendanceData({ ...emptyAttendanceResult, state: "exempt", reason: "الموظف معفى من تسجيل البصمة؛ لا يُحتسب بند حضور آلي في تقييمه." });
-      setScores((current) => current.filter((item) => item.name !== attendanceCriterion));
-      return;
-    }
+    const employeeId = employee?.id;
+    const employeeBranchId = employee?.branch_id;
+    const attendanceRequired = employee?.attendance_required;
+    if (!employeeId || attendanceRequired === false) return;
     let cancelled = false;
-    setAttendanceData({ ...emptyAttendanceResult, state: "unavailable", reason: "جارٍ تحميل سجلات الشهر…" });
     const start = `${month}-01`;
     const endDate = new Date(`${start}T12:00:00Z`);
     endDate.setUTCMonth(endDate.getUTCMonth() + 1);
@@ -94,23 +99,25 @@ export default function EvaluationDialog({ employee, month, userId, existing, on
     const end = endDate.toISOString().slice(0, 10);
     void (async () => {
       try {
-        const [recordsResult, importsResult, eventsResult] = await Promise.all([
-          supabase.from("attendance_records").select("attendance_date,first_in,last_out,status,exception_note,reviewed_at").eq("employee_id", employee.id).gte("attendance_date", start).lte("attendance_date", end).order("attendance_date"),
-          supabase.from("attendance_imports").select("source_file,period_start,period_end").eq("branch_id", employee.branch_id).gte("period_end", start).lte("period_start", end).order("period_start"),
-          supabase.from("hr_events").select("event_type,effective_date,end_date").eq("employee_id", employee.id).eq("status", "approved").in("event_type", ["leave", "mission", "late_permission", "permission"]).lte("effective_date", end).or(`end_date.is.null,end_date.gte.${start}`),
+        const [recordsResult, importsResult, eventsResult, scheduleResult] = await Promise.all([
+          supabase.from("attendance_records").select("attendance_date,first_in,last_out,status,exception_note,reviewed_at").eq("employee_id", employeeId).gte("attendance_date", start).lte("attendance_date", end).order("attendance_date"),
+          supabase.from("attendance_imports").select("source_file,period_start,period_end").eq("branch_id", employeeBranchId).gte("period_end", start).lte("period_start", end).order("period_start"),
+          supabase.from("hr_events").select("event_type,effective_date,end_date").eq("employee_id", employeeId).eq("status", "approved").in("event_type", ["leave", "mission", "late_permission", "permission"]).lte("effective_date", end).or(`end_date.is.null,end_date.gte.${start}`),
+          supabase.from("branch_work_schedules").select("weekday,start_time,end_time").eq("branch_id", employeeBranchId),
         ]);
         const failed = [recordsResult, importsResult, eventsResult].find((result) => result.error);
         if (failed?.error) throw failed.error;
         const result = calculateAttendanceScore({
-          employeeRequired: employee.attendance_required,
+          employeeRequired: attendanceRequired ?? true,
           month,
           records: (recordsResult.data ?? []) as AttendanceScoreRecord[],
           imports: (importsResult.data ?? []) as AttendanceScoreImport[],
           events: (eventsResult.data ?? []) as AttendanceScoreEvent[],
+          schedules: (scheduleResult.data ?? []) as AttendanceScoreSchedule[],
         });
         if (cancelled) return;
         setAttendanceData(result);
-        if ((result.state === "ready" || result.state === "provisional") && !attendanceTouchedRef.current && !savedAttendance && result.score !== null) {
+        if ((result.state === "ready" || result.state === "provisional") && !attendanceTouchedRef.current && !hasSavedAttendance && result.score !== null) {
           setScores((current) => current.map((item) => item.name === attendanceCriterion ? { ...item, score: result.score!, scorePercent: result.score } : item));
         }
       } catch (loadError) {
@@ -119,7 +126,7 @@ export default function EvaluationDialog({ employee, month, userId, existing, on
       }
     })();
     return () => { cancelled = true; };
-  }, [employee?.id, employee?.branch_id, employee?.attendance_required, month, supabase, savedAttendance?.score, savedAttendance?.max_score, savedAttendance?.evidence]);
+  }, [employee?.id, employee?.branch_id, employee?.attendance_required, month, supabase, savedAttendanceScore, savedAttendanceMaxScore, savedAttendanceEvidence, hasSavedAttendance]);
 
   function close() {
     if (!submitting.current) onClose();
@@ -152,6 +159,10 @@ export default function EvaluationDialog({ employee, month, userId, existing, on
     const invalidAttendanceScore = Boolean(attendanceItem && (!Number.isInteger(attendanceItem.scorePercent) || attendanceItem.scorePercent! < 0 || attendanceItem.scorePercent! > 100));
     if (!scores.length || invalidStandardScore || invalidAttendanceScore) {
       setError("اختر درجة من 1 إلى 4 لكل بند، ودرجة من 0 إلى 100 للحضور.");
+      return;
+    }
+    if (template === "sales" && scores.some((item) => item.name === salesTargetCriterion && !item.evidence.trim())) {
+      setError("أضف مصدر وبيانات المبيعات الفعلية والمستهدف لبند تحقيق المبيعات قبل الحفظ.");
       return;
     }
     if (attendanceItem && (attendanceTouched || (attendanceData.state !== "ready" && !attendanceSystemAccepted)) && !attendanceDecisionReason.trim()) {
@@ -229,7 +240,7 @@ export default function EvaluationDialog({ employee, month, userId, existing, on
         <fieldset className="evaluation-answer-questions" disabled={busy}>
           <legend className="sr-only">اختر درجة لكل بند من بنود التقييم</legend>
           {scores.map((item, index) => <fieldset className="evaluation-answer-question" key={item.name}>
-            <legend><span className="evaluation-answer-number">{toWesternDigits(index + 1)}</span><span>{item.name}</span></legend>
+            <legend><span className="evaluation-answer-number">{toWesternDigits(index + 1)}</span><span>{item.name}</span><small className={`evaluation-score-source ${item.name === attendanceCriterion ? "system" : item.name === salesTargetCriterion ? "sales" : "manual"}`}>{item.name === attendanceCriterion ? "مصدر آلي: سجل الحضور" : item.name === salesTargetCriterion ? "ملف المبيعات + مراجعة المدير" : "تقدير المقيّم"}</small></legend>
             {item.name === attendanceCriterion ? <div className="evaluation-attendance-score">
               <div className="evaluation-attendance-score-head"><span className={`evaluation-attendance-status ${attendanceData.state}`}><i/>{attendanceData.state === "ready" ? "درجة النظام جاهزة" : attendanceData.state === "provisional" ? "درجة مؤقتة للمراجعة" : attendanceData.state === "incomplete" ? "البيانات تحتاج استكمالًا" : attendanceData.state === "exempt" ? "غير منطبق" : "درجة يدوية"}</span><button type="button" className="evaluation-attendance-details-button" onClick={() => setAttendanceDetailsOpen(true)}>اطلاع على التفاصيل</button></div>
               <p className="evaluation-attendance-source-note">{attendanceData.reason}</p>
@@ -248,9 +259,9 @@ export default function EvaluationDialog({ employee, month, userId, existing, on
                 <span className="evaluation-answer-check" aria-hidden="true">✓</span>
               </label>)}
             </div>
-            <details className="evaluation-answer-evidence" open={item.evidence ? true : undefined}>
-              <summary>{item.evidence ? "ملاحظة على هذا البند" : "إضافة ملاحظة أو مثال"}<span>اختياري</span></summary>
-              <label><span className="sr-only">ملاحظة على البند: {item.name}</span><textarea rows={2} value={item.evidence} onChange={(event) => updateItem(index, { evidence: event.target.value })} placeholder="اكتب مثالًا أو ملاحظة تدعم الدرجة المختارة…" /></label>
+            <details className="evaluation-answer-evidence" open={item.evidence || item.name === salesTargetCriterion ? true : undefined}>
+              <summary>{item.name === salesTargetCriterion ? "مصدر وأرقام المبيعات" : item.evidence ? "ملاحظة على هذا البند" : "إضافة ملاحظة أو مثال"}<span>{item.name === salesTargetCriterion ? "مطلوب" : "اختياري"}</span></summary>
+              <label><span className="sr-only">{item.name === salesTargetCriterion ? "مصدر وأرقام المبيعات" : `ملاحظة على البند: ${item.name}`}</span><textarea rows={2} value={item.evidence} onChange={(event) => updateItem(index, { evidence: event.target.value })} required={item.name === salesTargetCriterion} placeholder={item.name === salesTargetCriterion ? "اكتب اسم ملف ERPNext، المبيعات الفعلية، الهدف، ونسبة التحقيق…" : "اكتب مثالًا أو ملاحظة تدعم الدرجة المختارة…"} /></label>
             </details>
             </>}
           </fieldset>)}
@@ -270,7 +281,7 @@ export default function EvaluationDialog({ employee, month, userId, existing, on
         <header><div><span>سجلات الشهر</span><h2 id="attendance-score-details-title">تفاصيل احتساب الحضور</h2><p>{employeeName(employee)} · {monthLabel(month)}</p></div><button type="button" onClick={() => setAttendanceDetailsOpen(false)} aria-label="إغلاق">×</button></header>
         <div className="attendance-score-details-body">
           <p className={`attendance-score-details-state ${attendanceData.state}`} role="status">{attendanceData.reason}</p>
-          <section className="attendance-score-breakdown"><h3>طريقة احتساب الدرجة</h3><div><span>الحضور الفعلي</span><b>حتى 60 نقطة · الحاضر ÷ أيام الدوام × 60</b></div><div><span>الدخول والانصراف</span><b>حتى 25 نقطة · التأخير والخروج المبكر نسبةً إلى دقائق الدوام</b></div><div><span>اكتمال البصمة</span><b>حتى 15 نقطة · عدد البصمات المسجلة ÷ (2 × أيام الحضور) × 15</b></div><small>دوام جميع الفروع: السبت إلى الأربعاء من 09:00 إلى 17:00، الخميس إلى 14:30، والجمعة عطلة. يبدأ حساب التأخير بعد 09:15 حسب قاعدة تقرير التأخير الشهري. تُستثنى الإجازات والمأموريات والأذونات المعتمدة.</small></section>
+          <section className="attendance-score-breakdown"><h3>طريقة احتساب الدرجة</h3><div><span>الحضور الفعلي</span><b>حتى 60 نقطة · الحاضر ÷ أيام الدوام × 60</b></div><div><span>الدخول والانصراف</span><b>حتى 25 نقطة · التأخير والخروج المبكر نسبةً إلى دقائق الدوام</b></div><div><span>اكتمال البصمة</span><b>حتى 15 نقطة · عدد البصمات المسجلة ÷ (2 × أيام الحضور) × 15</b></div><small>تُقرأ مواعيد الدوام المحفوظة لهذا الفرع؛ والافتراضي السبت إلى الأربعاء 09:00–17:30، والخميس 09:00–14:30، والجمعة عطلة. التأخير بعد سماح 15 دقيقة، والانصراف المبكر بلا سماح. تُستثنى الإجازات والمأموريات والأذونات المعتمدة.</small></section>
           <section className="attendance-score-detail-metrics"><article><small>{attendanceData.scheduleAvailable ? attendanceData.state === "provisional" ? "أيام الدوام المغطاة" : "أيام الدوام" : "أيام بسجلات مستوردة"}</small><b>{toWesternDigits(String(attendanceData.expectedDays))}</b></article><article><small>حضور</small><b>{toWesternDigits(String(attendanceData.presentDays))}</b></article><article><small>غياب مسجل</small><b>{toWesternDigits(String(attendanceData.absentDays))}</b></article><article><small>بصمات مكتملة</small><b>{toWesternDigits(String(attendanceData.completePunchDays))}/{toWesternDigits(String(attendanceData.presentDays))}</b></article><article><small>بصمات ناقصة</small><b>{toWesternDigits(String(attendanceData.missingPunches))} خلال {toWesternDigits(String(attendanceData.missingPunchDays))} أيام</b></article><article><small>التأخير</small><b>{toWesternDigits(String(attendanceData.lateDays))} أيام · {minutesLabel(attendanceData.lateMinutes)}</b></article><article><small>خروج مبكر</small><b>{attendanceData.scheduleAvailable ? `${toWesternDigits(String(attendanceData.earlyDays))} أيام · ${minutesLabel(attendanceData.earlyMinutes)}` : "غير محسوب"}</b></article><article><small>سجلات تحتاج مراجعة</small><b>{toWesternDigits(String(attendanceData.unresolvedDates.length))}</b></article></section>
           {(attendanceData.missingDates.length > 0 || attendanceData.unresolvedDates.length > 0) && <div className="attendance-score-detail-warnings">{attendanceData.missingDates.length > 0 && <p><b>أيام بلا سجل:</b> {attendanceData.missingDates.map(dayLabel).join("، ")}</p>}{attendanceData.unresolvedDates.length > 0 && <p><b>بصمات تحتاج مراجعة:</b> {attendanceData.unresolvedDates.map(dayLabel).join("، ")}</p>}</div>}
           {attendanceData.daily.length > 0 && <section className="attendance-score-daily"><h3>السجلات اليومية</h3>{attendanceData.daily.map((day) => <article key={day.date}><b>{dayLabel(day.date)}</b><span>دخول: {day.firstIn ? toWesternDigits(day.firstIn) : "—"}</span><span>انصراف: {day.lastOut ? toWesternDigits(day.lastOut) : "—"}</span><span>{[day.status === "absent" ? "غياب" : "", day.missingPunches ? `بصمة ناقصة (${day.missingPunches})` : "", day.late ? `تأخير ${minutesLabel(day.late)}` : "", day.early ? `انصراف مبكر ${minutesLabel(day.early)}` : "", !attendanceData.scheduleAvailable ? "الانصراف المبكر غير محسوب" : day.exempted ? "إذن معتمد" : ""].filter(Boolean).join(" · ") || "لا توجد مخالفة وقت"}</span></article>)}</section>}

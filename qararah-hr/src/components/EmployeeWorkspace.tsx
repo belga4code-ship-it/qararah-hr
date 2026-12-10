@@ -12,6 +12,8 @@ const navigation = [
   { label: "الحضور والانصراف", href: "/attendance", icon: "◷", breadcrumb: "الحضور والانصراف" },
   { label: "حضور بصمتي", href: "/my-attendance", icon: "◷", breadcrumb: "حضور بصمتي" },
   { label: "الطلبات والقرارات", href: "/effects", icon: "▤", breadcrumb: "الطلبات والقرارات" },
+  { label: "متابعة المديونيات", href: "/collections", icon: "د.ل", breadcrumb: "متابعة المديونيات" },
+  { label: "الرواتب", href: "/payroll", icon: "د.ل", breadcrumb: "الرواتب" },
   { label: "أهدافي", href: "/goals", icon: "◎", breadcrumb: "أهدافي" },
   { label: "الإجازات والمأموريات", icon: "▣" },
   { label: "تقييم الأداء", href: "/evaluations", icon: "☆", breadcrumb: "تقييم الأداء" },
@@ -58,6 +60,8 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
     if (href === "/attendance") return hasRole("admin", "hr", "branch_manager", "accountant", "auditor", "yard_supervisor") || hasPermission("attendance.view_all", "attendance.manage", "attendance.import");
     if (href === "/my-attendance") return true;
     if (href === "/effects") return true;
+    if (href === "/collections") return hasRole("admin", "hr", "branch_manager", "accountant") || hasPermission("collections.view", "collections.manage");
+    if (href === "/payroll") return hasRole("admin", "hr", "branch_manager");
     if (href === "/goals") return true;
     if (href === "/evaluations") return hasRole("admin", "hr", "branch_manager", "accountant", "auditor") || hasPermission("evaluations.view_all", "evaluations.evaluate", "evaluations.assign");
     if (href === "/my-evaluations" || href === "/report") return true;

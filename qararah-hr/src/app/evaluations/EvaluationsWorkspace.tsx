@@ -6,6 +6,8 @@ import { toWesternDigits } from "@/lib/digits";
 import EvaluationDialog from "./EvaluationDialog";
 import EvaluationAssignmentDialog from "./EvaluationAssignmentDialog";
 import EvaluationReports from "./EvaluationReports";
+import SalesEvaluationImport from "./SalesEvaluationImport";
+import SalesEvaluationReviewBoard, { type SalesReview } from "./SalesEvaluationReviewBoard";
 import { employeeName, monthLabel, type Role, type EvaluatedEmployee, type EvaluationAssignment, type EvaluationRecord, type EvaluatorOption } from "./evaluation-model";
 import "./EvaluationsWorkspace.css";
 
@@ -23,6 +25,11 @@ type Props = {
   canEvaluateAll: boolean;
   isBranchManager: boolean;
   canViewReport: boolean;
+  canImportSales: boolean;
+  canViewSalesReviews: boolean;
+  salesReviews: SalesReview[];
+  salesReviewsUnavailable: boolean;
+  salesTargets: { goal_id: string; employee_id: string; title: string; target_value: number | null; actual_value: number | null }[];
 };
 type Filter = "all" | "mine_pending" | "mine_submitted" | "partial" | "complete" | "unassigned";
 const filterLabels: Record<Filter, string> = { all: "كل الموظفين", mine_pending: "بانتظار تقييمي", mine_submitted: "تم تقييمي", partial: "تقييم غير مكتمل", complete: "اكتملت التقييمات", unassigned: "بدون مقيّم" };
@@ -38,7 +45,7 @@ function EvaluationIcon({ kind }: { kind: "star" | "people" | "search" }) {
   </svg>;
 }
 
-export default function EvaluationsWorkspace({ role, userId, profileEmployeeId, month, employees, assignments, evaluators, evaluations, evaluatorNames, canAssignEvaluators, canEvaluateAll, isBranchManager, canViewReport }: Props) {
+export default function EvaluationsWorkspace({ role, userId, profileEmployeeId, month, employees, assignments, evaluators, evaluations, evaluatorNames, canAssignEvaluators, canEvaluateAll, isBranchManager, canViewReport, canImportSales, canViewSalesReviews, salesReviews, salesReviewsUnavailable, salesTargets }: Props) {
   const router = useRouter();
   const canAssign = role === "admin" || role === "hr" || canAssignEvaluators;
   const [search, setSearch] = useState("");
@@ -49,7 +56,7 @@ export default function EvaluationsWorkspace({ role, userId, profileEmployeeId, 
   const [evaluationEmployeeId, setEvaluationEmployeeId] = useState<string | null>(null);
   const [assignmentEmployeeId, setAssignmentEmployeeId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [activeTab, setActiveTab] = useState<"work" | "reports">("work");
+  const [activeTab, setActiveTab] = useState<"work" | "reports" | "sales" | "sales_reviews">("work");
   const [isPending, startTransition] = useTransition();
   const [pendingMonth, setPendingMonth] = useState(month);
   const branches = [...new Map(employees.map(employee => [employee.branch_id, employee.branch_name || "الفرع غير محدد"])).entries()].sort((a, b) => a[1].localeCompare(b[1], "ar"));
@@ -98,9 +105,9 @@ export default function EvaluationsWorkspace({ role, userId, profileEmployeeId, 
   }
 
   return <section className="evaluation-board" dir="rtl">
-    <header className="evaluation-board-hero"><div><span>الموارد البشرية / متابعة الأداء</span><h1>{activeTab === "work" ? "التقييمات الشهرية" : "تقرير تقييم الأداء"}</h1><p>{activeTab === "work" ? "اختر الموظف وافتح نافذة التقييم، ثم سجّل إجاباتك وملاحظاتك." : "راجع النتائج وقارن الفروع والإدارات وصدّر التقرير حسب الفلاتر التي تحددها."}</p></div><div className="evaluation-period"><EvaluationIcon kind="star"/><div><small>فترة التقييم</small><strong>{monthLabel(month)}</strong></div></div></header>
-    <nav className="evaluation-workspace-tabs" aria-label="تقييم الأداء"><button type="button" className={activeTab === "work" ? "active" : ""} aria-pressed={activeTab === "work"} onClick={() => setActiveTab("work")}>★ الشغل</button>{canViewReport && <button type="button" className={activeTab === "reports" ? "active" : ""} aria-pressed={activeTab === "reports"} onClick={() => setActiveTab("reports")}>▦ التقارير</button>}</nav>
-    {activeTab === "reports" && canViewReport ? <EvaluationReports month={month} onMonthChange={chooseMonth} employees={employees} assignments={assignments} evaluations={evaluations} evaluatorNames={evaluatorNames}/> : <div className="evaluation-board-body">
+    <header className="evaluation-board-hero"><div><span>الموارد البشرية / متابعة الأداء</span><h1>{activeTab === "work" ? "التقييمات الشهرية" : activeTab === "sales" ? "استيراد وتقييم المبيعات" : activeTab === "sales_reviews" ? "مراجعة درجات المبيعات" : "تقرير تقييم الأداء"}</h1><p>{activeTab === "work" ? "اختر الموظف وافتح نافذة التقييم، ثم سجّل إجاباتك وملاحظاتك." : activeTab === "sales" ? "حلل ملفات ERPNext محليًا واحفظ ملخص النتائج لمراجعته من مدير الفرع." : activeTab === "sales_reviews" ? "راجع ملخصات المبيعات واحفظ قرارك ودرجتك وملاحظتك باسمك ووقت القرار." : "راجع النتائج وقارن الفروع والإدارات وصدّر التقرير حسب الفلاتر التي تحددها."}</p></div><div className="evaluation-period"><EvaluationIcon kind="star"/><div><small>فترة التقييم</small><strong>{monthLabel(month)}</strong></div></div></header>
+    <nav className="evaluation-workspace-tabs" aria-label="تقييم الأداء"><button type="button" className={activeTab === "work" ? "active" : ""} aria-pressed={activeTab === "work"} onClick={() => setActiveTab("work")}>★ الشغل</button>{canViewReport && <button type="button" className={activeTab === "reports" ? "active" : ""} aria-pressed={activeTab === "reports"} onClick={() => setActiveTab("reports")}>▦ التقارير</button>}{canImportSales && <button type="button" className={activeTab === "sales" ? "active" : ""} aria-pressed={activeTab === "sales"} onClick={() => setActiveTab("sales")}>↥ استيراد المبيعات</button>}{canViewSalesReviews && <button type="button" className={activeTab === "sales_reviews" ? "active" : ""} aria-pressed={activeTab === "sales_reviews"} onClick={() => setActiveTab("sales_reviews")}>✓ مراجعة المبيعات</button>}</nav>
+    {activeTab === "reports" && canViewReport ? <EvaluationReports month={month} onMonthChange={chooseMonth} employees={employees} assignments={assignments} evaluations={evaluations} evaluatorNames={evaluatorNames}/> : activeTab === "sales" && canImportSales ? <SalesEvaluationImport month={month} employees={employees} targets={salesTargets}/> : activeTab === "sales_reviews" && canViewSalesReviews ? <SalesEvaluationReviewBoard rows={salesReviews} month={month} unavailable={salesReviewsUnavailable}/> : <div className="evaluation-board-body">
       <div className="evaluation-board-metrics">
         <article><span>الموظفون المعروضون</span><strong>{matching.length}<small>موظف</small></strong><p>ضمن نطاق صلاحياتك والفلاتر المحددة</p></article>
         <article className="waiting"><span>بانتظار تقييمي</span><strong>{matching.filter(row => matchesFilter(row, "mine_pending")).length}<small>موظف</small></strong><p>موظفون متاحون لك ولم ترسل تقييمهم</p></article>

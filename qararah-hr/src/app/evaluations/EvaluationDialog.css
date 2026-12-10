@@ -198,3 +198,4 @@
   .evaluation-answer-options { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .evaluation-answer-dialog .evaluation-answer-option { flex-wrap: nowrap; min-height: 40px; }
 }
+.evaluation-score-source{display:inline-flex;align-items:center;justify-self:start;padding:4px 7px;border-radius:7px;font-size:9px;font-weight:700;white-space:nowrap}.evaluation-score-source.system{background:#eaf6f1;color:#197356}.evaluation-score-source.sales{background:#fff5df;color:#8c681b}.evaluation-score-source.manual{background:#eef3f8;color:#587088}.evaluation-answer-evidence summary span{color:#ad452e}.evaluation-answer-question:has(.evaluation-score-source.sales) .evaluation-answer-evidence textarea{border-color:#e4c779;background:#fffdf7}
