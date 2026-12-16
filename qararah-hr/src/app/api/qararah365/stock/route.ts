@@ -1,9 +1,9 @@
-import { canManageSalesDrive } from "@/lib/sales-drive-access";
+import { canViewQararahReports } from "@/lib/qararah-report-access";
 import { fetchStock } from "@/lib/erpnext-stock";
 import { fetchSalesReport } from "@/lib/erpnext-sales";
 
 export async function GET(request: Request) {
-  if (!await canManageSalesDrive()) return Response.json({ error: "غير مصرح." }, { status: 403 });
+  if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح." }, { status: 403 });
   const query = new URL(request.url).searchParams;
   try {
     const branch = query.get("branch") || "holding";

@@ -1,8 +1,8 @@
-import { canManageSalesDrive } from "@/lib/sales-drive-access";
+import { canViewQararahReports } from "@/lib/qararah-report-access";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request) {
-  if (!await canManageSalesDrive()) return Response.json({ error: "غير مصرح." }, { status: 403 });
+  if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح." }, { status: 403 });
   const query = new URL(request.url).searchParams;
   const supabase = await createClient();
   const { data, error } = await supabase.from("qararah365_followups").select("*")
@@ -13,7 +13,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!await canManageSalesDrive()) return Response.json({ error: "غير مصرح." }, { status: 403 });
+  if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح." }, { status: 403 });
   let body;
   try { body = await request.json(); } catch { return Response.json({ error: "بيانات غير صالحة." }, { status: 400 }); }
   if (!["holding", "gr", "enbaak"].includes(body.branch) || typeof body.customer !== "string" ||

@@ -1,8 +1,8 @@
-import { canManageSalesDrive } from "@/lib/sales-drive-access";
+import { canViewQararahReports } from "@/lib/qararah-report-access";
 import { fetchSalesReport, validateSalesFilters } from "@/lib/erpnext-sales";
 
 export async function GET(request: Request) {
-  if (!await canManageSalesDrive()) return Response.json({ error: "غير مصرح بعرض التقارير المالية." }, { status: 403 });
+  if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح بعرض التقارير المالية." }, { status: 403 });
   const params = new URL(request.url).searchParams;
   const filters = { from: params.get("from") || "", to: params.get("to") || "",
     group: params.get("group") || "", measure: params.get("measure") || "", branch: params.get("branch") || "enbaak" };

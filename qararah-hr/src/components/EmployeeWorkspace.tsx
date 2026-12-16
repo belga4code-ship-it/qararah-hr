@@ -5,6 +5,7 @@ import LogoutButton from "@/components/LogoutButton";
 import MobileWorkspaceNavigation from "@/components/MobileWorkspaceNavigation";
 import EmployeeQuickSearch from "@/components/EmployeeQuickSearch";
 import { createClient } from "@/lib/supabase/server";
+import { canViewQararahReports } from "@/lib/qararah-report-access";
 
 const navigation = [
   { label: "محاكاة التسعير", href: "/qararah365/pricing", icon: "◈", breadcrumb: "محاكاة التسعير" },
@@ -56,12 +57,10 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
   const permissions = (accessProfile?.additional_permissions as string[] | null) ?? [];
   const hasRole = (...values: string[]) => values.some((value) => roles.includes(value));
   const hasPermission = (...values: string[]) => values.some((value) => permissions.includes(value));
+  const isQararahReportViewer = email.toLowerCase() === "belga@qararah.test" && await canViewQararahReports();
   const isBasicEmployee = hasRole("employee") && !hasRole("admin", "hr", "branch_manager", "accountant", "auditor", "yard_supervisor");
   const canSee = (href: string) => {
-    if (href === "/qararah365/pricing") return hasRole("admin", "hr", "accountant");
-    if (href === "/qararah365/stock") return hasRole("admin", "hr");
-    if (href === "/qararah365/debts") return hasRole("admin", "hr");
-    if (href === "/qararah365") return hasRole("admin", "hr");
+    if (href.startsWith("/qararah365")) return isQararahReportViewer;
     if (href === "/") return true;
     if (href === "/employees") return hasRole("admin", "hr", "branch_manager", "auditor") || hasPermission("employees.view_all", "employees.edit", "employees.manage_accounts");
     if (href === "/attendance/import") return hasRole("admin", "hr") || hasPermission("attendance.import");

@@ -12,7 +12,7 @@ export const instant = false;
 export default async function PricingPage() {
   await connection();
   const access = await financeUser();
-  if (!access) redirect("/login");
+  if (!access) redirect("/");
   return <EmployeeWorkspace userName={access.user.email || "مستخدم النظام"} email={access.user.email || ""}
     roleLabel="" breadcrumb="محاكاة التسعير">
     <PricingWorkspace branches={salesConnections()} />
