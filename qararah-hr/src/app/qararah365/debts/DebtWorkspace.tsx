@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import type { DebtReport, DebtRow } from "@/lib/erpnext-debts";
 import CustomerDirectory from "./CustomerDirectory";
 import FollowupEditor from "./FollowupEditor";
+import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, type CacheInfo } from "../ReportPresentation";
 
 const format = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 });
 function overdueAt(row: DebtRow, days: number) {
@@ -24,7 +25,8 @@ export default function DebtWorkspace({ branches }: { branches: { id: string; na
   const today = new Date().toISOString().slice(0, 10);
   const [branch, setBranch] = useState(branches[0].id);
   const [date, setDate] = useState(today);
-  const [report, setReport] = useState<DebtReport | null>(null);
+  const [report, setReport] = useState<(DebtReport & { _cache?: CacheInfo }) | null>(null);
+  const [force, setForce] = useState(false);
   const [days, setDays] = useState(30);
   const [mode, setMode] = useState("due");
   const [group, setGroup] = useState("all");
@@ -53,10 +55,11 @@ export default function DebtWorkspace({ branches }: { branches: { id: string; na
   async function run(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(""); setReport(null); setSelected([]); setDrafts([]); setGroup("all");
     try {
-      const response = await fetch("/api/qararah365/debts?" + new URLSearchParams({ branch, date }), { cache: "no-store" });
+      const response = await fetch("/api/qararah365/debts?" + new URLSearchParams({ branch, date, refresh: force ? "1" : "0" }), { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setReport(data);
+      setForce(false);
       if (!data.agingAvailable) setMode("payment");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر جلب التقرير."); }
     finally { setBusy(false); }
@@ -89,10 +92,18 @@ export default function DebtWorkspace({ branches }: { branches: { id: string; na
     <form className="bi-filters" onSubmit={run}>
       <label>الفرع<select value={branch} onChange={event => setBranch(event.target.value)}>{branches.map(item => <option key={item.id} value={item.id} disabled={!item.configured}>{item.name}</option>)}</select></label>
       <label>تاريخ التقرير<input type="date" required value={date} onChange={event => setDate(event.target.value)} /></label>
+      <label><span><input type="checkbox" checked={force} onChange={e => setForce(e.target.checked)} /> تحديث مباشر</span></label>
       <button disabled={busy}>{busy ? "جارٍ الجلب…" : "جلب الذمم من ERPNext"}</button>
     </form>
     {error && <p role="alert" className="bi-error">{error}</p>}
     {report && <>
+      <Freshness cache={report._cache} fetchedAt={report.fetchedAt} />
+      <ReportBrief title="متابعة المديونيات" source={report.branch + " · ERPNext · " + report.date} date={report.fetchedAt}
+        points={[
+          "عدد العملاء المطابقين للفلاتر " + reportNumber(rows.length) + ".",
+          ...totals(rows, days).map(t => "إجمالي المديونية " + reportNumber(t.balance) + " " + t.currency + (report.agingAvailable ? " · المتأخر " + days + " يوماً فأكثر " + reportNumber(t.overdue) : "") + "."),
+          ...(!report.agingAvailable ? ["بيانات أعمار الاستحقاق غير متاحة."] : []),
+        ]} />
       <div className="bi-tools"><button onClick={() => setTab("debts")}>متابعة الديون</button>
         <button onClick={() => setTab("directory")}>دليل العملاء والمجموعات</button></div>
       {tab === "directory" ? <CustomerDirectory report={report} /> : <>
@@ -118,15 +129,17 @@ export default function DebtWorkspace({ branches }: { branches: { id: string; na
         {item.totals.map(total => <span key={total.currency}>{format.format(total.balance)} {total.currency}</span>)}
         <button onClick={() => setGroup(item.name)}>عرض المجموعة</button></article>)}</div>
       <div className="bi-tools"><button onClick={() => void exportExcel()} disabled={!rows.length}>تصدير Excel</button>
-        <button onClick={() => window.print()}>تصدير PDF</button>
         <button disabled={!selected.length} onClick={() => setDrafts(rows.filter(row => selected.includes(row.id)).map(row => `السلام عليكم ${row.name}، نرجو مراجعة رصيدكم المستحق ${format.format(row.balance)} ${row.currency} بتاريخ ${report.date}. نشكركم على تعاونكم. إدارة قرارة.`))}>تجهيز رسائل المحددين</button>
       </div>
+      <ReportPrintButtons />
+      <div className="report-detail">
       {drafts.map((draft, index) => <p key={index} className="bi-summary">{draft}</p>)}
-      <div className="bi-table"><table><thead><tr><th>تحديد</th><th>العميل</th><th>الهاتف</th><th>المجموعة</th><th>المديونية</th><th>العملة</th><th>آخر دفعة</th><th>أيام دون سداد</th><th>المتأخر حسب الأيام</th><th>المتابعة</th></tr></thead>
-        <tbody>{rows.map(row => <tr key={row.id}><td><input type="checkbox" checked={selected.includes(row.id)} onChange={event => setSelected(current => event.target.checked ? [...current, row.id] : current.filter(id => id !== row.id))} /></td>
-          <td>{row.name}</td><td><span dir="ltr">{row.phone ?? "—"}</span> {row.phone && <button onClick={() => void navigator.clipboard.writeText(row.phone!).catch(() => setError("تعذر نسخ الرقم."))}>نسخ</button>}</td><td>{row.group}</td><td>{format.format(row.balance)} {row.balance > noticeLimit && <span title="فوق حد التنبيه">⚠</span>}</td><td>{row.currency}</td><td>{row.lastPayment ?? "غير متاح"}</td>
-          <td>{row.daysSincePayment ?? "غير متاح"}</td><td>{report.agingAvailable ? format.format(overdueAt(row, days)) : "غير متاح"}</td><td><button onClick={() => setFollowup(row)}>متابعة</button></td></tr>)}</tbody></table></div>
+      <div className="bi-table report-responsive"><table><thead><tr><th>تحديد</th><th>العميل</th><th>الهاتف</th><th>المجموعة</th><th>المديونية</th><th>العملة</th><th>آخر دفعة</th><th>أيام دون سداد</th><th>المتأخر حسب الأيام</th><th>المتابعة</th></tr></thead>
+        <tbody>{rows.map(row => <tr key={row.id}><td data-label="تحديد"><input type="checkbox" checked={selected.includes(row.id)} onChange={event => setSelected(current => event.target.checked ? [...current, row.id] : current.filter(id => id !== row.id))} /></td>
+          <td data-label="العميل">{row.name}</td><td data-label="الهاتف"><span dir="ltr">{row.phone ?? "—"}</span> {row.phone && <button onClick={() => void navigator.clipboard.writeText(row.phone!).catch(() => setError("تعذر نسخ الرقم."))}>نسخ</button>}</td><td data-label="المجموعة">{row.group}</td><td data-label="المديونية">{format.format(row.balance)} {row.balance > noticeLimit && <span title="فوق حد التنبيه">⚠</span>}</td><td data-label="العملة">{row.currency}</td><td data-label="آخر دفعة">{row.lastPayment ?? "غير متاح"}</td>
+          <td data-label="أيام دون سداد">{row.daysSincePayment ?? "غير متاح"}</td><td data-label="المتأخر حسب الأيام">{report.agingAvailable ? format.format(overdueAt(row, days)) : "غير متاح"}</td><td data-label="المتابعة"><button onClick={() => setFollowup(row)}>متابعة</button></td></tr>)}</tbody></table></div>
       {followup && <FollowupEditor key={followup.id} row={followup} branch={report.branchId} close={() => setFollowup(null)} />}
+      </div>
       </>}
     </>}
   </main>;

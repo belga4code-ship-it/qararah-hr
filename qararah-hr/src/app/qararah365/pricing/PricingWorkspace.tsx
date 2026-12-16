@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { calculateReplacement } from "@/lib/qararah-exchange";
 import { itemCategory } from "@/lib/sales-analysis";
+import { ReportBrief, ReportPrintButtons, reportNumber } from "../ReportPresentation";
 
 type Rate = { id: string; rate_date: string; usd_lyd: number; source: string; created_at: string };
 type Item = { code: string; name: string; group: string; unit: string; qty: number; value: number;
@@ -22,6 +23,7 @@ export default function PricingWorkspace({ branches }: { branches: { id: string;
   const [retail, setRetail] = useState(10);
   const [mode, setMode] = useState<"markup" | "margin">("markup");
   const [search, setSearch] = useState("");
+  const [actualSales, setActualSales] = useState<Record<string, number> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -57,7 +59,7 @@ export default function PricingWorkspace({ branches }: { branches: { id: string;
     finally { setBusy(false); }
   }
   const loadPricing = useCallback(async () => {
-    setBusy(true); setError(""); setMessage(""); setData(null);
+    setBusy(true); setError(""); setMessage(""); setData(null); setActualSales(null);
     try {
       const response = await fetch("/api/qararah365/pricing?" + new URLSearchParams({ branch }), { cache: "no-store" });
       const body = await response.json();
@@ -66,6 +68,23 @@ export default function PricingWorkspace({ branches }: { branches: { id: string;
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر جلب الدراسة."); }
     finally { setBusy(false); }
   }, [branch]);
+  async function compareActualSales() {
+    setBusy(true); setError("");
+    try {
+      const end = new Date(today + "T00:00:00Z");
+      const start = new Date(end.getTime() - 29 * 86400000).toISOString().slice(0, 10);
+      const response = await fetch("/api/qararah365/profit?" + new URLSearchParams({ branch, from: start, to: today, group: "Item Code" }), { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok || body._cache?.stale || !Array.isArray(body.rows)) throw new Error();
+      const values: Record<string, number> = {};
+      for (const row of body.rows) {
+        if (row.item_code && row.currency === "LYD" && Number(row.qty) > 0 && Number(row.selling_amount) > 0)
+          values[String(row.item_code)] = Number(row.selling_amount) / Number(row.qty);
+      }
+      setActualSales(values);
+    } catch { setError("تعذر جلب متوسط البيع الفعلي بعملة الدينار."); }
+    finally { setBusy(false); }
+  }
   useEffect(() => {
     if (currentId && branchConfigured) void loadPricing();
   }, [currentId, branchConfigured, loadPricing]);
@@ -81,11 +100,12 @@ export default function PricingWorkspace({ branches }: { branches: { id: string;
       const Excel = (await import("exceljs")).default;
       const book = new Excel.Workbook();
       const sheet = book.addWorksheet("دراسة التسعير", { views: [{ rightToLeft: true }] });
-      sheet.addRow(["الصنف", "الاسم", "الوحدة", "الكمية", "القيمة الدفترية", "تكلفة USD", "فاتورة المصدر", "تاريخها", "سعر الصرف", "تكلفة التعويض", "جملة مقترحة", "بيع فرع مقترح"]);
+      sheet.addRow(["الصنف", "الاسم", "الوحدة", "الكمية", "القيمة الدفترية", "تكلفة USD", "فاتورة المصدر", "تاريخها", "سعر الصرف", "تكلفة التعويض", "جملة مقترحة", "بيع فرع مقترح", ...(actualSales ? ["متوسط البيع الفعلي", "مقارنة التعويض"] : [])]);
       for (const item of rows) {
         const f = figures(item);
         sheet.addRow([item.code, item.name, item.unit, item.qty, item.value, item.cost?.usd ?? "", item.cost?.invoice ?? "",
-          item.cost?.date ?? "", data?.rate.usd_lyd ?? "", f?.cost ?? "", f?.wholesale ?? "", f?.retail ?? ""]);
+          item.cost?.date ?? "", data?.rate.usd_lyd ?? "", f?.cost ?? "", f?.wholesale ?? "", f?.retail ?? "",
+          ...(actualSales ? [actualSales[item.code] ?? "", !f || actualSales[item.code] == null ? "" : actualSales[item.code] < f.cost ? "أقل من التعويض" : "يغطي التعويض"] : [])]);
       }
       sheet.getRow(1).font = { bold: true }; sheet.columns.forEach(c => { c.width = 22; });
       const url = URL.createObjectURL(new Blob([new Uint8Array(await book.xlsx.writeBuffer())]));
@@ -121,13 +141,24 @@ export default function PricingWorkspace({ branches }: { branches: { id: string;
     {data && current && data.rate.rate_date === today && <>
       <p className="bi-summary">{data.branch} · سعر الصرف {format.format(Number(data.rate.usd_lyd))} · فواتير القابضة المفحوصة {data.invoicesChecked}</p>
       <p>التكلفة من آخر فاتورة دولار مطابقة ضمن آخر 100 فاتورة بالدولار للقابضة. سعر الفرع المقترح يفترض الشراء بسعر الجملة المقترح. الشحن والجمارك غير مضافة تلقائياً.</p>
+      <ReportBrief title="محاكاة التسعير" source={data.branch + " · فواتير القابضة · " + today} date={today}
+        points={[
+          "سعر الصرف المستخدم " + reportNumber(Number(data.rate.usd_lyd)) + " د.ل للدولار.",
+          "أصناف لها تكلفة دولار مطابقة " + reportNumber(rows.filter(i => i.cost).length) + " من " + reportNumber(rows.length) + ".",
+          "نسبة القابضة " + reportNumber(wholesale) + "٪ · نسبة الفرع " + reportNumber(retail) + "٪ · " + (mode === "markup" ? "زيادة على التكلفة." : "هامش من سعر البيع."),
+        ]} />
       <div className="bi-tools"><label>بحث<input type="search" value={search} onChange={e => setSearch(e.target.value)} /></label>
-        <button onClick={() => void exportExcel()}>تصدير Excel</button><button onClick={() => window.print()}>تصدير PDF</button></div>
-      <div className="bi-table"><table><thead><tr>{["الصنف", "الاسم", "الوحدة", "الكمية", "القيمة الدفترية", "تكلفة USD", "فاتورة المصدر", "تاريخها", "تكلفة التعويض", "جملة مقترحة", "بيع فرع مقترح"].map(t => <th key={t}>{t}</th>)}</tr></thead>
+        <button disabled={busy} onClick={() => void compareActualSales()}>مقارنة متوسط البيع لآخر 30 يوماً</button>
+        <button onClick={() => void exportExcel()}>تصدير Excel</button></div>
+      {actualSales && <p>المقارنة تستخدم متوسط البيع المسجل بالدينار خلال آخر 30 يوماً. تحقق من تطابق وحدة القياس قبل اعتماد النتيجة.</p>}
+      <ReportPrintButtons />
+      <div className="bi-table report-detail"><table><thead><tr>{["الصنف", "الاسم", "الوحدة", "الكمية", "القيمة الدفترية", "تكلفة USD", "فاتورة المصدر", "تاريخها", "تكلفة التعويض", "جملة مقترحة", "بيع فرع مقترح", ...(actualSales ? ["متوسط البيع الفعلي", "مقارنة التعويض"] : [])].map(t => <th key={t}>{t}</th>)}</tr></thead>
         <tbody>{rows.map(item => { const f = figures(item); return <tr key={item.code}>
           <td>{item.code}</td><td>{item.name}</td><td>{item.unit}</td><td>{format.format(item.qty)}</td><td>{format.format(item.value)}</td>
           <td>{item.cost ? format.format(item.cost.usd) : "تكلفة غير متاحة"}</td><td>{item.cost?.invoice ?? "—"}</td><td>{item.cost?.date ?? "—"}</td>
           <td>{f ? format.format(f.cost) : "—"}</td><td>{f ? format.format(f.wholesale) : "—"}</td><td>{f ? format.format(f.retail) : "—"}</td>
+          {actualSales && <><td>{actualSales[item.code] == null ? "—" : format.format(actualSales[item.code])}</td>
+            <td>{!f || actualSales[item.code] == null ? "غير متاح" : actualSales[item.code] < f.cost ? "أقل من التعويض" : "يغطي التعويض"}</td></>}
         </tr>; })}</tbody></table></div>
     </>}
   </main>;

@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/server";
 import { canViewQararahReports } from "@/lib/qararah-report-access";
 
 const navigation = [
+  { label: "تقرير المدير اليومي", href: "/qararah365/management", icon: "▤", breadcrumb: "تقرير المدير اليومي" },
+  { label: "تحليل الربحية", href: "/qararah365/profit", icon: "◈", breadcrumb: "تحليل الربحية" },
   { label: "محاكاة التسعير", href: "/qararah365/pricing", icon: "◈", breadcrumb: "محاكاة التسعير" },
   { label: "إدارة المخزون", href: "/qararah365/stock", icon: "▦", breadcrumb: "إدارة المخزون" },
   { label: "متابعة المديونيات", href: "/qararah365/debts", icon: "▤", breadcrumb: "متابعة المديونيات" },

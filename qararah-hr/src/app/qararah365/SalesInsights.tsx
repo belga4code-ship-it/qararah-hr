@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { useState } from "react";
 import type { SalesReport } from "@/lib/erpnext-sales";
 import { itemCategory } from "@/lib/sales-analysis";
@@ -60,8 +59,30 @@ export default function SalesInsights({ report, connections, category, setCatego
     if (!requests.length) setMessage("لا توجد اتصالات مهيأة للمقارنة.");
     setLoading(false);
   }
+  async function compareMonth() {
+    setLoading(true); setMessage(""); setComparison([]);
+    const end = new Date(report.filters.to + "T00:00:00Z");
+    const day = end.getUTCDate();
+    const currentStart = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
+    const previousStart = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 1, 1));
+    const previousLast = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 0)).getUTCDate();
+    const previousEnd = new Date(Date.UTC(previousStart.getUTCFullYear(), previousStart.getUTCMonth(), Math.min(day, previousLast)));
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    try {
+      const periods = [[iso(currentStart), iso(end)], [iso(previousStart), iso(previousEnd)]];
+      const values = await Promise.all(periods.map(async ([from, to]) => {
+        const query = new URLSearchParams({ branch: report.filters.branch || "enbaak", from, to, group: report.filters.group, measure: "Value" });
+        const response = await fetch("/api/qararah365/sales?" + query, { cache: "no-store" });
+        const data = await response.json() as SalesReport;
+        if (!response.ok) throw new Error();
+        return data.rows.filter(r => !Number(r.indent) && r.entity).reduce((s, r) => s + (Number(r.total) || 0), 0);
+      }));
+      setComparison(values.map((value, i) => ({ name: periods[i].join(" — "), value })));
+      setMessage(values[1] ? "التغير الشهري حتى اليوم المناظر " + format.format((values[0] - values[1]) / Math.abs(values[1]) * 100) + "٪" : "لا توجد قيمة أساس لحساب نسبة التغير.");
+    } catch { setMessage("تعذر جلب المقارنة الشهرية."); }
+    finally { setLoading(false); }
+  }
   return <div className="bi-insights">
-    <div className="bi-print-brand"><Image src="/qararah-mark.jpeg" width={48} height={48} alt="" /> قرارة 365 · تقرير المبيعات</div>
     <div className="bi-cards">
       <article><span>{report.filters.measure === "Value" ? "إجمالي المبيعات" : "إجمالي الكمية"}</span><strong>{format.format(total)}</strong></article>
       {items !== null && <article><span>عدد الأصناف</span><strong>{format.format(items)}</strong></article>}
@@ -78,6 +99,7 @@ export default function SalesInsights({ report, connections, category, setCatego
       </select></label>
       <button disabled={loading} onClick={() => void compare("branches")}>مقارنة الفروع</button>
       <button disabled={loading} onClick={() => void compare("year")}>مقارنة السنة السابقة</button>
+      <button disabled={loading} onClick={() => void compareMonth()}>مقارنة الشهر السابق</button>
     </div>
     {loading && <p role="status">جارٍ جلب المقارنة…</p>}
     {message && <p role="status">{message}</p>}

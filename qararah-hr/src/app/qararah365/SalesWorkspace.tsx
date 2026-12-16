@@ -4,6 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import type { SalesReport } from "@/lib/erpnext-sales";
 import { itemCategory, rankingNames, selectSalesRows, salesSections, type Ranking } from "@/lib/sales-analysis";
 import SalesInsights from "./SalesInsights";
+import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, type CacheInfo } from "./ReportPresentation";
 
 const groups = [["Item Group", "مجموعة الصنف"], ["Item", "الصنف"], ["Customer Group", "مجموعة العميل"], ["Customer", "العميل"]];
 const number = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 });
@@ -12,7 +13,8 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
   const [branch, setBranch] = useState(connections[0].id);
   const connection = connections.find(item => item.id === branch)!;
   const year = new Date().getFullYear();
-  const [report, setReport] = useState<SalesReport | null>(null);
+  const [report, setReport] = useState<(SalesReport & { _cache?: CacheInfo }) | null>(null);
+  const [force, setForce] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [ranking, setRanking] = useState<Ranking>("all");
@@ -72,11 +74,13 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
     const form = new FormData(event.currentTarget);
     const query = new URLSearchParams();
     for (const key of ["from", "to", "group", "measure", "branch"]) query.set(key, String(form.get(key)));
+    if (force) query.set("refresh", "1");
     try {
       const response = await fetch("/api/qararah365/sales?" + query, { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "تعذر جلب التقرير.");
       setReport(data);
+      setForce(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر جلب التقرير."); }
     finally { setBusy(false); }
   }
@@ -92,6 +96,7 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
       <label>إلى تاريخ<input type="date" name="to" required defaultValue={year + "-12-31"} /></label>
       <label>التحليل حسب<select name="group">{groups.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label>المقياس<select name="measure"><option value="Value">القيمة</option><option value="Quantity">الكمية</option></select></label>
+      <label><span><input type="checkbox" checked={force} onChange={e => setForce(e.target.checked)} /> تحديث مباشر من ERPNext</span></label>
       <button disabled={busy || !connection.configured}>{busy ? "جارٍ جلب التقرير…" : "جلب التقرير من ERPNext"}</button>
       <button type="button" onClick={saveFilters}>حفظ الفلاتر</button>
       <button type="button" onClick={loadFilters}>تحميل المحفوظ</button>
@@ -100,6 +105,12 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
     {error && <p role="alert" className="bi-error">{error}</p>}
     {!report && !busy && !error && <p className="bi-empty">اختر الفترة وطريقة التحليل ثم اضغط جلب التقرير.</p>}
     {report && <section aria-label="نتائج تحليل المبيعات">
+      <Freshness cache={report._cache} fetchedAt={report.fetchedAt} />
+      <ReportBrief title="تحليل المبيعات" source={report.branchName + " · ERPNext · " + report.filters.from + " — " + report.filters.to}
+        date={report.fetchedAt} points={[
+          ...(report.filters.measure === "Value" ? ["إجمالي المبيعات المعروضة للفترة " + reportNumber(report.rows.filter(r => !Number(r.indent) && r.entity).reduce((s, r) => s + (Number(r.total) || 0), 0)) + " بعملة الشركة."] : ["التقرير يعرض الكميات حسب وحداتها الأصلية."]),
+          "عدد صفوف التقرير " + reportNumber(report.rows.length) + " · التصنيف " + (groups.find(([v]) => v === report.filters.group)?.[1] || report.filters.group) + ".",
+        ]} />
       <SalesInsights key={report.fetchedAt} report={report} connections={connections} category={category} setCategory={setCategory} />
       <div className="bi-tools">
         <label>ترتيب الأصناف<select value={ranking} disabled={report.filters.group !== "Item"} onChange={event => setRanking(event.target.value as Ranking)}>
@@ -107,19 +118,19 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
         </select></label>
         <label><input type="checkbox" checked={excludeSmall} disabled={report.filters.group !== "Item"} onChange={event => setExcludeSmall(event.target.checked)} /> استبعاد الكميات الأقل من متر</label>
         <button onClick={() => void exportExcel()} disabled={exporting || !rows.length}>تصدير Excel</button>
-        <button onClick={() => window.print()} disabled={!rows.length}>تصدير PDF</button>
       </div>
+      <ReportPrintButtons />
       <div className="bi-summary"><strong>{report.branchName} · تم الاتصال وجلب {report.rows.length} صفاً</strong>
         <span>{report.filters.from} — {report.filters.to} · {groups.find(([value]) => value === report.filters.group)?.[1]} · {report.filters.measure === "Value" ? "القيمة" : "الكمية"}</span>
         <span>زمن الاستجابة {number.format(report.responseMs / 1000)} ثانية · آخر جلب {new Date(report.fetchedAt).toLocaleString("ar-LY")}</span></div>
       <p>الإجماليات معروضة كما أعادها ERPNext. الصفوف قد تشمل مجموعات رئيسية وفرعية، لذلك لا تُجمع معاً.</p>
-      {rows.length === 0 ? <p>لا توجد بيانات لهذه الفترة.</p> : sections.map(section => <div key={section.name}><h2>{section.name}</h2><div className="bi-table"><table>
+      <div className="report-detail">{rows.length === 0 ? <p>لا توجد بيانات لهذه الفترة.</p> : sections.map(section => <div key={section.name}><h2>{section.name}</h2><div className="bi-table report-responsive"><table>
         <thead><tr>{report.columns.map(column => <th key={column.fieldname}>{column.label}</th>)}</tr></thead>
         <tbody>{section.rows.map((row, index) => <tr key={index}>{report.columns.map((column, col) =>
-          <td key={column.fieldname} style={col === 0 ? { paddingInlineStart: 14 + Math.min(Number(row.indent) || 0, 8) * 16 } : undefined}>
+          <td key={column.fieldname} data-label={column.label} style={col === 0 ? { paddingInlineStart: 14 + Math.min(Number(row.indent) || 0, 8) * 16 } : undefined}>
             {typeof row[column.fieldname] === "number" ? number.format(row[column.fieldname] as number) : row[column.fieldname] ?? "—"}
           </td>)}</tr>)}</tbody>
-      </table></div></div>)}
+      </table></div></div>)}</div>
     </section>}
   </main>;
 }
