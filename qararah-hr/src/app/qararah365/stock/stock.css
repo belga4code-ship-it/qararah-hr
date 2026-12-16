@@ -1,0 +1,15 @@
+.bi-page .bi-tools input[type="number"] {
+  width: 90px;
+  height: auto;
+  padding: 8px;
+  border: 1px solid #bacdd1;
+  border-radius: 8px;
+  font: inherit;
+}
+.bi-page details.bi-tools[open] { display: flex; }
+.bi-page details.bi-tools:not([open]) { display: block; }
+.bi-page details summary { cursor: pointer; font-weight: 700; }
+.bi-page details > .bi-table { margin: 12px 0; }
+@media print {
+  .bi-page details { display: none !important; }
+}

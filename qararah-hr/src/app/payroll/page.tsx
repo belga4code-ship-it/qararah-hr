@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import EmployeeWorkspace from "@/components/EmployeeWorkspace";
 import { loadAccessProfile } from "@/lib/supabase/profile";
 import { createClient } from "@/lib/supabase/server";
-import PayrollWorkspace, { type AttendanceRecord, type AttendanceReview, type PayrollAuditEntry, type PayrollItem, type PayrollRequest, type RequestEvent } from "./PayrollWorkspace";
+import PayrollWorkspace, { type AttendanceRecord, type AttendanceReview, type PayrollAuditEntry, type PayrollItem, type RequestEvent } from "./PayrollWorkspace";
 import "./payroll.css";
 
 export const instant = false;
@@ -35,7 +35,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
     ?? (isBranchManager && !canManageAll ? profile.branch_id : branches[0]?.id ?? null);
   let run: Record<string, unknown> | null = null;
   let items: PayrollItem[] = [];
-  let requests: PayrollRequest[] = [];
+  let requests: RequestEvent[] = [];
   let auditEntries: PayrollAuditEntry[] = [];
   let attendanceRecords: AttendanceRecord[] = [];
   let requestEvents: RequestEvent[] = [];
@@ -90,7 +90,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
         attendance_required: requiredByEmployee.get(item.employee_id) ?? true,
         attendance_review: attendanceByEmployee.get(item.employee_id) ?? { total: 0, late: 0, absent: 0, incomplete: 0, needsReview: 0, missingPunch: 0 },
       }));
-      requests = (requestData ?? []) as unknown as PayrollRequest[];
+      requests = (requestData ?? []) as unknown as RequestEvent[];
       requestEvents = (requestData ?? []) as unknown as RequestEvent[];
       attendanceRecords = attendanceRows.map(({ employee_id, attendance_date, status, first_in }) => ({ employee_id, attendance_date, status, first_in }));
       const auditIds = [String(run.id), ...baseItems.map((item) => item.id), ...baseItems.flatMap((item) => item.payroll_lines.map((line) => line.id))];

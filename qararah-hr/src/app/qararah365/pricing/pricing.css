@@ -1,0 +1,8 @@
+.bi-page .bi-tools input[type="search"] {
+  width: min(240px, 60vw);
+  height: auto;
+  padding: 8px 12px;
+  border: 1px solid #bacdd1;
+  border-radius: 8px;
+  font: inherit;
+}

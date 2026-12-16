@@ -1,0 +1,118 @@
+import "server-only";
+import { branchConnections } from "./erpnext-sales";
+
+export type DebtRow = {
+  id: string; name: string; group: string; currency: string; balance: number;
+  phone: string | null;
+  customerCode: string; sales: number; active: boolean;
+  lastPayment: string | null; lastAmount: number | null; daysSincePayment: number | null;
+  overdue: number | null; age: number | null; aging: { days: number; amount: number }[];
+};
+export type DirectoryCustomer = { code: string; name: string; group: string; phone: string | null; enabled: boolean; active: boolean; sales: number; balance: number; currency: string };
+export type DebtReport = { rows: DebtRow[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean };
+
+export async function fetchDebts(branch: string, date: string): Promise<DebtReport> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date) throw new Error("تاريخ التقرير غير صحيح.");
+  const config = branchConnections().find(item => item.id === branch);
+  if (!config?.key || !config.secret) throw new Error("اتصال الفرع غير مهيأ.");
+  const base = new URL(config.url);
+  if (base.protocol !== "https:" || base.username || base.password) throw new Error("عنوان الاتصال غير صالح.");
+  async function run(name: string, filters: Record<string, unknown>) {
+    const url = new URL("/api/method/frappe.desk.query_report.run", base);
+    url.searchParams.set("report_name", name);
+    url.searchParams.set("ignore_prepared_report", "1");
+    url.searchParams.set("filters", JSON.stringify({ company: config!.company, ...filters }));
+    const response = await fetch(url, {
+      headers: { Authorization: `token ${config!.key}:${config!.secret}` },
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(60000),
+    });
+    if (!response.ok) throw new Error(`تعذر تشغيل تقرير الذمم (HTTP ${response.status}).`);
+    const body = await response.json();
+    if (!Array.isArray(body.message?.result)) throw new Error("استجابة تقرير الذمم غير صالحة.");
+    return body.message.result as Record<string, unknown>[];
+  }
+  const ledger = await run("Garrara Customer Ledger Summary", { from_date: date.slice(0, 4) + "-01-01", to_date: date });
+  let aging: Record<string, unknown>[] = [];
+  let agingAvailable = true;
+  try {
+    aging = await run("Accounts Receivable", {
+      report_date: date, ageing_based_on: "Due Date", calculate_ageing_with: "Report Date",
+      range: "30,60,90,120", party_type: "Customer",
+    });
+  } catch { agingAvailable = false; }
+  let activeCodes = new Set<string>();
+  let activityAvailable = true;
+  const activityStart = new Date(date);
+  activityStart.setUTCDate(activityStart.getUTCDate() - 90);
+  try {
+    const activity = await run("Sales Analytics", {
+      from_date: activityStart.toISOString().slice(0, 10), to_date: date,
+      tree_type: "Customer", doc_type: "Sales Invoice", value_quantity: "Value",
+      range: "Monthly", curves: "all",
+    });
+    activeCodes = new Set(activity.filter(row => Number(row.total) > 0).map(row => String(row.entity)));
+  } catch { activityAvailable = false; }
+  const rows = new Map<string, DebtRow>();
+  const ledgerByCustomer = new Map<string, { sales: number; balance: number; currency: string }>();
+  const days = (value: unknown) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const difference = (Date.parse(date) - Date.parse(value)) / 86400000;
+    return Number.isFinite(difference) && difference >= 0 ? Math.floor(difference) : null;
+  };
+  for (const row of ledger) {
+    if (row.party) ledgerByCustomer.set(String(row.party), {
+      sales: Number(row.invoiced_amount) || 0, balance: Number(row.closing_balance) || 0,
+      currency: String(row.currency || row.account_currency || ""),
+    });
+    if (!row.party || !Number.isFinite(Number(row.closing_balance)) || Number(row.closing_balance) <= 0) continue;
+    const currency = String(row.currency || row.account_currency || "");
+    const id = String(row.party) + "|" + currency;
+    const lastPayment = typeof row.latest_payment_date === "string" ? row.latest_payment_date : null;
+    rows.set(id, { id, name: String(row.customer_name || row.party_name || row.party), phone: null,
+      customerCode: String(row.party), sales: Number(row.invoiced_amount) || 0, active: activeCodes.has(String(row.party)),
+      group: String(row.customer_group || "غير محدد"), currency, balance: Number(row.closing_balance),
+      lastPayment, lastAmount: row.latest_payment_amount == null ? null : Number(row.latest_payment_amount),
+      daysSincePayment: days(lastPayment), overdue: agingAvailable ? 0 : null, age: null, aging: [] });
+  }
+  const customers: DirectoryCustomer[] = [];
+  let phoneOffset = 0;
+  while (true) {
+    const url = new URL("/api/resource/Customer", base);
+    url.searchParams.set("fields", JSON.stringify(["name", "customer_name", "customer_group", "disabled", "mobile_no"]));
+    url.searchParams.set("limit_page_length", "500");
+    url.searchParams.set("limit_start", String(phoneOffset));
+    const response = await fetch(url, {
+      headers: { Authorization: `token ${config.key}:${config.secret}` },
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(60000),
+    });
+    if (!response.ok) throw new Error("تعذر قراءة أرقام العملاء.");
+    const body = await response.json();
+    if (!Array.isArray(body.data)) throw new Error("بيانات العملاء غير صالحة.");
+    for (const customer of body.data) {
+      const code = String(customer.name);
+      const debt = ledgerByCustomer.get(code);
+      customers.push({ code, name: String(customer.customer_name || code), group: String(customer.customer_group || "غير محدد"),
+        phone: customer.mobile_no ? String(customer.mobile_no) : null, enabled: !Number(customer.disabled),
+        active: activeCodes.has(code), sales: debt?.sales ?? 0, balance: debt?.balance ?? 0, currency: debt?.currency ?? "" });
+    }
+    if (body.data.length < 500) break;
+    phoneOffset += 500;
+  }
+  const phones = new Map(customers.map(customer => [customer.code, customer.phone]));
+  for (const row of rows.values()) row.phone = phones.get(row.customerCode) ?? null;
+  for (const row of aging) {
+    const id = String(row.party) + "|" + String(row.currency || "");
+    const target = rows.get(id);
+    if (!target) continue;
+    const age = Number(row.age);
+    const amount = Number(row.outstanding);
+    if (Number.isFinite(age) && age > 0 && Number.isFinite(amount) && amount > 0) {
+      target.aging.push({ days: age, amount });
+      target.overdue = (target.overdue ?? 0) + amount;
+      target.age = Math.max(target.age ?? 0, age);
+    }
+  }
+  return { rows: [...rows.values()], customers, date, branch: config.name, branchId: branch,
+    fetchedAt: new Date().toISOString(), agingAvailable, activityAvailable };
+}

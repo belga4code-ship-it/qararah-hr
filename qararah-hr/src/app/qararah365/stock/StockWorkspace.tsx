@@ -1,0 +1,135 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import type { StockResult } from "@/lib/erpnext-stock";
+import { itemCategory, itemUnit } from "@/lib/sales-analysis";
+
+const reports = [["Stock Balance", "رصيد المخزون"], ["Stock Ageing", "أعمار المخزون"], ["Stock Ledger", "حركات المخزون"]];
+const number = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 });
+
+export default function StockWorkspace({ branches }: { branches: { id: string; name: string; configured: boolean }[] }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const initial = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+  const [branch, setBranch] = useState(branches[0].id);
+  const [report, setReport] = useState("Stock Balance");
+  const [from, setFrom] = useState(initial);
+  const [to, setTo] = useState(today);
+  const [warehouse, setWarehouse] = useState("");
+  const [item, setItem] = useState("");
+  const [category, setCategory] = useState("الكل");
+  const [movement, setMovement] = useState("all");
+  const [minimum, setMinimum] = useState(0);
+  const [velocity, setVelocity] = useState<Record<string, number> | null>(null);
+  const [result, setResult] = useState<StockResult | null>(null);
+  const [visibleFields, setVisibleFields] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [snapshot, setSnapshot] = useState({ branch, report, from, to });
+  const columns = (result?.columns ?? []).filter(column => visibleFields.includes(column.fieldname));
+  const rows = (result?.rows ?? []).filter(row => {
+    const code = { entity: row.item_code, stock_uom: row.stock_uom };
+    const categoryMatches = category === "الكل" || itemCategory(code) === category;
+    const balance = Number(row.bal_qty);
+    const matchesMovement = movement === "all" ||
+      (movement === "stagnant" && balance > 0 && !Number(row.in_qty) && !Number(row.out_qty)) ||
+      (movement === "low" && balance <= minimum) || (movement === "negative" && balance < 0);
+    return snapshot.report !== "Stock Balance" || (categoryMatches && matchesMovement);
+  });
+  async function load(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(""); setResult(null); setVelocity(null);
+    try {
+      const response = await fetch("/api/qararah365/stock?" + new URLSearchParams({ branch, report, from, to, warehouse, item }), { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      const preferred = ["item_code", "item_name", "item_group", "warehouse", "stock_uom", "bal_qty", "bal_val", "in_qty", "out_qty", "reserved_stock"];
+      const selected = report === "Stock Balance" ? data.columns.filter((c: { fieldname: string }) => preferred.includes(c.fieldname)) : data.columns;
+      setVisibleFields((selected.length ? selected : data.columns).map((c: { fieldname: string }) => c.fieldname));
+      setResult(data); setSnapshot({ branch, report, from, to });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر جلب المخزون."); }
+    finally { setBusy(false); }
+  }
+  async function loadVelocity() {
+    setBusy(true); setError("");
+    try {
+      const response = await fetch("/api/qararah365/stock?" + new URLSearchParams({
+        branch: snapshot.branch, from: snapshot.from, to: snapshot.to, mode: "velocity",
+      }), { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setVelocity(Object.fromEntries(data.rows.map((row: Record<string, string | number>) => [String(row.entity), Number(row.total) || 0])));
+    } catch { setError("تعذر جلب مبيعات الأصناف."); }
+    finally { setBusy(false); }
+  }
+  function coverage(row: Record<string, string | number | null>) {
+    const sold = velocity?.[String(row.item_code)] ?? 0;
+    const days = Math.max(1, Math.round((Date.parse(snapshot.to) - Date.parse(snapshot.from)) / 86400000) + 1);
+    return sold > 0 ? Math.max(0, Number(row.bal_qty) || 0) / (sold / days) : null;
+  }
+  const warehouses = new Map<string, { items: number; value: number }>();
+  if (snapshot.report === "Stock Balance") for (const row of rows) {
+    const name = String(row.warehouse || "غير محدد");
+    const entry = warehouses.get(name) ?? { items: 0, value: 0 };
+    entry.items++; entry.value += Number(row.bal_val) || 0; warehouses.set(name, entry);
+  }
+  async function excel() {
+    if (!result) return;
+    try {
+      const Excel = (await import("exceljs")).default;
+      const workbook = new Excel.Workbook();
+      const sheet = workbook.addWorksheet("المخزون", { views: [{ rightToLeft: true }] });
+      sheet.addRow([...columns.map(c => c.label), ...(snapshot.report === "Stock Balance" ? ["التصنيف", "وحدة القياس"] : []), ...(velocity ? ["مبيعات الفترة بكل المستودعات", "تغطية تقديرية بالأيام"] : [])]);
+      for (const row of rows) {
+        sheet.addRow([...columns.map(c => row[c.fieldname] ?? ""), ...(snapshot.report === "Stock Balance" ? [itemCategory({ entity: row.item_code }), itemUnit(row)] : []),
+          ...(velocity ? [velocity[String(row.item_code)] ?? 0, coverage(row) ?? ""] : [])]);
+      }
+      sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+      sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF176E65" } };
+      sheet.columns.forEach(column => { column.width = 22; });
+      const url = URL.createObjectURL(new Blob([new Uint8Array(await workbook.xlsx.writeBuffer())]));
+      const link = document.createElement("a"); link.href = url; link.download = "Qararah-Stock.xlsx"; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setError("تعذر تصدير Excel."); }
+  }
+  return <main className="bi-page page-content" dir="rtl">
+    <header><p className="bi-eyebrow">قرارة 365 — ذكاء الأعمال</p><h1>تحليل المخزون</h1></header>
+    <form className="bi-filters" onSubmit={load}>
+      <label>الفرع<select value={branch} onChange={e => setBranch(e.target.value)}>{branches.map(b => <option key={b.id} value={b.id} disabled={!b.configured}>{b.name}</option>)}</select></label>
+      <label>التقرير<select value={report} onChange={e => setReport(e.target.value)}>{reports.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label>من<input type="date" required value={from} onChange={e => setFrom(e.target.value)} /></label>
+      <label>إلى<input type="date" required value={to} onChange={e => setTo(e.target.value)} /></label>
+      <label>المستودع<input value={warehouse} placeholder="كل المستودعات" onChange={e => setWarehouse(e.target.value)} /></label>
+      <label>كود الصنف<input value={item} placeholder="كل الأصناف" onChange={e => setItem(e.target.value)} /></label>
+      <button disabled={busy || !branches.find(b => b.id === branch)?.configured}>{busy ? "جارٍ الجلب…" : "جلب التقرير"}</button>
+    </form>
+    {error && <p role="alert" className="bi-error">{error}</p>}
+    {result && <>
+      <div className="bi-summary">{result.branch} · {snapshot.from} — {snapshot.to} · {rows.length} صف</div>
+      {snapshot.report === "Stock Balance" && <>
+        <div className="bi-cards"><article><span>قيمة الرصيد المعروض</span><strong>{number.format(rows.reduce((sum, r) => sum + (Number(r.bal_val) || 0), 0))} د.ل</strong></article></div>
+        {warehouses.size > 0 && <details><summary>مقارنة المستودعات</summary>
+          <div className="bi-table"><table><thead><tr><th>المستودع</th><th>عدد صفوف الأصناف</th><th>قيمة الرصيد د.ل</th></tr></thead>
+            <tbody>{[...warehouses].map(([name, entry]) => <tr key={name}><td>{name}</td><td>{entry.items}</td><td>{number.format(entry.value)}</td></tr>)}</tbody>
+          </table></div>
+        </details>}
+        <div className="bi-tools">
+          <label>التصنيف<select value={category} onChange={e => setCategory(e.target.value)}>{["الكل", "جملة", "قص مخصوص", "خدمات", "غير مصنف"].map(c => <option key={c}>{c}</option>)}</select></label>
+          <label>الحركة<select value={movement} onChange={e => setMovement(e.target.value)}><option value="all">الكل</option><option value="stagnant">دون وارد أو صادر بالفترة</option><option value="low">رصيد منخفض</option><option value="negative">رصيد سالب</option></select></label>
+          <label>حد الرصيد<input type="number" value={minimum} onChange={e => setMinimum(Number(e.target.value))} /></label>
+          <button disabled={busy} onClick={() => void loadVelocity()}>تحليل سرعة البيع والتغطية</button>
+        </div>
+        <p>الكميات معروضة بوحداتها الأصلية، ومنها المتر الطولي والمربع.</p>
+        {velocity && <p>التغطية تستخدم مبيعات الصنف في الشركة خلال الفترة ومخزون المستودع المعروض. مبيعات الصنف تشمل جميع مستودعات الشركة.</p>}
+      </>}
+      <details className="bi-tools"><summary>اختيار أعمدة التقرير</summary>{result.columns.map(c => <label key={c.fieldname}><input type="checkbox" checked={visibleFields.includes(c.fieldname)} onChange={e => setVisibleFields(current => e.target.checked ? [...current, c.fieldname] : current.filter(f => f !== c.fieldname))} />{c.label}</label>)}</details>
+      <div className="bi-tools"><button onClick={() => void excel()}>تصدير Excel</button><button onClick={() => window.print()}>تصدير PDF</button></div>
+      <div className="bi-table"><table><thead><tr>{columns.map(c => <th key={c.fieldname}>{c.label}</th>)}
+        {snapshot.report === "Stock Balance" && <><th>التصنيف</th><th>الوحدة</th></>}
+        {velocity && <><th>كمية مباعة بالشركة</th><th>تغطية بالأيام</th></>}
+      </tr></thead><tbody>{rows.map((row, index) => <tr key={index}>
+        {columns.map(c => <td key={c.fieldname}>{typeof row[c.fieldname] === "number" ? number.format(row[c.fieldname] as number) : row[c.fieldname] ?? "—"}</td>)}
+        {snapshot.report === "Stock Balance" && <><td>{itemCategory({ entity: row.item_code })}</td><td>{itemUnit(row)}</td></>}
+        {velocity && <><td>{number.format(velocity[String(row.item_code)] ?? 0)}</td><td>{coverage(row) === null ? "—" : number.format(coverage(row)!)}</td></>}
+      </tr>)}</tbody></table></div>
+    </>}
+  </main>;
+}
