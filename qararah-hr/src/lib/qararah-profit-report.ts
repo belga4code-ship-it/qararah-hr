@@ -16,7 +16,7 @@ export async function fetchProfitReport(branch: string, from: string, to: string
   const body = await stockRequest(branch, "/api/method/frappe.desk.query_report.run", {
     report_name: "Gross Profit", ignore_prepared_report: "1",
     filters: JSON.stringify({ company: config.company, from_date: from, to_date: to, group_by: group, include_returned_invoices: 1 }),
-  });
+  }, 90000);
   const report = body.message;
   if (!Array.isArray(report?.columns) || !Array.isArray(report?.result)) throw new Error("استجابة التقرير غير صالحة.");
   const columns = report.columns.filter((c: Record<string, unknown>) => typeof c.fieldname === "string")

@@ -10,6 +10,9 @@ import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, type CacheInf
 
 type Cached<T> = T & { _cache?: CacheInfo };
 type Section<T> = { data: Cached<T> | null; error: string };
+type InvoiceSummary = { count: number; fetchedAt: string; rows: {
+  name: string; posting_date: string; customer: string; grand_total: number; currency: string;
+}[] };
 
 export default function ManagementReport({ branches }: { branches: { id: string; name: string; configured: boolean }[] }) {
   const [branch, setBranch] = useState(branches[0].id);
@@ -21,8 +24,10 @@ export default function ManagementReport({ branches }: { branches: { id: string;
   const [stock, setStock] = useState<Section<StockResult>>({ data: null, error: "" });
   const [debts, setDebts] = useState<Section<DebtReport>>({ data: null, error: "" });
   const [profit, setProfit] = useState<Section<ProfitReport>>({ data: null, error: "" });
-  const [invoices, setInvoices] = useState<Section<ProfitReport>>({ data: null, error: "" });
+  const [invoices, setInvoices] = useState<Section<InvoiceSummary>>({ data: null, error: "" });
   const [busy, setBusy] = useState(false);
+  const [retryingProfit, setRetryingProfit] = useState(false);
+  const [stage, setStage] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [cacheMessage, setCacheMessage] = useState("");
   const invalidPeriod = from > to || (Date.parse(to) - Date.parse(from)) / 86400000 > 366;
@@ -39,14 +44,19 @@ export default function ManagementReport({ branches }: { branches: { id: string;
         set({ data: body, error: "" });
       } catch (e) { set({ data: null, error: e instanceof Error ? e.message : "تعذر الجلب." }); }
     }
-    await Promise.all([
-      get("/api/qararah365/sales", { from, to, group: "Item Group", measure: "Value" }, setSales),
-      get("/api/qararah365/sales", { from, to, group: "Item", measure: "Value" }, setItems),
-      get("/api/qararah365/stock", { from, to, report: "Stock Balance" }, setStock),
-      get("/api/qararah365/debts", { date: to }, setDebts),
-      get("/api/qararah365/profit", { from, to, group: "Item Code" }, setProfit),
-      get("/api/qararah365/profit", { from, to, group: "Invoice" }, setInvoices),
-    ]);
+    setStage("الفواتير");
+    await get("/api/qararah365/invoices", { from, to }, setInvoices);
+    setStage("مجموعات المبيعات");
+    await get("/api/qararah365/sales", { from, to, group: "Item Group", measure: "Value" }, setSales);
+    setStage("الأصناف");
+    await get("/api/qararah365/sales", { from, to, group: "Item", measure: "Value" }, setItems);
+    setStage("المخزون");
+    await get("/api/qararah365/stock", { from, to, report: "Stock Balance" }, setStock);
+    setStage("الذمم");
+    await get("/api/qararah365/debts", { date: to }, setDebts);
+    setStage("الربح الإجمالي");
+    await get("/api/qararah365/profit", { from, to, group: "Item Code" }, setProfit);
+    setStage("");
     setBusy(false);
   }, []);
   async function run(event: FormEvent<HTMLFormElement>) {
@@ -69,19 +79,34 @@ export default function ManagementReport({ branches }: { branches: { id: string;
       setCacheMessage("تم مسح النسخ المؤقتة. جلب التقرير التالي سيعيد بناءها.");
     } catch { setCacheMessage("تعذر مسح النسخ المؤقتة."); }
   }
+  async function retryProfit() {
+    if (!snapshot || busy || retryingProfit) return;
+    setRetryingProfit(true);
+    setProfit({ data: null, error: "" });
+    try {
+      const response = await fetch("/api/qararah365/profit?" + new URLSearchParams({
+        branch: snapshot.branch, from: snapshot.from, to: snapshot.to, group: "Item Code", refresh: "1",
+      }), { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "تعذر جلب الربحية.");
+      setProfit({ data: body, error: "" });
+    } catch (error) {
+      setProfit({ data: null, error: error instanceof Error ? error.message : "تعذر جلب الربحية." });
+    } finally { setRetryingProfit(false); }
+  }
   const salesTotal = sales.data?.rows.filter(r => !Number(r.indent) && r.entity).reduce((s, r) => s + (Number(r.total) || 0), 0);
   const topSales = sales.data?.rows.filter(r => !Number(r.indent) && r.entity)
     .sort((a, b) => (Number(b.total) || 0) - (Number(a.total) || 0))[0];
   const itemRows = (items.data?.rows ?? []).filter(r => !Number(r.indent) && r.entity)
     .sort((a, b) => (Number(b.total) || 0) - (Number(a.total) || 0));
-  const invoiceRows = invoices.data?.rows.filter(r => r.sales_invoice || r.invoice || r.voucher_no) ?? [];
+  const invoiceRows = invoices.data?.rows ?? [];
   const stockRows = stock.data?.rows ?? [];
   const debtCurrencies = new Map<string, number>();
   for (const row of debts.data?.rows ?? []) debtCurrencies.set(row.currency || "عملة غير محددة", (debtCurrencies.get(row.currency || "عملة غير محددة") || 0) + row.balance);
   const points = [
     ...(sales.data && salesTotal !== undefined ? ["مبيعات الفترة " + reportNumber(salesTotal) + " بعملة الشركة."] : []),
     ...(items.data ? ["عدد الأصناف الظاهرة في تحليل المبيعات " + reportNumber(itemRows.length) + "."] : []),
-    ...(invoices.data ? ["عدد الفواتير الظاهرة في تحليل الربح " + reportNumber(invoiceRows.length) + "."] : []),
+    ...(invoices.data ? ["عدد فواتير البيع المعتمدة " + reportNumber(invoices.data.count) + "."] : []),
     ...(topSales ? ["أعلى مجموعة مبيعات معروضة " + topSales.entity + " بقيمة " + reportNumber(Number(topSales.total) || 0) + "."] : []),
     ...(stock.data ? ["صفوف المخزون ذات الرصيد السالب " + reportNumber(stockRows.filter(r => Number(r.bal_qty) < 0).length) + "."] : []),
     ...[...debtCurrencies].map(([currency, amount]) => "إجمالي الذمم " + reportNumber(amount) + " " + currency + "."),
@@ -106,6 +131,7 @@ export default function ManagementReport({ branches }: { branches: { id: string;
       <button disabled={busy || invalidPeriod || !branches.find(b => b.id === branch)?.configured}>{busy ? "جارٍ إعداد التقرير…" : "إعداد تقرير المدير"}</button>
       <button type="button" onClick={() => void clearCache()} disabled={busy}>مسح النسخ المؤقتة</button>
     </form>
+    {busy && <p className="report-freshness" role="status">جارٍ جلب {stage || "التقرير"} من ERPNext… تظهر الأقسام تدريجياً.</p>}
     {invalidPeriod && <p className="bi-error">اختر فترة مرتبة لا تتجاوز سنة.</p>}
     {cacheMessage && <p role="status">{cacheMessage}</p>}
     {snapshot && <>
@@ -124,12 +150,10 @@ export default function ManagementReport({ branches }: { branches: { id: string;
             <tbody>{itemRows.slice(0, 20).map((r, i) => <tr key={i}><td>{r.entity}</td><td>{reportNumber(Number(r.total) || 0)}</td><td>{r.sales_quantity == null ? "—" : reportNumber(Number(r.sales_quantity) || 0)}</td></tr>)}</tbody></table></div></>}
         <h2>الفواتير المباعة</h2>{invoices.error && <p className="bi-error">{invoices.error}</p>}
         {invoices.data && <><Freshness cache={invoices.data._cache} fetchedAt={invoices.data.fetchedAt} />
-          <p>عدد الفواتير الظاهرة في تحليل الربح {reportNumber(invoiceRows.length)}. الجدول يعرض أول 30 فاتورة.</p>
-          <div className="bi-table"><table><thead><tr><th>الفاتورة</th><th>العميل</th><th>المبلغ</th><th>الربح الإجمالي</th></tr></thead>
-            <tbody>{invoiceRows.slice(0, 30).map((r, i) => {
-              const amount = r.base_amount ?? r.selling_amount ?? r.amount;
-              return <tr key={i}><td>{r.sales_invoice ?? r.invoice ?? r.voucher_no}</td><td>{r.customer ?? "—"}</td><td>{amount == null ? "—" : reportNumber(Number(amount) || 0)}</td><td>{r.gross_profit == null ? "—" : reportNumber(Number(r.gross_profit) || 0)}</td></tr>;
-            })}</tbody></table></div></>}
+          <p>عدد فواتير البيع المعتمدة {reportNumber(invoices.data.count)}. الجدول يعرض أحدث 30 فاتورة، والمرتجعات منفصلة عن هذا العدد.</p>
+          <div className="bi-table"><table><thead><tr><th>الفاتورة</th><th>التاريخ</th><th>العميل</th><th>المبلغ</th><th>العملة</th></tr></thead>
+            <tbody>{invoiceRows.map(r => <tr key={r.name}><td>{r.name}</td><td>{r.posting_date}</td><td>{r.customer}</td>
+              <td>{reportNumber(Number(r.grand_total) || 0)}</td><td>{r.currency}</td></tr>)}</tbody></table></div></>}
         <h2>المخزون</h2>{stock.error && <p className="bi-error">{stock.error}</p>}
         {stock.data && <><Freshness cache={stock.data._cache} fetchedAt={stock.data.fetchedAt} />
           <p>صفوف الأصناف دون حركة بالفترة المحددة {reportNumber(stockRows.filter(r => Number(r.bal_qty) > 0 && !Number(r.in_qty) && !Number(r.out_qty)).length)}.</p></>}
@@ -137,7 +161,9 @@ export default function ManagementReport({ branches }: { branches: { id: string;
         {debts.data && <><Freshness cache={debts.data._cache} fetchedAt={debts.data.fetchedAt} />
           <div className="bi-table"><table><thead><tr><th>العميل</th><th>المجموعة</th><th>الرصيد</th><th>العملة</th></tr></thead>
             <tbody>{[...debts.data.rows].sort((a, b) => b.balance - a.balance).map(r => <tr key={r.id}><td>{r.name}</td><td>{r.group}</td><td>{reportNumber(r.balance)}</td><td>{r.currency}</td></tr>)}</tbody></table></div></>}
-        <h2>الربحية</h2>{profit.error && <p className="bi-error">{profit.error}</p>}
+        <h2>الربحية</h2>{profit.error && <div className="bi-error"><p>{profit.error}</p>
+          <button type="button" disabled={busy || retryingProfit} onClick={() => void retryProfit()}>
+            {retryingProfit ? "جارٍ إعادة المحاولة…" : "إعادة محاولة الربحية فقط"}</button></div>}
         {profit.data && <><Freshness cache={profit.data._cache} fetchedAt={profit.data.fetchedAt} />
           <div className="bi-table"><table><thead><tr><th>الصنف</th><th>الربح الإجمالي</th><th>العملة</th></tr></thead>
             <tbody>{profit.data.rows.map((r, i) => <tr key={i}><td>{r.item_code ?? "—"}</td><td>{r.gross_profit == null ? "—" : reportNumber(Number(r.gross_profit))}</td><td>{r.currency ?? "غير محددة"}</td></tr>)}</tbody></table></div></>}

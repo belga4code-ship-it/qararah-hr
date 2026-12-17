@@ -2,6 +2,8 @@ import { canViewQararahReports } from "@/lib/qararah-report-access";
 import { fetchProfitReport } from "@/lib/qararah-profit-report";
 import { cachedQararahReport, reportCacheKey } from "@/lib/qararah-report-cache";
 
+export const maxDuration = 120;
+
 export async function GET(request: Request) {
   if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح." }, { status: 403 });
   const query = new URL(request.url).searchParams;
@@ -11,7 +13,19 @@ export async function GET(request: Request) {
     const report = await cachedQararahReport(reportCacheKey("profit", filters), query.get("refresh") === "1",
       () => fetchProfitReport(filters.branch, filters.from, filters.to, filters.group));
     return Response.json(report, { headers: { "Cache-Control": "private, no-store" } });
-  } catch {
-    return Response.json({ error: "تعذر جلب تقرير الربح الإجمالي. تحقق من الفترة واتصال ERPNext." }, { status: 502 });
+  } catch (error) {
+    const cause = error instanceof Error ? error : null;
+    const code = cause && "cause" in cause && typeof cause.cause === "object" && cause.cause !== null && "code" in cause.cause
+      ? String(cause.cause.code) : "";
+    const message = cause?.name === "TimeoutError" || code === "UND_ERR_CONNECT_TIMEOUT"
+      ? "تقرير الربح الإجمالي تأخر من ERPNext. جرّب فترة أقصر ثم أعد الجلب."
+      : /HTTP (401|403)/.test(cause?.message || "")
+        ? "حساب الربط لا يملك صلاحية قراءة تقرير الربح الإجمالي."
+        : /HTTP (502|503|504)/.test(cause?.message || "")
+          ? "سيرفر ERPNext مشغول حالياً. أعد المحاولة بعد دقائق."
+          : cause?.message === "استجابة التقرير غير صالحة."
+            ? "رجعت استجابة غير مكتملة من تقرير الربح الإجمالي. أعد المحاولة."
+            : "تعذر جلب تقرير الربح الإجمالي. تحقق من اتصال ERPNext أو اختر فترة أقصر.";
+    return Response.json({ error: message }, { status: 502 });
   }
 }
