@@ -3,6 +3,7 @@ import { createHash, createSign, randomUUID } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import type { ErpReportSnapshot } from "./erp-report-sync";
 import { isSyncDataset, type SyncDataset } from "./qararah-sync-datasets";
+import { googleOauthAccessToken, googleOauthStatus } from "./google-drive-oauth";
 
 const driveApi = "https://www.googleapis.com/drive/v3";
 const uploadApi = "https://www.googleapis.com/upload/drive/v3";
@@ -14,21 +15,28 @@ type DriveFile = { id: string; name: string; size?: string; createdTime?: string
 export type ErpSyncFile = { id: string; name: string; branch: string; dataset: SyncDataset; month: string;
   size: number; rowCount: number; createdTime: string; verified: boolean };
 
-export function driveSyncConfigured() {
+function serviceAccountConfigured() {
   return Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL && process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY &&
     (process.env.GOOGLE_DRIVE_ERP_FOLDER_ID || process.env.GOOGLE_DRIVE_SALES_FOLDER_ID));
 }
 
+export async function driveSyncStatus() {
+  const oauth = await googleOauthStatus();
+  if (oauth.connected) return { configured: true, mode: "oauth" as const, email: oauth.email, oauthAvailable: true };
+  if (serviceAccountConfigured()) return { configured: true, mode: "service_account" as const, email: null, oauthAvailable: oauth.available };
+  return { configured: false, mode: null, email: null, oauthAvailable: oauth.available };
+}
+
 function rootFolderId() {
   const id = process.env.GOOGLE_DRIVE_ERP_FOLDER_ID || process.env.GOOGLE_DRIVE_SALES_FOLDER_ID;
-  if (!driveSyncConfigured() || !id || !/^[A-Za-z0-9_-]{10,}$/.test(id))
+  if (!serviceAccountConfigured() || !id || !/^[A-Za-z0-9_-]{10,}$/.test(id))
     throw new Error("إعداد Google Drive غير مكتمل. أضف حساب الخدمة ومعرّف المجلد على الخادم.");
   return id;
 }
 
 let cachedToken: { value: string; expiresAt: number } | null = null;
 let checkedSharedRoot: { id: string; checkedAt: number } | null = null;
-async function accessToken() {
+async function serviceAccountAccessToken() {
   rootFolderId();
   if (cachedToken && cachedToken.expiresAt > Date.now() + 60000) return cachedToken.value;
   const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL!;
@@ -53,9 +61,16 @@ async function accessToken() {
   return body.access_token;
 }
 
-async function findSyncFolder(token: string) {
-  const root = rootFolderId();
-  if (!checkedSharedRoot || checkedSharedRoot.id !== root || Date.now() - checkedSharedRoot.checkedAt > 300000) {
+type DriveContext = { token: string; root: string; mode: "oauth" | "service_account" };
+async function driveContext(): Promise<DriveContext> {
+  const oauthToken = await googleOauthAccessToken();
+  if (oauthToken) return { token: oauthToken, root: "root", mode: "oauth" };
+  return { token: await serviceAccountAccessToken(), root: rootFolderId(), mode: "service_account" };
+}
+
+async function findSyncFolder(context: DriveContext) {
+  const { root, token } = context;
+  if (context.mode === "service_account" && (!checkedSharedRoot || checkedSharedRoot.id !== root || Date.now() - checkedSharedRoot.checkedAt > 300000)) {
     const rootResponse = await fetch(`${driveApi}/files/${encodeURIComponent(root)}?${new URLSearchParams({ fields: "id,driveId,mimeType", supportsAllDrives: "true" })}`, {
       headers: { authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(15000),
     });
@@ -76,12 +91,13 @@ async function findSyncFolder(token: string) {
   return body.files?.[0]?.id ?? null;
 }
 
-async function ensureSyncFolder(token: string) {
-  const existing = await findSyncFolder(token);
+async function ensureSyncFolder(context: DriveContext) {
+  const { token } = context;
+  const existing = await findSyncFolder(context);
   if (existing) return existing;
   const response = await fetch(`${driveApi}/files?${new URLSearchParams({ fields: "id,name", supportsAllDrives: "true" })}`, {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ name: folderName, mimeType: "application/vnd.google-apps.folder", parents: [rootFolderId()] }),
+    body: JSON.stringify({ name: folderName, mimeType: "application/vnd.google-apps.folder", parents: [context.root] }),
     cache: "no-store", signal: AbortSignal.timeout(15000),
   });
   const body = await response.json() as { id?: string };
@@ -99,8 +115,9 @@ function fileInfo(file: DriveFile): ErpSyncFile | null {
 }
 
 export async function listErpSyncFiles(month: string): Promise<ErpSyncFile[]> {
-  const token = await accessToken();
-  const folder = await findSyncFolder(token);
+  const context = await driveContext();
+  const { token } = context;
+  const folder = await findSyncFolder(context);
   if (!folder) return [];
   const files: ErpSyncFile[] = [];
   let pageToken = "";
@@ -126,8 +143,9 @@ export async function listErpSyncFiles(month: string): Promise<ErpSyncFile[]> {
 
 export async function verifyErpSyncFile(fileId: string) {
   if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw new Error("معرّف ملف النسخة غير صالح.");
-  const token = await accessToken();
-  const folder = await findSyncFolder(token);
+  const context = await driveContext();
+  const { token } = context;
+  const folder = await findSyncFolder(context);
   if (!folder) throw new Error("مجلد نسخ ERP غير موجود.");
   const params = new URLSearchParams({ fields: "id,name,size,md5Checksum,parents,appProperties", supportsAllDrives: "true" });
   const metadataResponse = await fetch(`${driveApi}/files/${encodeURIComponent(fileId)}?${params}`, {
@@ -170,8 +188,9 @@ export async function uploadErpSyncSnapshot(snapshot: ErpReportSnapshot) {
   if (compressed.length > maxCompressedBytes) throw new Error("حجم الملف المضغوط يتجاوز حد المزامنة؛ لم تُحفظ نسخة ناقصة.");
   const sha256 = createHash("sha256").update(compressed).digest("hex");
   const md5 = createHash("md5").update(compressed).digest("hex");
-  const token = await accessToken();
-  const folder = await ensureSyncFolder(token);
+  const context = await driveContext();
+  const { token } = context;
+  const folder = await ensureSyncFolder(context);
   const boundary = `qararah_erp_${randomUUID().replace(/-/g, "")}`;
   const metadata = {
     name: `${snapshot.branch}__${snapshot.month}__${snapshot.dataset}__${snapshot.fetchedAt.replace(/[:.]/g, "-")}.json.gz`,

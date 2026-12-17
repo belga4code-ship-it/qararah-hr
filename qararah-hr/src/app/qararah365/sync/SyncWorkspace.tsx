@@ -14,9 +14,11 @@ const dateText = (value: string) => value ? new Intl.DateTimeFormat("ar-LY", {
 }).format(new Date(value)) : "—";
 const sizeText = (bytes: number) => bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 
-export default function SyncWorkspace({ branches }: { branches: Branch[] }) {
+export default function SyncWorkspace({ branches, oauthAvailable }: { branches: Branch[]; oauthAvailable: boolean }) {
   const [month, setMonth] = useState(() => tripoliDate().slice(0, 7));
   const [driveReady, setDriveReady] = useState<boolean | null>(null);
+  const [driveMode, setDriveMode] = useState<string | null>(null);
+  const [driveEmail, setDriveEmail] = useState<string | null>(null);
   const [files, setFiles] = useState<ErpSyncFile[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -34,6 +36,8 @@ export default function SyncWorkspace({ branches }: { branches: Branch[] }) {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "تعذر قراءة النسخ المحفوظة.");
       setDriveReady(Boolean(body.configured));
+      setDriveMode(body.mode || null);
+      setDriveEmail(body.email || null);
       setFiles(body.files || []);
     } catch (cause) { setDriveReady(null); setError(cause instanceof Error ? cause.message : "تعذر قراءة النسخ المحفوظة."); }
     finally { setLoading(false); }
@@ -41,6 +45,16 @@ export default function SyncWorkspace({ branches }: { branches: Branch[] }) {
 
   useEffect(() => { void refreshFiles(month); }, [month, refreshFiles]);
   useEffect(() => () => { stopRef.current = true; }, []);
+  useEffect(() => {
+    const result = new URLSearchParams(window.location.search).get("google");
+    if (!result) return;
+    if (result === "connected") setNotice("تم ربط حساب Google. تحقق من ظهوره هنا ثم ابدأ بمزامنة نوع واحد للتجربة.");
+    else setError(result === "wrong-account" ? "تم اختيار حساب Google مختلف عن الحساب المخصص للنسخ." :
+      result === "denied" ? "لم تكتمل موافقة Google على الربط." :
+      result === "state" || result === "session" ? "انتهت جلسة الربط. سجّل الدخول من جديد ثم أعد المحاولة." :
+      "تعذر إكمال ربط Google. تحقق من إعدادات OAuth وتحديث قاعدة البيانات.");
+    window.history.replaceState({}, "", window.location.pathname);
+  }, []);
 
   async function checkConnection(branch: string) {
     setConnections(current => ({ ...current, [branch]: { status: "checking" } }));
@@ -120,9 +134,10 @@ export default function SyncWorkspace({ branches }: { branches: Branch[] }) {
       <button type="button" onClick={() => void refreshFiles(month)} disabled={loading || busy}>{loading ? "جارٍ الفحص…" : "تحديث حالة Drive"}</button>
       <button type="button" className="sync-primary" onClick={() => void syncBranches(configured)} disabled={!driveReady || busy || !configured.length}>مزامنة الفروع المهيأة</button>
       {busy && <button type="button" onClick={() => { stopRef.current = true; setNotice("سنتوقف بعد اكتمال العملية الحالية."); }}>إيقاف بعد العملية الحالية</button>}
+      {oauthAvailable && <a className="sync-connect" href="/api/qararah365/google/connect">{driveMode === "oauth" ? "إعادة ربط حساب Google" : "ربط حساب Google"}</a>}
     </div>
-    {driveReady === false && <p className="sync-warning" role="status">Google Drive غير مهيأ على سيرفر HR. الربط الحالي بحساب الخدمة يحتاج مجلداً داخل Shared Drive؛ حساب Gmail الشخصي يحتاج ربط OAuth منفصلاً. لا يبدأ أي نسخ قبل إكمال طريقة الربط المناسبة.</p>}
-    {driveReady === true && <p className="sync-ready" role="status">اتصال Drive مهيأ. النسخ الظاهرة لشهر {month}: {files.length} ملف، بحجم {sizeText(totalSize)}.</p>}
+    {driveReady === false && <p className="sync-warning" role="status">Google Drive غير مربوط بعد. {oauthAvailable ? "اضغط «ربط حساب Google» واختر الحساب المخصص لنسخ قرارة." : "يلزم إعداد OAuth لحساب Gmail الشخصي، أو حساب خدمة داخل Shared Drive."}</p>}
+    {driveReady === true && <p className="sync-ready" role="status">Google Drive متصل {driveEmail ? `بحساب ${driveEmail}` : "بحساب الخدمة داخل Shared Drive"}. النسخ الظاهرة لشهر {month}: {files.length} ملف، بحجم {sizeText(totalSize)}.</p>}
     {progress && <p className="sync-progress" role="status">جارٍ مزامنة {progress}…</p>}
     {notice && <p className="sync-ready" role="status">{notice}</p>}
     {error && <p className="bi-error" role="alert">{error}</p>}

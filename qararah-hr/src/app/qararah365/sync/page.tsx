@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import EmployeeWorkspace from "@/components/EmployeeWorkspace";
 import { qararahReportUser } from "@/lib/qararah-report-access";
 import { salesConnections } from "@/lib/erpnext-sales";
+import { googleOauthConfigured } from "@/lib/google-drive-oauth";
 import SyncWorkspace from "./SyncWorkspace";
 import "../sales.css";
 
@@ -14,6 +15,6 @@ export default async function SyncPage() {
   if (!access) redirect("/");
   return <EmployeeWorkspace userName={access.user.email || "مستخدم النظام"} email={access.user.email || ""}
     roleLabel="" breadcrumb="مزامنة الفروع">
-    <SyncWorkspace branches={salesConnections()} />
+    <SyncWorkspace branches={salesConnections()} oauthAvailable={googleOauthConfigured()} />
   </EmployeeWorkspace>;
 }

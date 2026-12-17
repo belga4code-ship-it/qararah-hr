@@ -1,7 +1,7 @@
 import { canViewQararahReports } from "@/lib/qararah-report-access";
 import { buildErpReportSnapshot, checkErpSyncConnection, syncMonthRange } from "@/lib/erp-report-sync";
 import { isSyncDataset } from "@/lib/qararah-sync-datasets";
-import { driveSyncConfigured, listErpSyncFiles, uploadErpSyncSnapshot, verifyErpSyncFile } from "@/lib/google-drive-erp";
+import { driveSyncStatus, listErpSyncFiles, uploadErpSyncSnapshot, verifyErpSyncFile } from "@/lib/google-drive-erp";
 
 export const maxDuration = 180;
 const running = new Set<string>();
@@ -22,8 +22,9 @@ export async function GET(request: Request) {
     if (branch) return Response.json(await checkErpSyncConnection(branch), { headers });
     const month = query.get("month") || "";
     syncMonthRange(month);
-    if (!driveSyncConfigured()) return Response.json({ configured: false, files: [] }, { headers });
-    return Response.json({ configured: true, files: await listErpSyncFiles(month) }, { headers });
+    const status = await driveSyncStatus();
+    if (!status.configured) return Response.json({ ...status, files: [] }, { headers });
+    return Response.json({ ...status, files: await listErpSyncFiles(month) }, { headers });
   } catch (error) { return errorResponse(error); }
 }
 
@@ -47,7 +48,8 @@ export async function POST(request: Request) {
     return Response.json({ error: "اختر الفرع والشهر ونوع البيانات." }, { status: 400, headers });
   try { syncMonthRange(input.month); }
   catch (error) { return errorResponse(error, 400); }
-  if (!driveSyncConfigured()) return Response.json({ error: "إعداد Google Drive غير مكتمل على الخادم." }, { status: 503, headers });
+  if (!(await driveSyncStatus()).configured)
+    return Response.json({ error: "اربط حساب Google Drive أو أكمل إعداد Shared Drive أولاً." }, { status: 503, headers });
   const key = `${input.branch}:${input.month}:${dataset}`;
   if (running.has(key)) return Response.json({ error: "هذه المزامنة قيد التنفيذ بالفعل." }, { status: 409, headers });
   running.add(key);
