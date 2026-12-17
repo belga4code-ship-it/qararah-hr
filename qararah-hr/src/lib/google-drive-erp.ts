@@ -27,6 +27,7 @@ function rootFolderId() {
 }
 
 let cachedToken: { value: string; expiresAt: number } | null = null;
+let checkedSharedRoot: { id: string; checkedAt: number } | null = null;
 async function accessToken() {
   rootFolderId();
   if (cachedToken && cachedToken.expiresAt > Date.now() + 60000) return cachedToken.value;
@@ -54,6 +55,16 @@ async function accessToken() {
 
 async function findSyncFolder(token: string) {
   const root = rootFolderId();
+  if (!checkedSharedRoot || checkedSharedRoot.id !== root || Date.now() - checkedSharedRoot.checkedAt > 300000) {
+    const rootResponse = await fetch(`${driveApi}/files/${encodeURIComponent(root)}?${new URLSearchParams({ fields: "id,driveId,mimeType", supportsAllDrives: "true" })}`, {
+      headers: { authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(15000),
+    });
+    if (!rootResponse.ok) throw new Error("تعذر قراءة مجلد النسخ في Drive. تحقق من معرّفه وصلاحية حساب الخدمة.");
+    const rootInfo = await rootResponse.json() as { id?: string; driveId?: string; mimeType?: string };
+    if (rootInfo.id !== root || rootInfo.mimeType !== "application/vnd.google-apps.folder" || !rootInfo.driveId)
+      throw new Error("مجلد النسخ يجب أن يكون داخل Shared Drive. حساب Gmail الشخصي يحتاج ربط OAuth.");
+    checkedSharedRoot = { id: root, checkedAt: Date.now() };
+  }
   const q = `'${root}' in parents and name = '${folderName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
   const params = new URLSearchParams({ q, fields: "files(id,name)", pageSize: "10", supportsAllDrives: "true",
     includeItemsFromAllDrives: "true" });

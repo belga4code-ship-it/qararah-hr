@@ -121,7 +121,7 @@ export default function SyncWorkspace({ branches }: { branches: Branch[] }) {
       <button type="button" className="sync-primary" onClick={() => void syncBranches(configured)} disabled={!driveReady || busy || !configured.length}>مزامنة الفروع المهيأة</button>
       {busy && <button type="button" onClick={() => { stopRef.current = true; setNotice("سنتوقف بعد اكتمال العملية الحالية."); }}>إيقاف بعد العملية الحالية</button>}
     </div>
-    {driveReady === false && <p className="sync-warning" role="status">Google Drive غير مهيأ على سيرفر HR. يلزم حساب خدمة Google ومجلد مشترك معه بصلاحية التحرير؛ لا يبدأ أي نسخ قبل إكمال الإعداد.</p>}
+    {driveReady === false && <p className="sync-warning" role="status">Google Drive غير مهيأ على سيرفر HR. الربط الحالي بحساب الخدمة يحتاج مجلداً داخل Shared Drive؛ حساب Gmail الشخصي يحتاج ربط OAuth منفصلاً. لا يبدأ أي نسخ قبل إكمال طريقة الربط المناسبة.</p>}
     {driveReady === true && <p className="sync-ready" role="status">اتصال Drive مهيأ. النسخ الظاهرة لشهر {month}: {files.length} ملف، بحجم {sizeText(totalSize)}.</p>}
     {progress && <p className="sync-progress" role="status">جارٍ مزامنة {progress}…</p>}
     {notice && <p className="sync-ready" role="status">{notice}</p>}
