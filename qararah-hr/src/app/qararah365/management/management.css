@@ -1,0 +1,80 @@
+.management-report .report-detail > h2,
+.management-report .management-debts h2 {
+  color: #174b4a;
+  border-inline-start: 5px solid #19776e;
+  padding-inline-start: 12px;
+}
+
+.management-report .management-debts h2 small {
+  display: inline-block;
+  margin-inline-start: 10px;
+  color: #526777;
+  font-size: 0.65em;
+  font-weight: 500;
+}
+
+.management-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin: 18px 0;
+}
+
+.management-kpis article {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  padding: 17px;
+  background: #fff;
+  border: 1px solid #d6e5e3;
+  border-radius: 14px;
+  border-top: 4px solid #18786c;
+  box-shadow: 0 5px 18px #123e3710;
+}
+
+.management-kpis article.management-kpi-receivable { border-top-color: #bd7a2e; }
+.management-kpis article.management-kpi-payable { border-top-color: #445ba1; }
+.management-kpis span { color: #526777; font-weight: 700; }
+.management-kpis strong { color: #173f4c; font-size: clamp(1.35rem, 2vw, 1.8rem); line-height: 1.3; overflow-wrap: anywhere; }
+.management-kpis small { color: #657984; }
+
+.management-item { display: inline-flex; flex-direction: column; gap: 3px; white-space: normal; min-width: 180px; }
+.management-item strong { color: #173f4c; font-weight: 700; line-height: 1.5; }
+.management-item code { color: #5b6e77; font-size: 0.8em; direction: ltr; unicode-bidi: isolate; text-align: start; }
+
+.management-debts {
+  margin: 24px 0;
+  padding: 18px;
+  background: #fff;
+  border: 1px solid #d6e5e3;
+  border-radius: 14px;
+}
+.management-debts h2 { margin-top: 0; }
+.management-debts .bi-table { max-height: 55vh; }
+.management-advance-note { padding: 11px 14px; background: #f2f4fb; color: #394971; border-radius: 9px; }
+.management-show-all { margin-top: 12px; padding: 10px 15px; border: 1px solid #176e65; border-radius: 8px; color: #176e65; background: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+
+@media screen {
+  .management-receivable-extra { display: none !important; }
+}
+
+@media screen and (max-width: 700px) {
+  .management-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .management-kpis article { padding: 12px; }
+  .management-kpis strong { font-size: 1.15rem; }
+  .management-debts { padding: 12px; }
+  .management-debts .bi-table { max-height: none; }
+  .management-item { min-width: 0; align-items: flex-end; text-align: end; }
+}
+
+@media print {
+  .management-report .report-print-header { display: flex !important; }
+  .management-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .management-kpis article { padding: 9px; box-shadow: none; break-inside: avoid; print-color-adjust: exact; }
+  .management-kpis strong { font-size: 15pt; }
+  .management-debts { border: 0; padding: 0; break-inside: auto; }
+  .management-debts .bi-table { max-height: none; }
+  .management-item { min-width: 0; }
+  .management-show-all { display: none !important; }
+}
