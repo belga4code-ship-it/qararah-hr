@@ -90,7 +90,7 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
     {!connection.configured && <p role="status" className="bi-error">الربط ينتظر إعداد مفاتيح ERPNext على سيرفر HR.</p>}
     <form ref={formRef} onSubmit={run} className="bi-filters">
       <label>الفرع<select name="branch" value={branch} disabled={busy} onChange={event => { setBranch(event.target.value); setReport(null); setError(""); }}>
-        {connections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        {connections.map(item => <option key={item.id} value={item.id} disabled={!item.configured}>{item.name}</option>)}
       </select></label>
       <label>من تاريخ<input type="date" name="from" required defaultValue={year + "-01-01"} /></label>
       <label>إلى تاريخ<input type="date" name="to" required defaultValue={year + "-12-31"} /></label>

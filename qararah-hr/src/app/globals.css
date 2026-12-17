@@ -225,7 +225,7 @@ thead{background:#f7f3e9}th{color:#807964}td{border-color:#f0ecdf;color:#625e53}
 .effect-request-print-document{display:none}
 @media print{
   @page{size:A5 landscape;margin:4mm}
-  body *{visibility:hidden!important}
+  body:has(.effect-request-print-document.is-printing) *{visibility:hidden!important}
   .effect-request-print-document.is-printing,.effect-request-print-document.is-printing *{visibility:visible!important}
   .effect-request-print-document.is-printing{display:grid!important;position:fixed;top:0;right:0;left:auto;bottom:auto;width:142%;height:142%;padding:6mm 8mm;border:2px solid #111;background:#fff;color:#111;font-family:Arial,sans-serif;direction:rtl;grid-template-rows:19mm 11mm 10mm 20mm 12mm 12mm 1fr 1fr 12mm;gap:2mm;box-sizing:border-box;transform:scale(.704);transform-origin:top right;print-color-adjust:exact;-webkit-print-color-adjust:exact}
   .request-print-header{display:flex;align-items:center;justify-content:space-between}

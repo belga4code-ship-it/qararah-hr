@@ -13,7 +13,7 @@ export type SalesReport = {
 };
 
 export function validateSalesFilters(filters: SalesFilters) {
-  if (filters.branch && !["holding", "gr", "enbaak"].includes(filters.branch)) throw new Error("الفرع المحدد غير متاح.");
+  if (filters.branch && !["holding", "gr", "enbaak", "tameer", "sabaa", "ain_zara", "wadi_al_rabee"].includes(filters.branch)) throw new Error("الفرع المحدد غير متاح.");
   const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
   if (!validDate(filters.from) || !validDate(filters.to)) throw new Error("اختر تاريخ بداية ونهاية صحيحين.");
@@ -35,6 +35,12 @@ export function branchConnections() {
     { id: "enbaak", name: "انباك", company: process.env.ERPNEXT_COMPANY || "شركة قرارة الرئيسي فرع طريق الثمانية",
       url: process.env.ERPNEXT_URL || "https://enbaak.garrara.ly",
       key: process.env.ERPNEXT_API_KEY, secret: process.env.ERPNEXT_API_SECRET },
+    { id: "tameer", name: "التعمير", company: "شركة قرارة فرع التعمير",
+      url: process.env.ERPNEXT_TAMEER_URL || "https://al-tameer.garrara.ly",
+      key: process.env.ERPNEXT_TAMEER_API_KEY, secret: process.env.ERPNEXT_TAMEER_API_SECRET },
+    { id: "sabaa", name: "السبعة — بانتظار الربط", company: "", url: "", key: undefined, secret: undefined },
+    { id: "ain_zara", name: "عين زارة — بانتظار الربط", company: "", url: "", key: undefined, secret: undefined },
+    { id: "wadi_al_rabee", name: "وادي الربيع — بانتظار الربط", company: "", url: "", key: undefined, secret: undefined },
   ];
 }
 

@@ -8,7 +8,7 @@ export async function GET(request: Request) {
   const access = await financeUser();
   if (!access) return Response.json({ error: "غير مصرح." }, { status: 403 });
   const branch = new URL(request.url).searchParams.get("branch") || "holding";
-  if (!["holding", "gr", "enbaak"].includes(branch)) return Response.json({ error: "فرع غير صالح." }, { status: 400 });
+  if (!["holding", "gr", "enbaak", "tameer"].includes(branch)) return Response.json({ error: "فرع غير صالح." }, { status: 400 });
   const today = tripoliDate();
   const { data: rate, error } = await access.supabase.from("qararah365_exchange_rates")
     .select("usd_lyd,rate_date,source,created_at").eq("rate_date", today)

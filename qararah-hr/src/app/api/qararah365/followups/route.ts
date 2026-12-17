@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح." }, { status: 403 });
   let body;
   try { body = await request.json(); } catch { return Response.json({ error: "بيانات غير صالحة." }, { status: 400 }); }
-  if (!["holding", "gr", "enbaak"].includes(body.branch) || typeof body.customer !== "string" ||
+  if (!["holding", "gr", "enbaak", "tameer"].includes(body.branch) || typeof body.customer !== "string" ||
       !body.customer.trim() || body.customer.length > 240 || typeof body.notes !== "string" ||
       body.notes.trim().length < 2 || body.notes.length > 2000 ||
       !["contacted", "no_answer", "promise", "disputed", "other"].includes(body.outcome) ||

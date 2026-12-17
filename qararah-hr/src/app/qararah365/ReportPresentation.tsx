@@ -26,7 +26,7 @@ export function ReportBrief({ title, source, date, points }: { title: string; so
     {points.length ? <ul>{points.map(point => <li key={point}>{point}</li>)}</ul> : <p>لا توجد مؤشرات كافية لهذه النتائج.</p>}
   </section>;
 }
-export function ReportPrintButtons() {
+export function ReportPrintButtons({ disabled = false }: { disabled?: boolean }) {
   function print(mode: "summary" | "full") {
     document.body.dataset.qararahPrint = mode;
     const reset = () => { delete document.body.dataset.qararahPrint; };
@@ -35,7 +35,7 @@ export function ReportPrintButtons() {
     setTimeout(reset, 60000);
   }
   return <div className="bi-tools report-actions">
-    <button type="button" onClick={() => print("summary")}>PDF الملخص</button>
-    <button type="button" onClick={() => print("full")}>PDF التقرير الكامل</button>
+    <button type="button" disabled={disabled} onClick={() => print("summary")}>PDF الملخص</button>
+    <button type="button" disabled={disabled} onClick={() => print("full")}>PDF التقرير الكامل</button>
   </div>;
 }

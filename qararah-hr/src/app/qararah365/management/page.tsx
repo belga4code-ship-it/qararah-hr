@@ -13,7 +13,7 @@ export default async function ManagementPage() {
   const access = await qararahReportUser();
   if (!access) redirect("/");
   return <EmployeeWorkspace userName={access.user.email || "مستخدم النظام"} email={access.user.email || ""}
-    roleLabel="" breadcrumb="تقرير المدير اليومي">
+    roleLabel="" breadcrumb="تقرير المدير">
     <ManagementReport branches={salesConnections()} />
   </EmployeeWorkspace>;
 }
