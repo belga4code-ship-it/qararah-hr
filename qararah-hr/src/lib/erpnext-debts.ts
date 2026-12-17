@@ -9,7 +9,8 @@ export type DebtRow = {
   overdue: number | null; age: number | null; aging: { days: number; amount: number }[];
 };
 export type DirectoryCustomer = { code: string; name: string; group: string; phone: string | null; enabled: boolean; active: boolean; sales: number; balance: number; currency: string };
-export type DebtReport = { rows: DebtRow[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean };
+export type CustomerCredit = { id: string; name: string; group: string; currency: string; balance: number };
+export type DebtReport = { rows: DebtRow[]; customerCredits: CustomerCredit[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean };
 
 export async function fetchDebts(branch: string, date: string): Promise<DebtReport> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
@@ -54,6 +55,7 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
     activeCodes = new Set(activity.filter(row => Number(row.total) > 0).map(row => String(row.entity)));
   } catch { activityAvailable = false; }
   const rows = new Map<string, DebtRow>();
+  const customerCredits: CustomerCredit[] = [];
   const ledgerByCustomer = new Map<string, { sales: number; balance: number; currency: string }>();
   const days = (value: unknown) => {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -61,17 +63,23 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
     return Number.isFinite(difference) && difference >= 0 ? Math.floor(difference) : null;
   };
   for (const row of ledger) {
+    const balance = Number(row.closing_balance_in_account_currency ?? row.closing_balance);
+    const currency = String(row.account_currency || row.currency || "عملة غير محددة");
     if (row.party) ledgerByCustomer.set(String(row.party), {
-      sales: Number(row.invoiced_amount) || 0, balance: Number(row.closing_balance) || 0,
-      currency: String(row.currency || row.account_currency || ""),
+      sales: Number(row.invoiced_amount) || 0, balance: Number.isFinite(balance) ? balance : 0,
+      currency,
     });
-    if (!row.party || !Number.isFinite(Number(row.closing_balance)) || Number(row.closing_balance) <= 0) continue;
-    const currency = String(row.currency || row.account_currency || "");
+    if (!row.party || !Number.isFinite(balance) || balance === 0) continue;
     const id = String(row.party) + "|" + currency;
+    if (balance < 0) {
+      customerCredits.push({ id, name: String(row.customer_name || row.party_name || row.party),
+        group: String(row.customer_group || "غير محدد"), currency, balance: -balance });
+      continue;
+    }
     const lastPayment = typeof row.latest_payment_date === "string" ? row.latest_payment_date : null;
     rows.set(id, { id, name: String(row.customer_name || row.party_name || row.party), phone: null,
       customerCode: String(row.party), sales: Number(row.invoiced_amount) || 0, active: activeCodes.has(String(row.party)),
-      group: String(row.customer_group || "غير محدد"), currency, balance: Number(row.closing_balance),
+      group: String(row.customer_group || "غير محدد"), currency, balance,
       lastPayment, lastAmount: row.latest_payment_amount == null ? null : Number(row.latest_payment_amount),
       daysSincePayment: days(lastPayment), overdue: agingAvailable ? 0 : null, age: null, aging: [] });
   }
@@ -113,6 +121,6 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
       target.age = Math.max(target.age ?? 0, age);
     }
   }
-  return { rows: [...rows.values()], customers, date, branch: config.name, branchId: branch,
+  return { rows: [...rows.values()], customerCredits, customers, date, branch: config.name, branchId: branch,
     fetchedAt: new Date().toISOString(), agingAvailable, activityAvailable };
 }

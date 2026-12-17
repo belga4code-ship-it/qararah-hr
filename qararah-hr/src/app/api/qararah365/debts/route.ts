@@ -7,7 +7,7 @@ export async function GET(request: Request) {
   const query = new URL(request.url).searchParams;
   try {
     const filters = { branch: query.get("branch") || "holding", date: query.get("date") || "" };
-    const report = await cachedQararahReport(reportCacheKey("debts", filters), query.get("refresh") === "1",
+    const report = await cachedQararahReport(reportCacheKey("debts-v2", filters), query.get("refresh") === "1",
       () => fetchDebts(filters.branch, filters.date));
     return Response.json(report, { headers: { "Cache-Control": "private, no-store" } });
   } catch {

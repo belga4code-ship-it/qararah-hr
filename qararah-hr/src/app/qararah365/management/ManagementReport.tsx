@@ -113,10 +113,15 @@ export default function ManagementReport({ branches }: { branches: { id: string;
   const payableRows = (payables.data?.rows ?? []).filter(row => row.balance > 0)
     .sort((a, b) => b.balance - a.balance);
   const supplierAdvances = (payables.data?.rows ?? []).filter(row => row.balance < 0);
+  const customerCredits = debts.data?.customerCredits ?? [];
   const debtCurrencies = new Map<string, number>();
   for (const row of debts.data?.rows ?? []) debtCurrencies.set(row.currency || "عملة غير محددة", (debtCurrencies.get(row.currency || "عملة غير محددة") || 0) + row.balance);
   const payableCurrencies = new Map<string, number>();
   for (const row of payableRows) payableCurrencies.set(row.currency, (payableCurrencies.get(row.currency) || 0) + row.balance);
+  const customerCreditCurrencies = new Map<string, number>();
+  for (const row of customerCredits) customerCreditCurrencies.set(row.currency, (customerCreditCurrencies.get(row.currency) || 0) + row.balance);
+  const supplierAdvanceCurrencies = new Map<string, number>();
+  for (const row of supplierAdvances) supplierAdvanceCurrencies.set(row.currency, (supplierAdvanceCurrencies.get(row.currency) || 0) - row.balance);
   const points = [
     ...(sales.data && salesTotal !== undefined ? ["مبيعات الفترة " + reportNumber(salesTotal) + " بعملة الشركة."] : []),
     ...(items.data ? ["عدد الأصناف الظاهرة في تحليل المبيعات " + reportNumber(itemRows.length) + "."] : []),
@@ -127,7 +132,8 @@ export default function ManagementReport({ branches }: { branches: { id: string;
     ...[...payableCurrencies].map(([currency, amount]) => "الذمم الدائنة للموردين حتى " + to + ": " + reportNumber(amount) + " " + currency + "."),
     ...(debts.data ? ["عدد العملاء أصحاب الذمم المدينة " + reportNumber(debts.data.rows.length) + "."] : []),
     ...(payables.data ? ["عدد الموردين أصحاب الذمم الدائنة " + reportNumber(payableRows.length) + "."] : []),
-    ...(supplierAdvances.length ? ["يوجد " + reportNumber(supplierAdvances.length) + " موردين لهم أرصدة مقدمة؛ لم تُخصم من إجمالي الذمم الدائنة."] : []),
+    ...[...customerCreditCurrencies].map(([currency, amount]) => "أرصدة لصالح العملاء، مفصولة عن الذمم المدينة والدائنة للموردين: " + reportNumber(amount) + " " + currency + "."),
+    ...[...supplierAdvanceCurrencies].map(([currency, amount]) => "دفعات مقدمة للموردين، مفصولة عن الذمم الدائنة والمدينة على العملاء: " + reportNumber(amount) + " " + currency + "."),
     ...(debts.data?.agingAvailable ? ["عملاء لديهم استحقاق متأخر 30 يوماً فأكثر " +
       reportNumber(debts.data.rows.filter(r => r.aging.some(a => a.days >= 30 && a.amount > 0)).length) + "."] : []),
     ...(profit.data ? ["صفوف الربحية ذات الربح الإجمالي السالب " +
@@ -163,6 +169,12 @@ export default function ManagementReport({ branches }: { branches: { id: string;
         {payables.data && [...payableCurrencies].map(([currency, amount]) =>
           <article key={`payable-${currency}`} className="management-kpi-payable"><span>الذمم الدائنة · الموردون</span>
             <strong>{reportNumber(amount)}</strong><small>{currency} · حتى {snapshot.to}</small></article>)}
+        {[...customerCreditCurrencies].map(([currency, amount]) =>
+          <article key={`customer-credit-${currency}`} className="management-kpi-offset"><span>أرصدة لصالح العملاء</span>
+            <strong>{reportNumber(amount)}</strong><small>{currency} · خارج الذمم المدينة</small></article>)}
+        {[...supplierAdvanceCurrencies].map(([currency, amount]) =>
+          <article key={`supplier-advance-${currency}`} className="management-kpi-offset"><span>دفعات مقدمة للموردين</span>
+            <strong>{reportNumber(amount)}</strong><small>{currency} · خارج الذمم الدائنة</small></article>)}
       </div>
       <ReportPrintButtons disabled={busy || ![sales.data, items.data, invoices.data, stock.data, debts.data, payables.data, profit.data].some(Boolean)} />
       <div className="report-detail">
@@ -195,7 +207,7 @@ export default function ManagementReport({ branches }: { branches: { id: string;
           <h2 id="receivables-title">الذمم المدينة <small>على العملاء · حتى {snapshot.to}</small></h2>
           {debts.error && <p className="bi-error">{debts.error}</p>}
           {debts.data && <><Freshness cache={debts.data._cache} fetchedAt={debts.data.fetchedAt} />
-            <p>عدد العملاء أصحاب الرصيد {reportNumber(receivableRows.length)}. الأرصدة حسب عملة كل عميل. الشاشة تعرض أعلى 30 عميلاً، والتقرير الكامل PDF يشمل الجميع.</p>
+            <p>مبالغ مستحقة للشركة على {reportNumber(receivableRows.length)} عميلاً، حسب عملة الحساب. أرصدة العملاء الدائنة منفصلة. الشاشة تعرض أعلى 30 عميلاً، والتقرير الكامل PDF يشمل الجميع.</p>
             {receivableRows.length ? <div className="bi-table report-responsive"><table><thead><tr><th>العميل</th><th>المجموعة</th><th>المبلغ المستحق</th><th>العملة</th></tr></thead>
               <tbody>{receivableRows.map((r, index) => <tr key={r.id} className={!showAllReceivables && index >= 30 ? "management-receivable-extra" : undefined}>
                 <td data-label="العميل">{r.name}</td><td data-label="المجموعة">{r.group}</td>
@@ -204,13 +216,14 @@ export default function ManagementReport({ branches }: { branches: { id: string;
             {receivableRows.length > 30 && <button className="management-show-all" type="button" onClick={() => setShowAllReceivables(value => !value)}>
               {showAllReceivables ? "عرض أعلى 30 عميلاً" : `عرض جميع العملاء (${reportNumber(receivableRows.length)})`}
             </button>}
+            {customerCredits.length > 0 && <p className="management-advance-note">يوجد {reportNumber(customerCredits.length)} عميلاً لهم أرصدة لصالحهم. إجماليها ظاهر منفصلاً في البطاقات ولا يدخل في الذمم المدينة.</p>}
           </>}
         </section>
         <section className="management-debts" aria-labelledby="payables-title">
           <h2 id="payables-title">الذمم الدائنة <small>للموردين · حتى {snapshot.to}</small></h2>
           {payables.error && <p className="bi-error">{payables.error}</p>}
           {payables.data && <><Freshness cache={payables.data._cache} fetchedAt={payables.data.fetchedAt} />
-            <p>عدد الموردين أصحاب الرصيد المستحق {reportNumber(payableRows.length)}. دفعات الموردين المقدمة تعرض منفصلة ولا تُخصم من الإجمالي.</p>
+            <p>مبالغ مستحقة على الشركة إلى {reportNumber(payableRows.length)} مورداً، حسب عملة الحساب. دفعات الموردين المقدمة منفصلة ولا تُخصم من الإجمالي.</p>
             {payableRows.length ? <div className="bi-table report-responsive"><table><thead><tr><th>المورد</th><th>الكود</th><th>المبلغ المستحق</th><th>العملة</th></tr></thead>
               <tbody>{payableRows.map(r => <tr key={r.id}>
                 <td data-label="المورد">{r.name}</td><td data-label="الكود">{r.supplier}</td>

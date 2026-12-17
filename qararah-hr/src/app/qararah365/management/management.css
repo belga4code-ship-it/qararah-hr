@@ -35,6 +35,7 @@
 
 .management-kpis article.management-kpi-receivable { border-top-color: #bd7a2e; }
 .management-kpis article.management-kpi-payable { border-top-color: #445ba1; }
+.management-kpis article.management-kpi-offset { border-top-color: #828b95; }
 .management-kpis span { color: #526777; font-weight: 700; }
 .management-kpis strong { color: #173f4c; font-size: clamp(1.35rem, 2vw, 1.8rem); line-height: 1.3; overflow-wrap: anywhere; }
 .management-kpis small { color: #657984; }
