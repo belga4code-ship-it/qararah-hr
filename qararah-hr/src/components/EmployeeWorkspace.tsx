@@ -91,7 +91,8 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
   };
   const roleDisplay = [...new Set([...(accessProfile?.user_roles as string[] | null ?? []), accessProfile?.role].filter((role): role is string => Boolean(role)))].map((role) => roleNames[role] ?? role).join(" · ") || roleLabel;
   const catalogPublic = catalogUrl(process.env.QARARAH_CATALOG_PUBLIC_URL);
-  const catalogDashboard = catalogUrl(process.env.QARARAH_CATALOG_DASHBOARD_URL);
+  const catalogDashboard = catalogUrl(process.env.QARARAH_CATALOG_DASHBOARD_URL ||
+    "https://qararah-catalog.onrender.com/catalog-admin");
   const catalogNavigation = [
     ...(catalogDashboard && isQararahReportViewer ? [{ label: "لوحة تحكم الكتالوج", href: catalogDashboard, icon: "▦" }] : []),
     ...(catalogPublic ? [{ label: "عرض كتالوج قرارة", href: catalogPublic, icon: "▥" }] : []),
