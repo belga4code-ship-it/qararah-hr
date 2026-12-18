@@ -535,6 +535,17 @@ thead{background:#f7f3e9}th{color:#807964}td{border-color:#f0ecdf;color:#625e53}
 @media(max-width:700px){.workforce-modal-message{margin-inline:10px}.workforce-goal-form{grid-template-columns:1fr;gap:9px}.workforce-goal-form .wide{grid-column:auto}.workforce-goal-form .workforce-modal-primary{width:100%}.workforce-goal-result-form{grid-template-columns:minmax(0,1fr) auto}.workforce-goal-result-form>span{grid-column:1/-1;grid-row:2;padding:0}.workforce-goal-result-form .workforce-modal-action{grid-column:2;grid-row:1}.workforce-evaluation-form{padding:10px}.workforce-evaluation-criteria label{grid-template-columns:minmax(0,1fr) 98px}.workforce-evaluation-form>.workforce-modal-primary{width:100%}.workforce-request-reply>div>*{flex:1}}
 
 /* Phone-first admin navigation and employee directory cards. */
+.employee-shell .employee-sidebar>div:first-child{min-height:0;overflow-y:auto;scrollbar-width:thin}
+.employee-nav-group{min-width:0}
+.employee-nav-group-trigger{list-style:none;cursor:pointer;user-select:none}
+.employee-nav-group-trigger::-webkit-details-marker{display:none}
+.employee-nav-group-trigger:focus-visible{outline:2px solid #c6a23d;outline-offset:2px}
+.employee-nav-group-trigger.employee-nav-group-current{color:#edce72}
+.employee-nav-chevron{margin-inline-start:auto;font-size:18px;line-height:1;transition:transform .16s ease}
+.employee-nav-group[open] .employee-nav-chevron{transform:rotate(180deg)}
+.employee-nav-sublist{display:grid;gap:4px;margin:4px 10px 8px 0;padding-inline-start:11px;border-inline-start:1px solid #6c5c32}
+.employee-shell .employee-nav-child{min-height:39px;height:auto;padding:7px 10px;font-size:12px}
+.employee-shell .employee-nav-child .nav-icon{font-size:15px}
 .mobile-workspace-nav,.mobile-nav-backdrop{display:none}
 @media(max-width:700px){
   .employee-shell{width:100%;min-width:0;overflow-x:clip}

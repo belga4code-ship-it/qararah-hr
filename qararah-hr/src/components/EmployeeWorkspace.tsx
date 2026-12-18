@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import LogoutButton from "@/components/LogoutButton";
 import MobileWorkspaceNavigation from "@/components/MobileWorkspaceNavigation";
 import EmployeeQuickSearch from "@/components/EmployeeQuickSearch";
+import EmployeeSidebarNavigation from "@/components/EmployeeSidebarNavigation";
 import { createClient } from "@/lib/supabase/server";
 import { canViewQararahReports } from "@/lib/qararah-report-access";
 
@@ -88,15 +89,7 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
       <div>
         <div className="brand employee-brand"><div className="brand-mark brand-logo-mark"><Image src="/qararah-mark.jpeg" alt="شعار قرارة" width={78} height={78} /></div><div><strong>قرارة</strong><span>نظام الموارد البشرية</span></div></div>
         <p className="menu-caption">القائمة الرئيسية</p>
-        <nav className="nav-list" aria-label="القائمة الرئيسية">
-          {visibleNavigation.map((item) => {
-            const active = item.breadcrumb === breadcrumb || (item.label === "الموظفون" && breadcrumb === "ملف الموظف");
-            const className = `nav-item${active ? " active" : ""}${item.href ? "" : " nav-item-pending"}`;
-            return item.href
-              ? <Link className={className} href={item.href} key={item.label}><span className="nav-icon">{item.icon}</span><span>{item.label}</span></Link>
-              : <div className={className} key={item.label} aria-disabled="true" title="سيتم تحديد محتوى هذه القائمة"><span className="nav-icon">{item.icon}</span><span>{item.label}</span></div>;
-          })}
-        </nav>
+        <EmployeeSidebarNavigation items={visibleNavigation} breadcrumb={breadcrumb} />
       </div>
       <div className="employee-sidebar-footer"><div className="employee-sidebar-user"><span className="employee-sidebar-avatar">{userName.trim().charAt(0) || "م"}</span><div><strong>{userName}</strong><small>{roleDisplay}</small></div></div><div className="employee-sidebar-status"><i />نظام الموارد البشرية</div><LogoutButton /></div>
     </aside>
