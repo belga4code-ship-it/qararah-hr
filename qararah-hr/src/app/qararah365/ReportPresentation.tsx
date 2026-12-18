@@ -2,14 +2,14 @@
 
 import Image from "next/image";
 
-export type CacheInfo = { savedAt: string; stale: boolean; stored: boolean };
+export type CacheInfo = { savedAt: string; stale: boolean; stored: boolean; source?: "live" | "cache" };
 export const reportNumber = (value: number) => new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 }).format(value);
 export function reportTime(value?: string) {
   return value ? new Intl.DateTimeFormat("ar-LY", { timeZone: "Africa/Tripoli", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "غير متاح";
 }
 export function Freshness({ cache, fetchedAt }: { cache?: CacheInfo; fetchedAt?: string }) {
   return <p className={cache?.stale ? "bi-error" : "report-freshness"} role="status">
-    {cache?.stale ? "نسخة محفوظة قديمة · تعذر التحديث" : cache?.stored ? "نسخة محفوظة" : "بيانات جُلبت من المصدر"}
+    {cache?.stale ? "نسخة مؤقتة قديمة · تعذر التحديث" : cache?.source === "cache" ? "نسخة مؤقتة حديثة" : "بيانات مباشرة من ERPNext"}
     {" · "}{reportTime(cache?.savedAt || fetchedAt)}
   </p>;
 }

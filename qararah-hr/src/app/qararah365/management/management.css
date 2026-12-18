@@ -13,6 +13,27 @@
   font-weight: 500;
 }
 
+.management-source-status {
+  background: #fff;
+  border: 1px solid #d6e5e3;
+  border-inline-start: 5px solid #176e65;
+  border-radius: 14px;
+  padding: 18px;
+  margin: 18px 0;
+}
+.management-source-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.management-source-heading h2 { margin: 0; font-size: 21px; color: #174b4a; }
+.management-source-heading p { margin: 4px 0 0; color: #526777; }
+.management-source-heading > strong { white-space: nowrap; font-size: 23px; color: #176e65; }
+.management-source-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 9px; margin-top: 14px; }
+.management-source-card { display: grid; align-content: start; gap: 3px; padding: 10px 12px; border-radius: 9px; background: #edf6f4; color: #174b4a; }
+.management-source-card.failed { background: #fff0e9; color: #87391c; }
+.management-source-card.stale { background: #fff5e8; color: #87551e; }
+.management-source-card span { font-weight: 700; }
+.management-source-card small { color: inherit; overflow-wrap: anywhere; }
+.management-partial-note { margin: 13px 0 0; color: #87391c; font-weight: 700; }
+.management-pdf-actions small { color: #526777; }
+
 .management-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));

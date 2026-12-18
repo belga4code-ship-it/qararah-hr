@@ -11,7 +11,7 @@ export function reportCacheKey(kind: string, values: Record<string, string>) {
 
 export async function cachedQararahReport<T extends object>(
   key: string, force: boolean, load: () => Promise<T>,
-): Promise<T & { _cache: { savedAt: string; stale: boolean; stored: boolean } }> {
+): Promise<T & { _cache: { savedAt: string; stale: boolean; stored: boolean; source: "live" | "cache" } }> {
   const access = await qararahReportUser();
   if (!access) throw new Error("غير مصرح.");
   const db = access.supabase;
@@ -20,7 +20,7 @@ export async function cachedQararahReport<T extends object>(
   const old = record && Date.now() - Date.parse(record.saved_at) < 7 * 86400000 ? record : null;
   const age = old ? Date.now() - Date.parse(old.saved_at) : Infinity;
   if (old && !force && age >= 0 && age < TTL)
-    return { ...(old.payload as T), _cache: { savedAt: old.saved_at, stale: false, stored: true } };
+    return { ...(old.payload as T), _cache: { savedAt: old.saved_at, stale: false, stored: true, source: "cache" } };
   try {
     const payload = await load();
     const savedAt = new Date().toISOString();
@@ -32,12 +32,12 @@ export async function cachedQararahReport<T extends object>(
       if (!error) {
         // Retain recent successful snapshots and bound old cache growth.
         await db.rpc("prune_qararah365_report_cache");
-        return { ...payload, _cache: { savedAt, stale: false, stored: true } };
+        return { ...payload, _cache: { savedAt, stale: false, stored: true, source: "live" } };
       }
     }
-    return { ...payload, _cache: { savedAt, stale: false, stored: false } };
+    return { ...payload, _cache: { savedAt, stale: false, stored: false, source: "live" } };
   } catch (error) {
-    if (old) return { ...(old.payload as T), _cache: { savedAt: old.saved_at, stale: true, stored: true } };
+    if (old) return { ...(old.payload as T), _cache: { savedAt: old.saved_at, stale: true, stored: true, source: "cache" } };
     throw error;
   }
 }

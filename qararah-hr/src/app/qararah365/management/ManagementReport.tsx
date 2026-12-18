@@ -7,7 +7,8 @@ import type { PayablesReport } from "@/lib/erpnext-payables";
 import type { StockResult } from "@/lib/erpnext-stock";
 import type { ProfitReport } from "@/lib/qararah-profit-report";
 import { tripoliDate } from "@/lib/qararah-exchange";
-import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, type CacheInfo } from "../ReportPresentation";
+import { Freshness, ReportBrief, reportNumber, reportTime, type CacheInfo } from "../ReportPresentation";
+import type { ManagementPdfPayload, ManagementPdfSection, ManagementPdfTable } from "@/lib/management-pdf-types";
 import "./management.css";
 
 type Cached<T> = T & { _cache?: CacheInfo };
@@ -34,6 +35,8 @@ export default function ManagementReport({ branches }: { branches: { id: string;
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [showAllReceivables, setShowAllReceivables] = useState(false);
   const [cacheMessage, setCacheMessage] = useState("");
+  const [exporting, setExporting] = useState<"summary" | "full" | null>(null);
+  const [pdfError, setPdfError] = useState("");
   const invalidPeriod = from > to || (Date.parse(to) - Date.parse(from)) / 86400000 > 366;
   const loadReport = useCallback(async (branch: string, from: string, to: string, refresh: string) => {
     setBusy(true);
@@ -142,6 +145,85 @@ export default function ManagementReport({ branches }: { branches: { id: string;
       .filter(([, cache]) => cache?.stale).map(([name]) => "بيانات " + name + " نسخة قديمة لتعذر التحديث."),
     ...(sales.error || items.error || invoices.error || stock.error || debts.error || payables.error || profit.error ? ["بعض المصادر تعذر جلبها. راجع حالة كل قسم قبل اتخاذ القرار."] : []),
   ];
+  const sectionRows: { key: string; label: string; data: { fetchedAt?: string; _cache?: CacheInfo } | null; error: string }[] = [
+    { key: "invoices", label: "فواتير البيع", ...invoices },
+    { key: "sales", label: "مجموعات المبيعات", ...sales },
+    { key: "items", label: "الأصناف", ...items },
+    { key: "stock", label: "المخزون", ...stock },
+    { key: "debts", label: "الذمم المدينة", ...debts },
+    { key: "payables", label: "الذمم الدائنة", ...payables },
+    { key: "profit", label: "الربحية", ...profit },
+  ];
+  const pdfSections: ManagementPdfSection[] = sectionRows.map(section => ({
+    key: section.key, label: section.label,
+    status: section.data ? "ready" : section.error ? "failed" : "waiting",
+    source: !section.data ? null : section.data._cache?.stale ? "stale" :
+      section.data._cache?.source === "cache" ? "cache" : "live",
+    updatedAt: section.data?._cache?.savedAt || section.data?.fetchedAt || null,
+    error: section.error || null,
+  }));
+  const readyCount = pdfSections.filter(section => section.status === "ready").length;
+  const failedCount = pdfSections.filter(section => section.status === "failed").length;
+  const staleCount = pdfSections.filter(section => section.source === "stale").length;
+  const sourceKinds = new Set(pdfSections.filter(section => section.status === "ready").map(section => section.source));
+  const sourceLabel = sourceKinds.size > 1 ? "مصادر مختلطة" : sourceKinds.has("stale") ? "نسخة مؤقتة قديمة" :
+    sourceKinds.has("cache") ? "نسخة مؤقتة حديثة" : sourceKinds.has("live") ? "ERPNext مباشر" : "بانتظار البيانات";
+  async function downloadPdf(mode: "summary" | "full") {
+    if (!snapshot || busy || exporting || readyCount === 0) return;
+    setPdfError(""); setExporting(mode);
+    const branchName = branches.find(item => item.id === snapshot.branch)?.name || snapshot.branch;
+    const rawTables = mode === "summary" ? [] : [
+      ...(sales.data ? [{ title: "المبيعات حسب مجموعة الصنف", headers: ["المجموعة", "القيمة"],
+        rows: sales.data.rows.filter(row => !Number(row.indent) && row.entity)
+          .map(row => [row.entity_name || row.entity, reportNumber(Number(row.total) || 0)]) }] : []),
+      ...(items.data ? [{ title: "المبيعات حسب الصنف", headers: ["الصنف", "الكود", "القيمة", "الكمية"],
+        rows: itemRows.map(row => [row.entity_name || "اسم غير متاح", row.entity,
+          reportNumber(Number(row.total) || 0), row.sales_quantity == null ? "—" : reportNumber(Number(row.sales_quantity) || 0)]) }] : []),
+      ...(invoices.data ? [{ title: "أحدث فواتير البيع المتاحة", headers: ["الفاتورة", "التاريخ", "العميل", "المبلغ", "العملة"],
+        rows: invoiceRows.map(row => [row.name, row.posting_date, row.customer,
+          reportNumber(Number(row.grand_total) || 0), row.currency]) }] : []),
+      ...(debts.data ? [{ title: "الذمم المدينة على العملاء", headers: ["العميل", "مجموعة العميل", "المستحق", "العملة"],
+        rows: receivableRows.map(row => [row.name, row.group, reportNumber(row.balance), row.currency]) }] : []),
+      ...(payables.data ? [{ title: "الذمم الدائنة للموردين", headers: ["المورد", "الكود", "المستحق", "العملة"],
+        rows: payableRows.map(row => [row.name, row.supplier, reportNumber(row.balance), row.currency]) }] : []),
+      ...(profit.data ? [{ title: "الربح الإجمالي حسب الصنف", headers: ["الصنف", "الكود", "الربح الإجمالي", "العملة"],
+        rows: profit.data.rows.map(row => [String(row.item_name || "اسم غير متاح"), String(row.item_code || "—"),
+          row.gross_profit == null ? "—" : reportNumber(Number(row.gross_profit)), String(row.currency || "غير محددة")]) }] : []),
+    ];
+    const tables: ManagementPdfTable[] = rawTables.map(table => ({ ...table,
+      rows: table.rows.map(row => row.map(cell => cell == null ? "" : String(cell))),
+    }));
+    const payload: ManagementPdfPayload = {
+      mode, branch: branchName, from: snapshot.from, to: snapshot.to, generatedAt: new Date().toISOString(),
+      sections: pdfSections,
+      kpis: [
+        ...(sales.data ? [{ label: "مبيعات الفترة", value: reportNumber(salesTotal || 0), unit: "بعملة الشركة" }] : []),
+        ...(invoices.data ? [{ label: "فواتير البيع المعتمدة", value: reportNumber(invoices.data.count), unit: "فاتورة" }] : []),
+        ...[...debtCurrencies].map(([currency, amount]) => ({ label: "الذمم المدينة · العملاء", value: reportNumber(amount), unit: currency })),
+        ...[...payableCurrencies].map(([currency, amount]) => ({ label: "الذمم الدائنة · الموردون", value: reportNumber(amount), unit: currency })),
+        ...[...customerCreditCurrencies].map(([currency, amount]) => ({ label: "أرصدة لصالح العملاء", value: reportNumber(amount), unit: currency })),
+        ...[...supplierAdvanceCurrencies].map(([currency, amount]) => ({ label: "دفعات مقدمة للموردين", value: reportNumber(amount), unit: currency })),
+      ], points, tables,
+    };
+    try {
+      const response = await fetch("/api/qararah365/management/pdf", {
+        method: "POST", headers: { "content-type": "application/json", "x-qararah-action": "management-pdf" },
+        body: JSON.stringify(payload), cache: "no-store",
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error || "تعذر تنزيل PDF.");
+      }
+      const blob = await response.blob();
+      if (blob.type !== "application/pdf" || blob.size < 1000) throw new Error("ملف PDF غير صالح. أعد المحاولة.");
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url; link.download = `qararah-manager-${snapshot.from}-${snapshot.to}-${mode}.pdf`;
+      document.body.appendChild(link); link.click(); link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) { setPdfError(error instanceof Error ? error.message : "تعذر تنزيل PDF."); }
+    finally { setExporting(null); }
+  }
   return <main className="bi-page page-content management-report" dir="rtl">
     <header><p className="bi-eyebrow">قرارة 365 — ذكاء الأعمال</p><h1>تقرير المدير</h1></header>
     <form className="bi-filters" onSubmit={run}>
@@ -158,7 +240,25 @@ export default function ManagementReport({ branches }: { branches: { id: string;
     {invalidPeriod && <p className="bi-error">اختر فترة مرتبة لا تتجاوز سنة.</p>}
     {cacheMessage && <p role="status">{cacheMessage}</p>}
     {snapshot && <>
-      <ReportBrief title="تقرير المدير" source={(branches.find(b => b.id === snapshot.branch)?.name || snapshot.branch) + " · ERPNext · " + snapshot.from + " إلى " + snapshot.to}
+      <section className="management-source-status" aria-label="حالة بيانات التقرير">
+        <div className="management-source-heading"><div><h2>حالة بيانات التقرير</h2>
+          <p>{busy ? "جارٍ جمع الأقسام واحداً بعد الآخر" : readyCount === 7 ?
+            staleCount ? `كل الأقسام متاحة، لكن ${staleCount} منها نسخة قديمة` : "اكتملت جميع الأقسام" :
+            `التقرير جزئي: ${readyCount} من 7 أقسام متاحة${failedCount ? `، وتعذر ${failedCount}` : ""}`}
+            {" · "}المصدر: {sourceLabel}</p></div><strong>{readyCount} / 7</strong></div>
+        <div className="management-source-grid">{pdfSections.map(section => {
+          const state = section.status === "failed" ? "تعذر الجلب" : section.status === "waiting" ?
+            busy ? "بانتظار الجلب" : "لا توجد بيانات" : section.source === "stale" ?
+            "نسخة مؤقتة قديمة" : section.source === "cache" ? "نسخة مؤقتة حديثة" : "ERPNext مباشر";
+          return <div key={section.key} className={`management-source-card ${section.status === "failed" ? "failed" : section.source === "stale" ? "stale" : ""}`}>
+            <strong>{section.label}</strong><span>{state}</span>
+            {section.updatedAt && <small>تحديث: {reportTime(section.updatedAt)}</small>}
+            {section.error && <small>{section.error}</small>}
+          </div>;
+        })}</div>
+        {readyCount < 7 && !busy && <p className="management-partial-note">النتائج الظاهرة تخص الأقسام المتاحة فقط. راجع الأقسام الناقصة قبل اعتماد التقرير.</p>}
+      </section>
+      <ReportBrief title="تقرير المدير" source={(branches.find(b => b.id === snapshot.branch)?.name || snapshot.branch) + " · " + sourceLabel + " · " + snapshot.from + " إلى " + snapshot.to}
         date={snapshot.at} points={points} />
       <div className="management-kpis" aria-label="مؤشرات التقرير">
         {sales.data && <article><span>مبيعات الفترة</span><strong>{reportNumber(salesTotal || 0)}</strong><small>بعملة الشركة</small></article>}
@@ -176,7 +276,14 @@ export default function ManagementReport({ branches }: { branches: { id: string;
           <article key={`supplier-advance-${currency}`} className="management-kpi-offset"><span>دفعات مقدمة للموردين</span>
             <strong>{reportNumber(amount)}</strong><small>{currency} · خارج الذمم الدائنة</small></article>)}
       </div>
-      <ReportPrintButtons disabled={busy || ![sales.data, items.data, invoices.data, stock.data, debts.data, payables.data, profit.data].some(Boolean)} />
+      <div className="bi-tools report-actions management-pdf-actions">
+        <button type="button" disabled={busy || exporting !== null || readyCount === 0} onClick={() => void downloadPdf("summary")}>
+          {exporting === "summary" ? "جارٍ إعداد PDF…" : "تنزيل PDF الملخص"}</button>
+        <button type="button" disabled={busy || exporting !== null || readyCount === 0} onClick={() => void downloadPdf("full")}>
+          {exporting === "full" ? "جارٍ إعداد PDF…" : readyCount === 7 ? "تنزيل PDF التقرير الكامل" : "تنزيل PDF الأقسام المتاحة"}</button>
+        <small>الملف يُنشأ من البيانات الظاهرة أعلاه؛ إذا تعذر قسم سيظهر نقصه داخل PDF.</small>
+      </div>
+      {pdfError && <p className="bi-error" role="alert">{pdfError}</p>}
       <div className="report-detail">
         <h2>المبيعات</h2>{sales.error && <p className="bi-error">{sales.error}</p>}
         {sales.data && <><Freshness cache={sales.data._cache} fetchedAt={sales.data.fetchedAt} />
