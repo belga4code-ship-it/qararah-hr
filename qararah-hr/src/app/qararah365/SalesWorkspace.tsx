@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import type { SalesReport } from "@/lib/erpnext-sales";
 import { itemCategory, rankingNames, selectSalesRows, salesSections, type Ranking } from "@/lib/sales-analysis";
 import SalesInsights from "./SalesInsights";
-import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, type CacheInfo } from "./ReportPresentation";
+import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, reportSourceLabel, type CacheInfo } from "./ReportPresentation";
 
 const groups = [["Item Group", "مجموعة الصنف"], ["Item", "الصنف"], ["Customer Group", "مجموعة العميل"], ["Customer", "العميل"]];
 const number = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 });
@@ -106,7 +106,7 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
     {!report && !busy && !error && <p className="bi-empty">اختر الفترة وطريقة التحليل ثم اضغط جلب التقرير.</p>}
     {report && <section aria-label="نتائج تحليل المبيعات">
       <Freshness cache={report._cache} fetchedAt={report.fetchedAt} />
-      <ReportBrief title="تحليل المبيعات" source={report.branchName + " · ERPNext · " + report.filters.from + " — " + report.filters.to}
+      <ReportBrief title="تحليل المبيعات" source={report.branchName + " · " + reportSourceLabel(report._cache) + " · " + report.filters.from + " — " + report.filters.to}
         date={report.fetchedAt} points={[
           ...(report.filters.measure === "Value" ? ["إجمالي المبيعات المعروضة للفترة " + reportNumber(report.rows.filter(r => !Number(r.indent) && r.entity).reduce((s, r) => s + (Number(r.total) || 0), 0)) + " بعملة الشركة."] : ["التقرير يعرض الكميات حسب وحداتها الأصلية."]),
           "عدد صفوف التقرير " + reportNumber(report.rows.length) + " · التصنيف " + (groups.find(([v]) => v === report.filters.group)?.[1] || report.filters.group) + ".",

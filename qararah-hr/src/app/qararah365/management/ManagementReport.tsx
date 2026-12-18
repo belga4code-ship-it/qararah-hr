@@ -16,6 +16,9 @@ type Section<T> = { data: Cached<T> | null; error: string };
 type InvoiceSummary = { count: number; fetchedAt: string; rows: {
   name: string; posting_date: string; customer: string; grand_total: number; currency: string;
 }[] };
+type Reconciliation = { status: "match" | "difference" | "unavailable"; checkedAt: string; checks: {
+  label: string; status: "match" | "difference" | "unavailable"; shown: number | null; erp: number | null; detail?: string;
+}[] };
 
 export default function ManagementReport({ branches }: { branches: { id: string; name: string; configured: boolean }[] }) {
   const [branch, setBranch] = useState(branches[0].id);
@@ -37,36 +40,67 @@ export default function ManagementReport({ branches }: { branches: { id: string;
   const [cacheMessage, setCacheMessage] = useState("");
   const [exporting, setExporting] = useState<"summary" | "full" | null>(null);
   const [pdfError, setPdfError] = useState("");
+  const [reconciliation, setReconciliation] = useState<Reconciliation | null>(null);
   const invalidPeriod = from > to || (Date.parse(to) - Date.parse(from)) / 86400000 > 366;
   const loadReport = useCallback(async (branch: string, from: string, to: string, refresh: string) => {
     setBusy(true);
+    setStage("فحص اتصال الفرع");
     setShowAllReceivables(false);
     setSnapshot({ branch, from, to, at: new Date().toISOString() });
     setSales({ data: null, error: "" }); setStock({ data: null, error: "" }); setDebts({ data: null, error: "" });
     setPayables({ data: null, error: "" });
     setItems({ data: null, error: "" }); setProfit({ data: null, error: "" }); setInvoices({ data: null, error: "" });
-    async function get<T>(path: string, params: Record<string, string>, set: (s: Section<T>) => void) {
+    setReconciliation(null);
+    let source = "auto";
+    try {
+      const check = await fetch(`/api/qararah365/sync?check=${encodeURIComponent(branch)}`, {
+        cache: "no-store", signal: AbortSignal.timeout(20000),
+      });
+      if (!check.ok) source = "drive";
+    } catch { source = "drive"; }
+    async function get<T>(path: string, params: Record<string, string>, set: (s: Section<T>) => void): Promise<Cached<T> | null> {
       try {
-        const response = await fetch(path + "?" + new URLSearchParams({ ...params, branch, refresh }), { cache: "no-store" });
+        const response = await fetch(path + "?" + new URLSearchParams({ ...params, branch, refresh, source }), { cache: "no-store" });
         const body = await response.json();
         if (!response.ok) throw new Error(body.error || "تعذر الجلب.");
         set({ data: body, error: "" });
-      } catch (e) { set({ data: null, error: e instanceof Error ? e.message : "تعذر الجلب." }); }
+        return body as Cached<T>;
+      } catch (e) { set({ data: null, error: e instanceof Error ? e.message : "تعذر الجلب." }); return null; }
     }
     setStage("الفواتير");
-    await get("/api/qararah365/invoices", { from, to }, setInvoices);
+    const loadedInvoices = await get("/api/qararah365/invoices", { from, to }, setInvoices);
     setStage("مجموعات المبيعات");
-    await get("/api/qararah365/sales", { from, to, group: "Item Group", measure: "Value" }, setSales);
+    const loadedSales = await get("/api/qararah365/sales", { from, to, group: "Item Group", measure: "Value" }, setSales);
     setStage("الأصناف");
     await get("/api/qararah365/sales", { from, to, group: "Item", measure: "Value" }, setItems);
     setStage("المخزون");
     await get("/api/qararah365/stock", { from, to, report: "Stock Balance" }, setStock);
     setStage("الذمم المدينة");
-    await get("/api/qararah365/debts", { date: to }, setDebts);
+    const loadedDebts = await get("/api/qararah365/debts", { date: to }, setDebts);
     setStage("الذمم الدائنة");
-    await get("/api/qararah365/payables", { date: to }, setPayables);
+    const loadedPayables = await get("/api/qararah365/payables", { date: to }, setPayables);
     setStage("الربح الإجمالي");
     await get("/api/qararah365/profit", { from, to, group: "Item Code" }, setProfit);
+    setStage("مطابقة الأرقام مع ERPNext");
+    if (source === "drive") {
+      setReconciliation({ status: "unavailable", checkedAt: new Date().toISOString(), checks: [] });
+    } else try {
+      const receivables: Record<string, number> = {};
+      for (const row of loadedDebts?.rows || []) receivables[row.currency] = (receivables[row.currency] || 0) + row.balance;
+      const payables: Record<string, number> = {};
+      for (const row of loadedPayables?.rows || []) if (row.balance > 0)
+        payables[row.currency] = (payables[row.currency] || 0) + row.balance;
+      const response = await fetch("/api/qararah365/management/reconcile", {
+        method: "POST", headers: { "content-type": "application/json" }, cache: "no-store",
+        body: JSON.stringify({ branch, from, to,
+          sales: loadedSales ? loadedSales.rows.filter(row => !Number(row.indent) && row.entity)
+            .reduce((sum, row) => sum + (Number(row.total) || 0), 0) : null,
+          invoices: loadedInvoices?.count ?? null, receivables: loadedDebts ? receivables : null,
+          payables: loadedPayables ? payables : null }),
+      });
+      if (!response.ok) throw new Error();
+      setReconciliation(await response.json() as Reconciliation);
+    } catch { setReconciliation({ status: "unavailable", checkedAt: new Date().toISOString(), checks: [] }); }
     setStage("");
     setBusy(false);
   }, []);
@@ -126,6 +160,8 @@ export default function ManagementReport({ branches }: { branches: { id: string;
   const supplierAdvanceCurrencies = new Map<string, number>();
   for (const row of supplierAdvances) supplierAdvanceCurrencies.set(row.currency, (supplierAdvanceCurrencies.get(row.currency) || 0) - row.balance);
   const points = [
+    ...(reconciliation?.status === "difference" ? ["تنبيه: ظهرت فروقات بين التقرير وERPNext؛ راجع المطابقة قبل الاعتماد."] : []),
+    ...(reconciliation?.status === "unavailable" ? ["تعذرت مطابقة الأرقام مباشرة مع ERPNext؛ التقرير غير معتمد حتى يكتمل الفحص."] : []),
     ...(sales.data && salesTotal !== undefined ? ["مبيعات الفترة " + reportNumber(salesTotal) + " بعملة الشركة."] : []),
     ...(items.data ? ["عدد الأصناف الظاهرة في تحليل المبيعات " + reportNumber(itemRows.length) + "."] : []),
     ...(invoices.data ? ["عدد فواتير البيع المعتمدة " + reportNumber(invoices.data.count) + "."] : []),
@@ -157,16 +193,18 @@ export default function ManagementReport({ branches }: { branches: { id: string;
   const pdfSections: ManagementPdfSection[] = sectionRows.map(section => ({
     key: section.key, label: section.label,
     status: section.data ? "ready" : section.error ? "failed" : "waiting",
-    source: !section.data ? null : section.data._cache?.stale ? "stale" :
+    source: !section.data ? null : section.data._cache?.source === "drive" ? "drive" : section.data._cache?.stale ? "stale" :
       section.data._cache?.source === "cache" ? "cache" : "live",
     updatedAt: section.data?._cache?.savedAt || section.data?.fetchedAt || null,
+    coverage: section.data?._cache?.coverage || null,
     error: section.error || null,
   }));
   const readyCount = pdfSections.filter(section => section.status === "ready").length;
   const failedCount = pdfSections.filter(section => section.status === "failed").length;
   const staleCount = pdfSections.filter(section => section.source === "stale").length;
+  const driveCount = pdfSections.filter(section => section.source === "drive").length;
   const sourceKinds = new Set(pdfSections.filter(section => section.status === "ready").map(section => section.source));
-  const sourceLabel = sourceKinds.size > 1 ? "مصادر مختلطة" : sourceKinds.has("stale") ? "نسخة مؤقتة قديمة" :
+  const sourceLabel = sourceKinds.size > 1 ? "مصادر مختلطة" : sourceKinds.has("drive") ? "نسخة Google Drive" : sourceKinds.has("stale") ? "نسخة مؤقتة قديمة" :
     sourceKinds.has("cache") ? "نسخة مؤقتة حديثة" : sourceKinds.has("live") ? "ERPNext مباشر" : "بانتظار البيانات";
   async function downloadPdf(mode: "summary" | "full") {
     if (!snapshot || busy || exporting || readyCount === 0) return;
@@ -195,6 +233,7 @@ export default function ManagementReport({ branches }: { branches: { id: string;
     }));
     const payload: ManagementPdfPayload = {
       mode, branch: branchName, from: snapshot.from, to: snapshot.to, generatedAt: new Date().toISOString(),
+      reconciliation: { status: reconciliation?.status || "unavailable", checkedAt: reconciliation?.checkedAt || null },
       sections: pdfSections,
       kpis: [
         ...(sales.data ? [{ label: "مبيعات الفترة", value: reportNumber(salesTotal || 0), unit: "بعملة الشركة" }] : []),
@@ -236,23 +275,38 @@ export default function ManagementReport({ branches }: { branches: { id: string;
       <button disabled={busy || invalidPeriod || !branches.find(b => b.id === branch)?.configured}>{busy ? "جارٍ إعداد التقرير…" : "إعداد تقرير المدير"}</button>
       <button type="button" onClick={() => void clearCache()} disabled={busy}>مسح النسخ المؤقتة</button>
     </form>
-    {busy && <p className="report-freshness" role="status">جارٍ جلب {stage || "التقرير"} من ERPNext… تظهر الأقسام تدريجياً.</p>}
+    {busy && <p className="report-freshness" role="status">جارٍ {stage || "إعداد التقرير"}… تظهر الأقسام تدريجياً، ويُستخدم Google Drive عند انقطاع ERPNext.</p>}
     {invalidPeriod && <p className="bi-error">اختر فترة مرتبة لا تتجاوز سنة.</p>}
     {cacheMessage && <p role="status">{cacheMessage}</p>}
     {snapshot && <>
+      <section className="management-source-status" aria-label="مطابقة الأرقام">
+        <h2>مطابقة الأرقام مع ERPNext</h2>
+        <p>{busy ? "جارٍ التحقق" : reconciliation?.status === "match" ? "إجمالي المبيعات وعدد الفواتير والذمم المدينة والدائنة مطابقون للبيانات المباشرة." :
+          reconciliation?.status === "difference" ? "توجد فروقات؛ راجعها قبل اعتماد تقرير المدير." :
+          "لم تكتمل المطابقة المباشرة. لا تعتمد التقرير حتى يعود الاتصال ويُعاد الفحص."}</p>
+        {reconciliation?.checkedAt && <small>آخر فحص: {reportTime(reconciliation.checkedAt)}</small>}
+        {!!reconciliation?.checks.length && <div className="management-source-grid">{reconciliation.checks.map((check, index) =>
+          <div className={`management-source-card ${check.status === "match" ? "" : "failed"}`} key={`${check.label}-${index}`}>
+            <strong>{check.label}</strong><span>{check.status === "match" ? "مطابق" : check.status === "difference" ? "فرق" : "تعذر التحقق"}</span>
+            {check.shown !== null && <small>HR: {reportNumber(check.shown)}</small>}
+            {check.erp !== null && <small>ERPNext: {reportNumber(check.erp)}</small>}
+            {check.detail && <small>{check.detail}</small>}
+          </div>)}</div>}
+      </section>
       <section className="management-source-status" aria-label="حالة بيانات التقرير">
         <div className="management-source-heading"><div><h2>حالة بيانات التقرير</h2>
           <p>{busy ? "جارٍ جمع الأقسام واحداً بعد الآخر" : readyCount === 7 ?
-            staleCount ? `كل الأقسام متاحة، لكن ${staleCount} منها نسخة قديمة` : "اكتملت جميع الأقسام" :
+            staleCount || driveCount ? `كل الأقسام متاحة، منها ${staleCount} مؤقتة قديمة و${driveCount} من Google Drive` : "اكتملت جميع الأقسام" :
             `التقرير جزئي: ${readyCount} من 7 أقسام متاحة${failedCount ? `، وتعذر ${failedCount}` : ""}`}
             {" · "}المصدر: {sourceLabel}</p></div><strong>{readyCount} / 7</strong></div>
         <div className="management-source-grid">{pdfSections.map(section => {
           const state = section.status === "failed" ? "تعذر الجلب" : section.status === "waiting" ?
-            busy ? "بانتظار الجلب" : "لا توجد بيانات" : section.source === "stale" ?
+            busy ? "بانتظار الجلب" : "لا توجد بيانات" : section.source === "drive" ? "نسخة Google Drive" : section.source === "stale" ?
             "نسخة مؤقتة قديمة" : section.source === "cache" ? "نسخة مؤقتة حديثة" : "ERPNext مباشر";
           return <div key={section.key} className={`management-source-card ${section.status === "failed" ? "failed" : section.source === "stale" ? "stale" : ""}`}>
             <strong>{section.label}</strong><span>{state}</span>
             {section.updatedAt && <small>تحديث: {reportTime(section.updatedAt)}</small>}
+            {section.coverage && <small>الفترة: {section.coverage.from} إلى {section.coverage.to}</small>}
             {section.error && <small>{section.error}</small>}
           </div>;
         })}</div>

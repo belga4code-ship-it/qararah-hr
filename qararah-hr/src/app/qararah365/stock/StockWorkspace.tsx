@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import type { StockResult } from "@/lib/erpnext-stock";
 import { itemCategory, itemUnit } from "@/lib/sales-analysis";
-import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, type CacheInfo } from "../ReportPresentation";
+import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, reportSourceLabel, type CacheInfo } from "../ReportPresentation";
 import StockTransferSuggestions from "./StockTransferSuggestions";
 
 const reports = [["Stock Balance", "رصيد المخزون"], ["Stock Ageing", "أعمار المخزون"], ["Stock Ledger", "حركات المخزون"]];
@@ -109,7 +109,7 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
     {error && <p role="alert" className="bi-error">{error}</p>}
     {result && <>
       <Freshness cache={result._cache} fetchedAt={result.fetchedAt} />
-      <ReportBrief title="تحليل المخزون" source={result.branch + " · ERPNext · " + snapshot.to} date={result.fetchedAt}
+      <ReportBrief title="تحليل المخزون" source={result.branch + " · " + reportSourceLabel(result._cache) + " · " + snapshot.to} date={result.fetchedAt}
         points={snapshot.report === "Stock Balance" ? [
           "عدد صفوف الأصناف المعروضة " + reportNumber(rows.length) + ".",
           "صفوف برصيد سالب " + reportNumber(rows.filter(r => Number(r.bal_qty) < 0).length) + ".",

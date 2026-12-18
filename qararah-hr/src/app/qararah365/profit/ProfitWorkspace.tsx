@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import type { ProfitReport } from "@/lib/qararah-profit-report";
 import { tripoliDate } from "@/lib/qararah-exchange";
-import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, type CacheInfo } from "../ReportPresentation";
+import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, reportSourceLabel, type CacheInfo } from "../ReportPresentation";
 
 const groups = [["Item Code", "الصنف"], ["Item Group", "مجموعة الصنف"], ["Customer", "العميل"], ["Customer Group", "مجموعة العميل"], ["Invoice", "الفاتورة"]];
 
@@ -68,7 +68,7 @@ export default function ProfitWorkspace({ branches }: { branches: { id: string; 
     {error && <p className="bi-error">{error}</p>}
     {report && <>
       <Freshness cache={report._cache} fetchedAt={report.fetchedAt} />
-      <ReportBrief title="تحليل الربحية" source={report.branch + " · Gross Profit · " + report.from + " — " + report.to}
+      <ReportBrief title="تحليل الربحية" source={report.branch + " · " + reportSourceLabel(report._cache) + " · Gross Profit · " + report.from + " — " + report.to}
         date={report.fetchedAt} points={[
           "عدد صفوف التقرير " + reportNumber(report.rows.length) + ".",
           ...[...totals].map(([currency, t]) => "المبيعات " + reportNumber(t.sales) + " · الربح الإجمالي " + reportNumber(t.profit) + " " + currency + "."),

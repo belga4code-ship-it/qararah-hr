@@ -141,7 +141,7 @@ export async function listErpSyncFiles(month: string): Promise<ErpSyncFile[]> {
   return files;
 }
 
-export async function verifyErpSyncFile(fileId: string) {
+async function inspectErpSyncFile(fileId: string, markVerified: boolean) {
   if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw new Error("معرّف ملف النسخة غير صالح.");
   const context = await driveContext();
   const { token } = context;
@@ -167,9 +167,11 @@ export async function verifyErpSyncFile(fileId: string) {
   catch { throw new Error("تعذر فك ضغط النسخة أو قراءة بياناتها."); }
   if (snapshot.format !== "qararah365-report-snapshot" || snapshot.schema !== 1 ||
     snapshot.branch !== metadata.appProperties?.branch || snapshot.month !== metadata.appProperties?.month ||
-    snapshot.dataset !== metadata.appProperties?.dataset || snapshot.rowCount !== Number(metadata.appProperties?.row_count))
+    snapshot.dataset !== metadata.appProperties?.dataset || snapshot.rowCount !== Number(metadata.appProperties?.row_count) ||
+    !/^20\d{2}-\d{2}-\d{2}$/.test(snapshot.from) || !/^20\d{2}-\d{2}-\d{2}$/.test(snapshot.to) ||
+    !snapshot.company || !snapshot.fetchedAt || !Number.isInteger(snapshot.rowCount) || snapshot.rowCount < 0)
     throw new Error("محتوى النسخة لا يطابق وصفها؛ لا تعتمد هذا الملف.");
-  if (metadata.appProperties?.verified !== "1") {
+  if (markVerified && metadata.appProperties?.verified !== "1") {
     const update = await fetch(`${driveApi}/files/${encodeURIComponent(fileId)}?${new URLSearchParams({ fields: "id", supportsAllDrives: "true" })}`, {
       method: "PATCH", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ appProperties: { ...metadata.appProperties, verified: "1" } }),
@@ -177,8 +179,17 @@ export async function verifyErpSyncFile(fileId: string) {
     });
     if (!update.ok) throw new Error("النسخة سليمة لكن تعذر تثبيت حالة التحقق في Google Drive.");
   }
+  return { snapshot, size: bytes.length };
+}
+
+export async function readErpSyncSnapshot(fileId: string): Promise<ErpReportSnapshot> {
+  return (await inspectErpSyncFile(fileId, false)).snapshot;
+}
+
+export async function verifyErpSyncFile(fileId: string) {
+  const { snapshot, size } = await inspectErpSyncFile(fileId, true);
   return { fileId, branch: snapshot.branch, dataset: snapshot.dataset, month: snapshot.month,
-    rowCount: snapshot.rowCount, size: bytes.length, fetchedAt: snapshot.fetchedAt };
+    rowCount: snapshot.rowCount, size, fetchedAt: snapshot.fetchedAt };
 }
 
 export async function uploadErpSyncSnapshot(snapshot: ErpReportSnapshot) {

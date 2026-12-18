@@ -81,7 +81,9 @@ function TableSection({ table }: { table: ManagementPdfTable }) {
 function ManagementDocument({ data }: { data: ManagementPdfPayload }) {
   const ready = data.sections.filter(section => section.status === "ready").length;
   const stale = data.sections.filter(section => section.source === "stale").length;
-  const complete = ready === data.sections.length && data.sections.length === 7 && stale === 0;
+  const drive = data.sections.filter(section => section.source === "drive").length;
+  const complete = ready === data.sections.length && data.sections.length === 7 && stale === 0 && drive === 0 &&
+    data.reconciliation.status === "match";
   return <Document title={`تقرير المدير - ${data.branch}`} author="قرارة 365" language="ar">
     <Page size="A4" style={styles.page} wrap>
       <View style={styles.header}>
@@ -92,17 +94,24 @@ function ManagementDocument({ data }: { data: ManagementPdfPayload }) {
       <Text style={styles.subtitle}>الفرع: {data.branch} · الفترة: {data.from} إلى {data.to}</Text>
       <Text style={styles.subtitle}>تاريخ إعداد الملف: {formatTime(data.generatedAt)}</Text>
       <Text style={complete ? styles.badge : [styles.badge, styles.badgeWarning]}>
-        {complete ? "التقرير مكتمل · 7 من 7 أقسام" : ready === 7 ?
-          `7 من 7 أقسام متاحة · ${stale} نسخة قديمة` : `تقرير جزئي · ${ready} من 7 أقسام متاحة`}
+        {complete ? "التقرير مكتمل ومطابق · 7 من 7 أقسام" : ready === 7 ?
+          `7 من 7 أقسام متاحة · ${stale} مؤقتة قديمة · ${drive} من Google Drive` : `تقرير جزئي · ${ready} من 7 أقسام متاحة`}
+      </Text>
+      <Text style={data.reconciliation.status === "match" ? styles.subtitle : styles.statusFailed}>
+        {data.reconciliation.status === "match" ? "مطابقة ERPNext: ناجحة" :
+          data.reconciliation.status === "difference" ? "مطابقة ERPNext: توجد فروقات، لا تعتمد التقرير" :
+            "مطابقة ERPNext: غير متاحة، لا تعتمد التقرير"}
       </Text>
       <Text style={styles.sectionTitle}>حالة المصادر</Text>
       {data.sections.map(section => {
         const source = section.status === "failed" ? "تعذر الجلب" : section.status === "waiting" ? "لم يكتمل الجلب" :
-          section.source === "stale" ? "نسخة مؤقتة قديمة" : section.source === "cache" ? "نسخة مؤقتة حديثة" : "ERPNext مباشر";
+          section.source === "drive" ? "نسخة Google Drive" : section.source === "stale" ? "نسخة مؤقتة قديمة" :
+            section.source === "cache" ? "نسخة مؤقتة حديثة" : "ERPNext مباشر";
         return <View key={section.key} style={styles.statusRow} wrap={false}>
           <Text style={styles.statusName}>{section.label}</Text>
           <Text style={section.status === "failed" ? [styles.statusInfo, styles.statusFailed] : styles.statusInfo}>
             {source}{section.updatedAt ? ` · ${formatTime(section.updatedAt)}` : ""}
+            {section.coverage ? ` · ${section.coverage.from} إلى ${section.coverage.to}` : ""}
             {section.error ? ` · ${section.error}` : ""}
           </Text>
         </View>;

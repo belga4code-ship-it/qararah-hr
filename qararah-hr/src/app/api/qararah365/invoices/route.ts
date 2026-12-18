@@ -1,7 +1,8 @@
 import { canViewQararahReports } from "@/lib/qararah-report-access";
 import { branchConnections, validateSalesFilters } from "@/lib/erpnext-sales";
 import { stockRequest } from "@/lib/erpnext-stock";
-import { cachedQararahReport, reportCacheKey } from "@/lib/qararah-report-cache";
+import { cachedQararahReport, reportCacheKey, reportFailureMessage } from "@/lib/qararah-report-cache";
+import { invoicesFromDrive } from "@/lib/qararah-drive-fallback";
 
 export const maxDuration = 120;
 
@@ -30,12 +31,12 @@ export async function GET(request: Request) {
         });
         if (!Array.isArray(list.data) || !Number.isFinite(Number(count.message))) throw new Error("استجابة الفواتير غير صالحة.");
         return { rows: list.data, count: Number(count.message), fetchedAt: new Date().toISOString() };
-      });
+      }, () => invoicesFromDrive(branch, from, to), params.get("source") === "drive");
     return Response.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const message = error instanceof Error && error.name === "TimeoutError"
       ? "تأخرت استجابة فواتير ERPNext. أعد المحاولة أو اختر فترة أقصر."
       : "تعذر قراءة الفواتير. تحقق من الاتصال وصلاحيات القراءة.";
-    return Response.json({ error: message }, { status: 502 });
+    return Response.json({ error: reportFailureMessage(error, message) }, { status: 502 });
   }
 }

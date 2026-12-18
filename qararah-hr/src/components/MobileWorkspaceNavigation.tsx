@@ -35,7 +35,10 @@ export default function MobileWorkspaceNavigation({ items, roleLabel, breadcrumb
         <div className="mobile-nav-sheet-heading"><div><strong>المزيد</strong><span>اختر صفحة من النظام</span></div><button type="button" onClick={() => setMoreOpen(false)} aria-label="إغلاق القائمة">×</button></div>
         <nav className="mobile-nav-more-list">{visibleItems.map((item) => {
           const active = item.breadcrumb === breadcrumb || (item.href === "/employees" && breadcrumb === "ملف الموظف");
-          return <Link key={item.href} href={item.href} className={active ? "active" : ""} aria-current={active ? "page" : undefined} onClick={() => setMoreOpen(false)}><span aria-hidden="true">{item.icon}</span><span>{item.label}</span><b aria-hidden="true">←</b></Link>;
+          return item.href.startsWith("https://") ?
+            <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer" onClick={() => setMoreOpen(false)}>
+              <span aria-hidden="true">{item.icon}</span><span>{item.label}</span><b aria-hidden="true">↗</b></a> :
+            <Link key={item.href} href={item.href} className={active ? "active" : ""} aria-current={active ? "page" : undefined} onClick={() => setMoreOpen(false)}><span aria-hidden="true">{item.icon}</span><span>{item.label}</span><b aria-hidden="true">←</b></Link>;
         })}</nav>
       </section>
     </div>}

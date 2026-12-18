@@ -1,6 +1,7 @@
 import { canViewQararahReports } from "@/lib/qararah-report-access";
 import { fetchProfitReport } from "@/lib/qararah-profit-report";
-import { cachedQararahReport, reportCacheKey } from "@/lib/qararah-report-cache";
+import { cachedQararahReport, reportCacheKey, reportFailureMessage } from "@/lib/qararah-report-cache";
+import { profitFromDrive } from "@/lib/qararah-drive-fallback";
 
 export const maxDuration = 120;
 
@@ -11,7 +12,8 @@ export async function GET(request: Request) {
     to: query.get("to") || "", group: query.get("group") || "Item Code" };
   try {
     const report = await cachedQararahReport(reportCacheKey("profit", filters), query.get("refresh") === "1",
-      () => fetchProfitReport(filters.branch, filters.from, filters.to, filters.group));
+      () => fetchProfitReport(filters.branch, filters.from, filters.to, filters.group),
+      () => profitFromDrive(filters.branch, filters.from, filters.to, filters.group), query.get("source") === "drive");
     return Response.json(report, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const cause = error instanceof Error ? error : null;
@@ -26,6 +28,6 @@ export async function GET(request: Request) {
           : cause?.message === "استجابة التقرير غير صالحة."
             ? "رجعت استجابة غير مكتملة من تقرير الربح الإجمالي. أعد المحاولة."
             : "تعذر جلب تقرير الربح الإجمالي. تحقق من اتصال ERPNext أو اختر فترة أقصر.";
-    return Response.json({ error: message }, { status: 502 });
+    return Response.json({ error: reportFailureMessage(error, message) }, { status: 502 });
   }
 }

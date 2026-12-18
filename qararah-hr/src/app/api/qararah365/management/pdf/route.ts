@@ -17,6 +17,10 @@ function validPayload(value: unknown): value is ManagementPdfPayload {
   if (data.mode !== "summary" && data.mode !== "full") return false;
   if (!shortText(data.branch, 100) || !date(data.from) || !date(data.to) ||
       !shortText(data.generatedAt, 40) || !Number.isFinite(Date.parse(data.generatedAt))) return false;
+  if (!data.reconciliation || typeof data.reconciliation !== "object" || Array.isArray(data.reconciliation) ||
+      !["match", "difference", "unavailable"].includes(String((data.reconciliation as Record<string, unknown>).status)) ||
+      !((data.reconciliation as Record<string, unknown>).checkedAt === null ||
+        shortText((data.reconciliation as Record<string, unknown>).checkedAt, 40))) return false;
   if (!Array.isArray(data.sections) || data.sections.length !== 7 || !Array.isArray(data.kpis) ||
       !Array.isArray(data.points) || !Array.isArray(data.tables) || data.kpis.length > 20 ||
       data.points.length > 40 || data.tables.length > 8) return false;
@@ -25,8 +29,11 @@ function validPayload(value: unknown): value is ManagementPdfPayload {
     const item = section as Record<string, unknown>;
     return shortText(item.key, 30) && shortText(item.label, 60) &&
       ["ready", "failed", "waiting"].includes(String(item.status)) &&
-      ["live", "cache", "stale", null].includes(item.source as string | null) &&
+      ["live", "cache", "stale", "drive", null].includes(item.source as string | null) &&
       (item.updatedAt === null || shortText(item.updatedAt, 40)) &&
+      (item.coverage === undefined || item.coverage === null ||
+        (typeof item.coverage === "object" && !Array.isArray(item.coverage) &&
+          date((item.coverage as Record<string, unknown>).from) && date((item.coverage as Record<string, unknown>).to))) &&
       (item.error === null || shortText(item.error, 250));
   })) return false;
   if (!data.kpis.every((item: unknown) => item && typeof item === "object" &&

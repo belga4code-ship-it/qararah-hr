@@ -2,15 +2,26 @@
 
 import Image from "next/image";
 
-export type CacheInfo = { savedAt: string; stale: boolean; stored: boolean; source?: "live" | "cache" };
+export type CacheInfo = { savedAt: string; stale: boolean; stored: boolean; source?: "live" | "cache" | "drive";
+  coverage?: { from: string; to: string }; driveFileId?: string; note?: string };
 export const reportNumber = (value: number) => new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 }).format(value);
 export function reportTime(value?: string) {
   return value ? new Intl.DateTimeFormat("ar-LY", { timeZone: "Africa/Tripoli", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "غير متاح";
 }
+export function reportSourceLabel(cache?: CacheInfo) {
+  if (cache?.source === "drive") return `نسخة Google Drive · محفوظة ${reportTime(cache.savedAt)}${cache.coverage ?
+    ` · تغطي ${cache.coverage.from} إلى ${cache.coverage.to}` : ""}`;
+  if (cache?.source === "cache") return cache.stale ? `نسخة مؤقتة قديمة · ${reportTime(cache.savedAt)}` :
+    `نسخة مؤقتة حديثة · ${reportTime(cache.savedAt)}`;
+  return "ERPNext مباشر";
+}
 export function Freshness({ cache, fetchedAt }: { cache?: CacheInfo; fetchedAt?: string }) {
   return <p className={cache?.stale ? "bi-error" : "report-freshness"} role="status">
-    {cache?.stale ? "نسخة مؤقتة قديمة · تعذر التحديث" : cache?.source === "cache" ? "نسخة مؤقتة حديثة" : "بيانات مباشرة من ERPNext"}
+    {cache?.source === "drive" ? "المصدر: نسخة Google Drive سليمة · تعذر التحديث من ERPNext" :
+      cache?.stale ? "نسخة مؤقتة قديمة · تعذر التحديث" : cache?.source === "cache" ? "نسخة مؤقتة حديثة" : "بيانات مباشرة من ERPNext"}
     {" · "}{reportTime(cache?.savedAt || fetchedAt)}
+    {cache?.source === "drive" && cache.coverage && <> · تغطي {cache.coverage.from} إلى {cache.coverage.to}</>}
+    {cache?.source === "drive" && cache.note && <> · {cache.note}</>}
   </p>;
 }
 export function ReportBrief({ title, source, date, points }: { title: string; source: string; date?: string; points: string[] }) {

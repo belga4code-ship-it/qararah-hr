@@ -10,7 +10,7 @@ export type DebtRow = {
 };
 export type DirectoryCustomer = { code: string; name: string; group: string; phone: string | null; enabled: boolean; active: boolean; sales: number; balance: number; currency: string };
 export type CustomerCredit = { id: string; name: string; group: string; currency: string; balance: number };
-export type DebtReport = { rows: DebtRow[]; customerCredits: CustomerCredit[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean };
+export type DebtReport = { rows: DebtRow[]; customerCredits: CustomerCredit[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean; directoryAvailable?: boolean };
 
 export async function fetchDebts(branch: string, date: string): Promise<DebtReport> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
@@ -122,5 +122,5 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
     }
   }
   return { rows: [...rows.values()], customerCredits, customers, date, branch: config.name, branchId: branch,
-    fetchedAt: new Date().toISOString(), agingAvailable, activityAvailable };
+    fetchedAt: new Date().toISOString(), agingAvailable, activityAvailable, directoryAvailable: true };
 }

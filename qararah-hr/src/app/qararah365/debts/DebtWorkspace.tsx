@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import type { DebtReport, DebtRow } from "@/lib/erpnext-debts";
 import CustomerDirectory from "./CustomerDirectory";
 import FollowupEditor from "./FollowupEditor";
-import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, type CacheInfo } from "../ReportPresentation";
+import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, reportSourceLabel, type CacheInfo } from "../ReportPresentation";
 
 const format = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 });
 function overdueAt(row: DebtRow, days: number) {
@@ -44,9 +44,9 @@ export default function DebtWorkspace({ branches }: { branches: { id: string; na
   const groups = [...new Set(report?.rows.map(row => row.group) ?? [])].sort();
   const rows = (report?.rows ?? []).filter(row =>
     (group === "all" || row.group === group) && row.balance >= minimum &&
-    (phoneFilter === "all" || (phoneFilter === "missing" ? !row.phone : Boolean(row.phone))) &&
+    (report?.directoryAvailable === false || phoneFilter === "all" || (phoneFilter === "missing" ? !row.phone : Boolean(row.phone))) &&
     (activity === "all" || !report?.activityAvailable || (activity === "active" ? row.active : !row.active)) &&
-    (mode === "due" ? overdueAt(row, days) > 0 : row.daysSincePayment !== null && row.daysSincePayment >= days)
+    (mode === "all" || (mode === "due" ? overdueAt(row, days) > 0 : row.daysSincePayment !== null && row.daysSincePayment >= days))
   ).sort((a, b) => sort === "age" ? (b.age ?? -1) - (a.age ?? -1) : b.balance - a.balance);
   const groupRows = [...new Set(rows.map(row => row.group))].map(name => {
     const members = rows.filter(row => row.group === name);
@@ -60,7 +60,8 @@ export default function DebtWorkspace({ branches }: { branches: { id: string; na
       if (!response.ok) throw new Error(data.error);
       setReport(data);
       setForce(false);
-      if (!data.agingAvailable) setMode("payment");
+      if (!data.agingAvailable) setMode("all");
+      if (data.directoryAvailable === false) { setTab("debts"); setPhoneFilter("all"); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر جلب التقرير."); }
     finally { setBusy(false); }
   }
@@ -98,24 +99,25 @@ export default function DebtWorkspace({ branches }: { branches: { id: string; na
     {error && <p role="alert" className="bi-error">{error}</p>}
     {report && <>
       <Freshness cache={report._cache} fetchedAt={report.fetchedAt} />
-      <ReportBrief title="متابعة المديونيات" source={report.branch + " · ERPNext · " + report.date} date={report.fetchedAt}
+      <ReportBrief title="متابعة المديونيات" source={report.branch + " · " + reportSourceLabel(report._cache) + " · " + report.date} date={report.fetchedAt}
         points={[
           "عدد العملاء المطابقين للفلاتر " + reportNumber(rows.length) + ".",
           ...totals(rows, days).map(t => "إجمالي المديونية " + reportNumber(t.balance) + " " + t.currency + (report.agingAvailable ? " · المتأخر " + days + " يوماً فأكثر " + reportNumber(t.overdue) : "") + "."),
           ...(!report.agingAvailable ? ["بيانات أعمار الاستحقاق غير متاحة."] : []),
         ]} />
       <div className="bi-tools"><button onClick={() => setTab("debts")}>متابعة الديون</button>
-        <button onClick={() => setTab("directory")}>دليل العملاء والمجموعات</button></div>
+        <button onClick={() => setTab("directory")} disabled={report.directoryAvailable === false}>دليل العملاء والمجموعات</button></div>
+      {report.directoryAvailable === false && <p className="bi-error">نسخة Drive لا تحتوي دليل العملاء وأرقام الهواتف. الذمم المعروضة من دفتر العملاء فقط.</p>}
       {tab === "directory" ? <CustomerDirectory report={report} /> : <>
       <div className="bi-summary">{report.branch} · حتى {report.date}</div>
       {!report.agingAvailable && <p className="bi-error">تعذر جلب أعمار الذمم. متابعة التأخر عن الاستحقاق غير متاحة.</p>}
       <div className="bi-filters">
         <label>مجموعة العميل<select value={group} onChange={event => setGroup(event.target.value)}><option value="all">كل المجموعات</option>{groups.map(name => <option key={name}>{name}</option>)}</select></label>
-        <label>المعيار<select value={mode} onChange={event => setMode(event.target.value)}><option value="due" disabled={!report.agingAvailable}>أيام بعد الاستحقاق</option><option value="payment">أيام منذ آخر دفعة</option></select></label>
+        <label>المعيار<select value={mode} onChange={event => setMode(event.target.value)}><option value="all">كل المدينين</option><option value="due" disabled={!report.agingAvailable}>أيام بعد الاستحقاق</option><option value="payment">أيام منذ آخر دفعة</option></select></label>
         <label>عدد الأيام<input type="number" min="0" max="36500" value={days} onChange={event => setDays(Math.max(0, Number(event.target.value)))} /></label>
         <label>أقل مديونية<input type="number" min="0" value={minimum} onChange={event => setMinimum(Math.max(0, Number(event.target.value)))} /></label>
         <label>الترتيب<select value={sort} onChange={event => setSort(event.target.value)}><option value="balance">أعلى مديونية</option><option value="age">أقدم استحقاق</option></select></label>
-        <label>الهاتف<select value={phoneFilter} onChange={event => setPhoneFilter(event.target.value)}><option value="all">الكل</option><option value="missing">دون هاتف</option><option value="present">لديه هاتف</option></select></label>
+        <label>الهاتف<select value={phoneFilter} disabled={report.directoryAvailable === false} onChange={event => setPhoneFilter(event.target.value)}><option value="all">الكل</option><option value="missing">دون هاتف</option><option value="present">لديه هاتف</option></select></label>
         <label>النشاط خلال 90 يوماً<select value={activity} onChange={event => setActivity(event.target.value)} disabled={!report.activityAvailable}><option value="all">الكل</option><option value="active">نشط</option><option value="inactive">غير نشط</option></select></label>
         <label>حد تنبيه المديونية<input type="number" min="0" value={noticeLimit} onChange={event => setNoticeLimit(Math.max(0, Number(event.target.value)))} /></label>
       </div>
