@@ -114,7 +114,7 @@ function fileInfo(file: DriveFile): ErpSyncFile | null {
     createdTime: file.createdTime || "", verified: properties.verified === "1" };
 }
 
-export async function listErpSyncFiles(month: string): Promise<ErpSyncFile[]> {
+export async function listErpSyncFiles(month?: string): Promise<ErpSyncFile[]> {
   const context = await driveContext();
   const { token } = context;
   const folder = await findSyncFolder(context);
@@ -134,7 +134,7 @@ export async function listErpSyncFiles(month: string): Promise<ErpSyncFile[]> {
     const body = await response.json() as { files?: DriveFile[]; nextPageToken?: string };
     for (const file of body.files ?? []) {
       const info = fileInfo(file);
-      if (info && info.month === month) files.push(info);
+      if (info && (!month || info.month === month)) files.push(info);
     }
     pageToken = body.nextPageToken || "";
   } while (pageToken);

@@ -16,6 +16,7 @@ const navigation = [
   { label: "تحليل الربحية", href: "/qararah365/profit", icon: "◈", breadcrumb: "تحليل الربحية" },
   { label: "محاكاة التسعير", href: "/qararah365/pricing", icon: "◈", breadcrumb: "محاكاة التسعير" },
   { label: "إدارة المخزون", href: "/qararah365/stock", icon: "▦", breadcrumb: "إدارة المخزون" },
+  { label: "تحليل المخزون والتوصيات", href: "/qararah365/inventory-analysis", icon: "◫", breadcrumb: "تحليل المخزون والتوصيات" },
   { label: "متابعة المديونيات", href: "/qararah365/debts", icon: "▤", breadcrumb: "متابعة المديونيات" },
   { label: "قرارة 365", href: "/qararah365", icon: "▥", breadcrumb: "قرارة 365" },
   { label: "الرئيسية", href: "/", icon: "⌂", breadcrumb: "الرئيسية" },

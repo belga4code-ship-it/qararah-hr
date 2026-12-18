@@ -1,0 +1,55 @@
+.inventory-analysis { display: grid; gap: 18px; }
+.ia-hero { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+.ia-hero h1 { margin: 4px 0 8px; }
+.ia-hero p:last-child { color: #526777; margin: 0; }
+.ia-hero img { border-radius: 16px; object-fit: contain; }
+.ia-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; padding: 18px;
+  border: 1px solid #d9e7e4; border-radius: 16px; background: #fff; align-items: end; }
+.ia-form label, .ia-actions label { display: grid; gap: 5px; font-size: 13px; color: #526777; font-weight: 700; }
+.ia-form input, .ia-form select, .ia-actions select, .ia-table select { min-height: 38px; border: 1px solid #cbded9;
+  border-radius: 8px; padding: 7px 9px; background: #fff; color: #173f4c; width: 100%; }
+.ia-form button, .ia-actions button, .ia-button, .ia-upload button { min-height: 39px; padding: 8px 15px; border: 0;
+  border-radius: 8px; background: #176e65; color: white; font-weight: 700; cursor: pointer; text-decoration: none; text-align: center; }
+.ia-form button:disabled, .ia-actions button:disabled, .ia-upload button:disabled { opacity: .55; cursor: not-allowed; }
+.ia-note { margin: 0; padding: 11px 14px; background: #edf6f4; color: #355f62; border-radius: 10px; font-size: 13px; }
+.ia-upload { border: 1px solid #d9e7e4; padding: 12px 16px; border-radius: 12px; background: #fff; }
+.ia-upload summary { cursor: pointer; font-weight: 700; color: #176e65; }
+.ia-upload p { color: #526777; }
+.ia-upload input { max-width: 100%; margin-inline-end: 12px; }
+.ia-message { background: #e7f5e9; padding: 10px 14px; border-radius: 8px; margin: 0; color: #24623a; }
+.ia-source { padding: 14px 18px; background: #fff; border: 1px solid #d9e7e4; border-radius: 14px; }
+.ia-source > div { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.ia-source > div strong { background: #edf6f4; color: #176e65; border-radius: 15px; padding: 3px 10px; }
+.ia-source p { margin: 7px 0 0; color: #526777; }
+.ia-source small { font-size: 12px; }
+.ia-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
+.ia-cards article { display: grid; gap: 6px; padding: 16px; border: 1px solid #d9e7e4; border-radius: 14px; background: #fff; }
+.ia-cards article span, .ia-cards article small { color: #526777; font-size: 12px; }
+.ia-cards article strong { font-size: 23px; color: #173f4c; }
+.ia-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.ia-actions label { min-width: 150px; }
+.ia-table { overflow: auto; border: 1px solid #d9e7e4; border-radius: 14px; background: #fff; }
+.ia-table table { width: 100%; border-collapse: collapse; min-width: 1150px; text-align: right; }
+.ia-table th { position: sticky; top: 0; background: #edf6f4; color: #176e65; font-size: 12px; }
+.ia-table th, .ia-table td { border-bottom: 1px solid #e7eeec; padding: 10px; vertical-align: top; }
+.ia-table td { font-size: 12px; color: #173f4c; }
+.ia-table td strong, .ia-table td small { display: block; }
+.ia-table td small { margin-top: 4px; color: #647681; line-height: 1.4; }
+.ia-table td .ia-issue { color: #973f34; }
+.ia-table select { min-width: 105px; font-size: 12px; }
+.ia-table input[type="number"] { display: block; width: 78px; min-height: 30px; border: 1px solid #cbded9;
+  border-radius: 6px; padding: 3px 5px; margin-top: 4px; }
+.ia-status { display: inline-block; margin-top: 6px; border-radius: 13px; padding: 3px 8px; background: #edf6f4; color: #176e65; }
+.ia-status.severe, .ia-status.stagnant { background: #fff0e8; color: #9a4d25; }
+.ia-status.unconfirmed { background: #f4f0e2; color: #755e25; }
+.ia-transfer, .ia-history { display: grid; gap: 9px; }
+.ia-transfer h2, .ia-history h2 { margin: 5px 0 0; }
+.ia-transfer p { margin: 0; color: #526777; }
+.ia-history-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 9px; }
+.ia-history-list button { text-align: right; display: grid; gap: 4px; padding: 13px; background: #fff;
+  border: 1px solid #d9e7e4; border-radius: 12px; color: #173f4c; cursor: pointer; }
+.ia-history-list button:hover { border-color: #176e65; }
+.ia-history-list small { color: #647681; }
+@media (max-width: 700px) { .ia-hero img { display: none; } .ia-cards { grid-template-columns: repeat(2, 1fr); }
+  .ia-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 440px) { .ia-form, .ia-cards { grid-template-columns: 1fr; } }

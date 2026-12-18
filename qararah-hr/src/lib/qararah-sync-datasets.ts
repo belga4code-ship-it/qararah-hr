@@ -5,6 +5,8 @@ export const syncDatasets = [
   { id: "customer_ledger", label: "أرصدة العملاء" },
   { id: "supplier_ledger", label: "أرصدة الموردين" },
   { id: "stock_balance", label: "رصيد المخزون" },
+  { id: "stock_ledger", label: "حركات المخزون التفصيلية" },
+  { id: "sales_register", label: "بيع الأصناف والمرتجعات" },
   { id: "gross_profit", label: "الربح الإجمالي" },
 ] as const;
 
