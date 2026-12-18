@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   const to = params.get("to") || "";
   try { validateSalesFilters({ branch, from, to, group: "Item", measure: "Value" }); }
   catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
-  const company = branchConnections().find(item => item.id === branch)?.company;
+  const company = (await branchConnections()).find(item => item.id === branch)?.company;
   if (!company) return Response.json({ error: "الفرع غير مهيأ." }, { status: 400 });
   const filters = [["Sales Invoice", "company", "=", company], ["Sales Invoice", "docstatus", "=", 1],
     ["Sales Invoice", "is_return", "=", 0], ["Sales Invoice", "posting_date", ">=", from],

@@ -14,6 +14,6 @@ export default async function ManagementPage() {
   if (!access) redirect("/");
   return <EmployeeWorkspace userName={access.user.email || "مستخدم النظام"} email={access.user.email || ""}
     roleLabel="" breadcrumb="تقرير المدير">
-    <ManagementReport branches={salesConnections()} />
+    <ManagementReport branches={await salesConnections()} />
   </EmployeeWorkspace>;
 }

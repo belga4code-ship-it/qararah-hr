@@ -15,7 +15,7 @@ export type DebtReport = { rows: DebtRow[]; customerCredits: CustomerCredit[]; c
 export async function fetchDebts(branch: string, date: string): Promise<DebtReport> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0, 10) !== date) throw new Error("تاريخ التقرير غير صحيح.");
-  const config = branchConnections().find(item => item.id === branch);
+  const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.key || !config.secret) throw new Error("اتصال الفرع غير مهيأ.");
   const base = new URL(config.url);
   if (base.protocol !== "https:" || base.username || base.password) throw new Error("عنوان الاتصال غير صالح.");

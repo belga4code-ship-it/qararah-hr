@@ -15,7 +15,7 @@ export function syncMonthRange(month: string) {
 }
 
 export async function checkErpSyncConnection(branch: string) {
-  const config = branchConnections().find(item => item.id === branch);
+  const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.key || !config.secret || !config.company) throw new Error("اتصال الفرع غير مهيأ.");
   const started = Date.now();
   const body = await stockRequest(branch, "/api/method/frappe.auth.get_logged_user", {}, 15000);
@@ -51,7 +51,7 @@ async function salesInvoices(branch: string, company: string, from: string, to: 
 }
 
 export async function buildErpReportSnapshot(branch: string, month: string, dataset: SyncDataset) {
-  const config = branchConnections().find(item => item.id === branch);
+  const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.key || !config.secret || !config.company) throw new Error("اتصال الفرع غير مهيأ.");
   const { from, to } = syncMonthRange(month);
   const baseFilters = { company: config.company, from_date: from, to_date: to };

@@ -15,6 +15,6 @@ export default async function DebtsPage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   return <EmployeeWorkspace userName={user?.email || "مستخدم النظام"} email={user?.email || ""} roleLabel="" breadcrumb="متابعة المديونيات">
-    <DebtWorkspace branches={salesConnections()} />
+    <DebtWorkspace branches={await salesConnections()} />
   </EmployeeWorkspace>;
 }

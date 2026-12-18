@@ -1,4 +1,6 @@
 import "server-only";
+import { decryptErpCredential, readStoredErpConnections, writeStoredErpConnections,
+  type StoredErpConnection } from "./erpnext-connection-store";
 
 export const salesGroups = ["Item", "Item Group", "Customer", "Customer Group"] as const;
 export type SalesFilters = { from: string; to: string; group: string; measure: string; branch?: string };
@@ -23,7 +25,10 @@ export function validateSalesFilters(filters: SalesFilters) {
       !["Value", "Quantity"].includes(filters.measure)) throw new Error("خيارات التقرير غير صحيحة.");
 }
 
-export function branchConnections() {
+export type ErpConnection = { id: string; name: string; company: string; url: string;
+  key?: string; secret?: string; source: "environment" | "saved"; updatedAt: string | null };
+
+function environmentConnections(): ErpConnection[] {
   const main = {
     url: process.env.ERPNEXT_MAIN_URL || "https://erp.garrara.ly",
     key: process.env.ERPNEXT_MAIN_API_KEY,
@@ -38,22 +43,72 @@ export function branchConnections() {
     { id: "tameer", name: "التعمير", company: "شركة قرارة فرع التعمير",
       url: process.env.ERPNEXT_TAMEER_URL || "https://al-tameer.garrara.ly",
       key: process.env.ERPNEXT_TAMEER_API_KEY, secret: process.env.ERPNEXT_TAMEER_API_SECRET },
-    { id: "sabaa", name: "السبعة — بانتظار الربط", company: "", url: "", key: undefined, secret: undefined },
-    { id: "ain_zara", name: "عين زارة — بانتظار الربط", company: "", url: "", key: undefined, secret: undefined },
-    { id: "wadi_al_rabee", name: "وادي الربيع — بانتظار الربط", company: "", url: "", key: undefined, secret: undefined },
-  ];
+    { id: "sabaa", name: "السبعة", company: "", url: "", key: undefined, secret: undefined },
+    { id: "ain_zara", name: "عين زارة", company: "", url: "", key: undefined, secret: undefined },
+    { id: "wadi_al_rabee", name: "وادي الربيع", company: "", url: "", key: undefined, secret: undefined },
+  ].map(item => ({ ...item, source: "environment" as const, updatedAt: null }));
 }
 
-export function salesConnections() {
-  return branchConnections().map(({ id, name, company, key, secret }) => ({
-    id, name, company, configured: Boolean(key && secret),
+function mergeConnections(records: StoredErpConnection[]) {
+  const saved = new Map(records.map(record => [record.branch_id, record]));
+  return environmentConnections().map(item => {
+    const record = saved.get(item.id);
+    return record ? { ...item, url: record.server_url, company: record.company,
+      key: decryptErpCredential(record.encrypted_api_key, item.id),
+      secret: decryptErpCredential(record.encrypted_api_secret, item.id),
+      source: "saved" as const, updatedAt: record.updated_at } : item;
+  });
+}
+
+export async function branchConnections() {
+  try { return mergeConnections(await readStoredErpConnections()); }
+  catch (error) {
+    // Existing Render environment connections keep working before the migration is applied.
+    console.error("ERPNext saved connection lookup failed:", error instanceof Error ? error.message : "unknown error");
+    return environmentConnections();
+  }
+}
+
+function publicConnections(connections: ErpConnection[]) {
+  return connections.map(({ id, name, company, url, key, secret, source, updatedAt }) => ({
+    id, name, company, url, configured: Boolean(url && company && key && secret), source, updatedAt,
   }));
+}
+
+export async function salesConnections() {
+  return publicConnections(await branchConnections());
+}
+
+export async function saveBranchConnection(input: { branch: string; url: string; company: string;
+  apiKey?: string; apiSecret?: string }) {
+  const records = await readStoredErpConnections();
+  const current = mergeConnections(records);
+  const selected = current.find(item => item.id === input.branch);
+  if (!selected) throw new Error("الفرع غير متاح.");
+  let url: URL;
+  try { url = new URL(input.url.trim()); }
+  catch { throw new Error("عنوان سيرفر ERPNext غير صحيح."); }
+  if (url.protocol !== "https:" || url.username || url.password || url.port ||
+      !(url.hostname === "garrara.ly" || url.hostname.endsWith(".garrara.ly")))
+    throw new Error("استخدم رابط HTTPS من نطاق garrara.ly لهذا الفرع.");
+  const company = input.company.trim();
+  if (!company || company.length > 180) throw new Error("أدخل اسم الشركة كما هو مسجل في ERPNext.");
+  const key = input.apiKey?.trim() || selected.key || "";
+  const secret = input.apiSecret?.trim() || selected.secret || "";
+  if (!/^[A-Za-z0-9_-]{8,256}$/.test(key) || !/^[A-Za-z0-9_-]{8,256}$/.test(secret))
+    throw new Error("أدخل مفتاح API وكلمة مرور API الصحيحين، بدون مسافات.");
+  const target = input.branch === "holding" || input.branch === "gr" ? ["holding", "gr"] : [input.branch];
+  await writeStoredErpConnections(target.map(branch => ({
+    branch, url: url.origin, key, secret,
+    company: branch === input.branch ? company : current.find(item => item.id === branch)!.company,
+  })));
+  return publicConnections(mergeConnections(await readStoredErpConnections()));
 }
 
 export async function fetchSalesReport(filters: SalesFilters): Promise<SalesReport> {
   validateSalesFilters(filters);
-  const config = branchConnections().find(branch => branch.id === (filters.branch || "enbaak"));
-  if (!config?.key || !config.secret) throw new Error("يلزم إعداد مفاتيح ERPNext لهذا الفرع في متغيرات البيئة على سيرفر HR.");
+  const config = (await branchConnections()).find(branch => branch.id === (filters.branch || "enbaak"));
+  if (!config?.key || !config.secret || !config.company || !config.url) throw new Error("يلزم إعداد ربط ERPNext لهذا الفرع من شاشة مزامنة الفروع.");
   const base = new URL(config.url);
   if (base.protocol !== "https:" || base.username || base.password) throw new Error("عنوان ERPNext يحتاج اتصال HTTPS صحيحاً.");
   const url = new URL("/api/method/frappe.desk.query_report.run", base);

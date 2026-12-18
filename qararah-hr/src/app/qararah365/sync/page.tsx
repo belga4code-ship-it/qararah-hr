@@ -15,6 +15,6 @@ export default async function SyncPage() {
   if (!access) redirect("/");
   return <EmployeeWorkspace userName={access.user.email || "مستخدم النظام"} email={access.user.email || ""}
     roleLabel="" breadcrumb="مزامنة الفروع">
-    <SyncWorkspace branches={salesConnections()} oauthAvailable={googleOauthConfigured()} />
+    <SyncWorkspace branches={await salesConnections()} oauthAvailable={googleOauthConfigured()} />
   </EmployeeWorkspace>;
 }

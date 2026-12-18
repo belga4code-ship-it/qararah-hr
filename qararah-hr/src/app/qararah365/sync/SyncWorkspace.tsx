@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { tripoliDate } from "@/lib/qararah-exchange";
 import { syncDatasets } from "@/lib/qararah-sync-datasets";
 import type { ErpSyncFile } from "@/lib/google-drive-erp";
 import "./sync.css";
 
-type Branch = { id: string; name: string; configured: boolean };
+type Branch = { id: string; name: string; company: string; url: string; configured: boolean;
+  source: "environment" | "saved"; updatedAt: string | null };
 type ConnectionState = { status: "checking" | "ok" | "error"; responseMs?: number; message?: string };
 type StepState = { status: "ok" | "error"; message: string };
 const dateText = (value: string) => value ? new Intl.DateTimeFormat("ar-LY", {
@@ -14,7 +15,57 @@ const dateText = (value: string) => value ? new Intl.DateTimeFormat("ar-LY", {
 }).format(new Date(value)) : "—";
 const sizeText = (bytes: number) => bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 
+function BranchConnectionEditor({ branch, disabled, onSaved }: {
+  branch: Branch; disabled: boolean; onSaved: (connections: Branch[], id: string) => void;
+}) {
+  const [url, setUrl] = useState(branch.url);
+  const [company, setCompany] = useState(branch.company);
+  const [apiKey, setApiKey] = useState("");
+  const [apiSecret, setApiSecret] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setSaving(true); setError("");
+    try {
+      const response = await fetch("/api/qararah365/connections", {
+        method: "PUT", headers: { "content-type": "application/json", "x-qararah-action": "erp-connection-save" },
+        body: JSON.stringify({ branch: branch.id, url, company, apiKey, apiSecret }),
+        cache: "no-store",
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "تعذر حفظ الاتصال.");
+      setApiKey(""); setApiSecret("");
+      onSaved(body.connections as Branch[], branch.id);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر حفظ الاتصال."); }
+    finally { setSaving(false); }
+  }
+
+  return <details className="sync-connection-editor"><summary>إعداد اتصال ERPNext لهذا الفرع</summary>
+    <form onSubmit={event => void save(event)} autoComplete="off">
+      <p>أدخل عنوان السيرفر واسم الشركة كما يظهر في ERPNext. اترك حقلي المفتاح وكلمة مرور API فارغين للاحتفاظ بالقيم الحالية.</p>
+      {(branch.id === "holding" || branch.id === "gr") && <p>القابضة وجي آر يستخدمان نفس سيرفر ERPNext؛ تعديل بيانات الاتصال هنا يحدّثهما معاً، مع بقاء اسم الشركة مستقلاً لكل فرع.</p>}
+      <div className="sync-connection-fields">
+        <label>عنوان سيرفر ERPNext<input type="url" required maxLength={300} value={url} placeholder="https://example.garrara.ly"
+          onChange={event => setUrl(event.target.value)} disabled={disabled || saving} /></label>
+        <label>اسم الشركة في ERPNext<input type="text" required maxLength={180} value={company}
+          onChange={event => setCompany(event.target.value)} disabled={disabled || saving} /></label>
+        <label>مفتاح API<input type="password" maxLength={256} value={apiKey} autoComplete="new-password"
+          placeholder={branch.configured ? "اتركه فارغاً للاحتفاظ بالمحفوظ" : "أدخل مفتاح API"}
+          onChange={event => setApiKey(event.target.value)} disabled={disabled || saving} /></label>
+        <label>كلمة مرور API<input type="password" maxLength={256} value={apiSecret} autoComplete="new-password"
+          placeholder={branch.configured ? "اتركها فارغة للاحتفاظ بالمحفوظ" : "أدخل كلمة مرور API"}
+          onChange={event => setApiSecret(event.target.value)} disabled={disabled || saving} /></label>
+      </div>
+      <div className="sync-connection-footer"><span>المصدر: {branch.source === "saved" ? "محفوظ داخل HR" : branch.configured ? "إعدادات السيرفر" : "غير مربوط"}</span>
+        <button type="submit" disabled={disabled || saving}>{saving ? "جارٍ الحفظ…" : "حفظ الربط واختبار الاتصال"}</button></div>
+      {error && <p className="bi-error" role="alert">{error}</p>}
+    </form>
+  </details>;
+}
+
 export default function SyncWorkspace({ branches, oauthAvailable }: { branches: Branch[]; oauthAvailable: boolean }) {
+  const [branchList, setBranchList] = useState(branches);
   const [month, setMonth] = useState(() => tripoliDate().slice(0, 7));
   const [driveReady, setDriveReady] = useState<boolean | null>(null);
   const [driveMode, setDriveMode] = useState<string | null>(null);
@@ -121,7 +172,7 @@ export default function SyncWorkspace({ branches, oauthAvailable }: { branches: 
     } catch (cause) { setError(cause instanceof Error ? cause.message : "فشل التحقق من النسخة."); }
   }
 
-  const configured = branches.filter(branch => branch.configured);
+  const configured = branchList.filter(branch => branch.configured);
   const totalSize = files.reduce((sum, file) => sum + file.size, 0);
   return <main className="bi-page page-content sync-page" dir="rtl">
     <header className="sync-header"><p className="bi-eyebrow">قرارة 365 — ذكاء الأعمال</p><h1>مزامنة بيانات الفروع</h1>
@@ -142,7 +193,7 @@ export default function SyncWorkspace({ branches, oauthAvailable }: { branches: 
     {notice && <p className="sync-ready" role="status">{notice}</p>}
     {error && <p className="bi-error" role="alert">{error}</p>}
     <div className="sync-branches">
-      {branches.map(branch => {
+      {branchList.map(branch => {
         const branchFiles = files.filter(file => file.branch === branch.id);
         const connection = connections[branch.id];
         return <section className="sync-branch" key={branch.id} aria-label={branch.name}>
@@ -153,6 +204,12 @@ export default function SyncWorkspace({ branches, oauthAvailable }: { branches: 
             <div className="sync-branch-actions"><button type="button" disabled={!branch.configured || busy} onClick={() => void checkConnection(branch.id)}>اختبار ERPNext</button>
               <button type="button" className="sync-primary" disabled={!branch.configured || !driveReady || busy} onClick={() => void syncBranches([branch])}>مزامنة هذا الفرع</button></div>
           </div>
+          <BranchConnectionEditor key={`${branch.id}:${branch.updatedAt || branch.source}:${branch.url}:${branch.company}`}
+            branch={branch} disabled={busy} onSaved={(updated, id) => {
+            setBranchList(updated);
+            setNotice("حُفظ ربط ERPNext. نتيجة اختبار الاتصال تظهر أعلى بطاقة الفرع.");
+            void checkConnection(id);
+          }} />
           {branch.configured && <div className="sync-datasets">{syncDatasets.map(dataset => {
             const latest = branchFiles.find(file => file.dataset === dataset.id && file.verified);
             const attempt = steps[`${branch.id}:${dataset.id}`];

@@ -11,7 +11,7 @@ export async function fetchProfitReport(branch: string, from: string, to: string
   validateSalesFilters({ branch, from, to, group: "Item", measure: "Value" });
   if (!["Item Code", "Item Group", "Customer", "Customer Group", "Invoice"].includes(group))
     throw new Error("تجميع غير صالح.");
-  const config = branchConnections().find(b => b.id === branch);
+  const config = (await branchConnections()).find(b => b.id === branch);
   if (!config) throw new Error("الفرع غير متاح.");
   const body = await stockRequest(branch, "/api/method/frappe.desk.query_report.run", {
     report_name: "Gross Profit", ignore_prepared_report: "1",

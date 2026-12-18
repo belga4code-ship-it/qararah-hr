@@ -14,6 +14,6 @@ export default async function ProfitPage() {
   if (!access) redirect("/");
   return <EmployeeWorkspace userName={access.user.email || "مستخدم النظام"} email={access.user.email || ""}
     roleLabel="" breadcrumb="تحليل الربحية">
-    <ProfitWorkspace branches={salesConnections()} />
+    <ProfitWorkspace branches={await salesConnections()} />
   </EmployeeWorkspace>;
 }

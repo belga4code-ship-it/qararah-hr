@@ -8,7 +8,7 @@ export async function fetchPricingInputs(branch: string, date: string) {
   const invoices = await stockRequest("holding", "/api/resource/Purchase%20Invoice", {
     fields: JSON.stringify(["name", "posting_date", "conversion_rate"]),
     filters: JSON.stringify([
-      ["company", "=", branchConnections().find(b => b.id === "holding")!.company],
+      ["company", "=", (await branchConnections()).find(b => b.id === "holding")!.company],
       ["docstatus", "=", 1], ["currency", "=", "USD"], ["posting_date", "<=", date],
     ]),
     order_by: "posting_date desc, creation desc", limit_page_length: "100",

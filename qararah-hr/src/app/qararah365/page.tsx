@@ -15,6 +15,6 @@ export default async function Qararah365Page() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   return <EmployeeWorkspace userName={user?.user_metadata?.full_name || user?.email || "مستخدم النظام"} email={user?.email || ""} roleLabel="" breadcrumb="قرارة 365">
-    <SalesWorkspace connections={salesConnections()} />
+    <SalesWorkspace connections={await salesConnections()} />
   </EmployeeWorkspace>;
 }

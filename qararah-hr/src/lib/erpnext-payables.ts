@@ -22,7 +22,7 @@ export type PayablesReport = {
 
 export async function fetchPayables(branch: string, date: string): Promise<PayablesReport> {
   validateSalesFilters({ branch, from: date.slice(0, 4) + "-01-01", to: date, group: "Item", measure: "Value" });
-  const config = branchConnections().find(item => item.id === branch);
+  const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.key || !config.secret) throw new Error("اتصال الفرع غير مهيأ.");
   const body = await stockRequest(branch, "/api/method/frappe.desk.query_report.run", {
     report_name: "Garrara Supplier Ledger Summary",

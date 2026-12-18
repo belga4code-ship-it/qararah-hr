@@ -15,6 +15,6 @@ export default async function StockPage() {
   if (!await canViewQararahReports()) redirect("/");
   const { data: { user } } = await (await createClient()).auth.getUser();
   return <EmployeeWorkspace userName={user?.email || "مستخدم النظام"} email={user?.email || ""} roleLabel="" breadcrumb="إدارة المخزون">
-    <StockWorkspace branches={salesConnections()} />
+    <StockWorkspace branches={await salesConnections()} />
   </EmployeeWorkspace>;
 }

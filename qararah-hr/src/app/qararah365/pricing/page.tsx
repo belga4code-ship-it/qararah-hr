@@ -15,6 +15,6 @@ export default async function PricingPage() {
   if (!access) redirect("/");
   return <EmployeeWorkspace userName={access.user.email || "مستخدم النظام"} email={access.user.email || ""}
     roleLabel="" breadcrumb="محاكاة التسعير">
-    <PricingWorkspace branches={salesConnections()} />
+    <PricingWorkspace branches={await salesConnections()} />
   </EmployeeWorkspace>;
 }

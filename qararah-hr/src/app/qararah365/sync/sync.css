@@ -19,6 +19,18 @@
 .sync-branch-head p { margin: 0; color: #526777; }
 .sync-branch-head small { color: #58716f; }
 .sync-branch-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.sync-connection-editor { margin-top: 16px; border: 1px solid #cbdedb; border-radius: 11px; background: #f7fbfa; }
+.sync-connection-editor summary { cursor: pointer; padding: 12px 15px; color: #155950; font-weight: 800; }
+.sync-connection-editor form { padding: 2px 15px 15px; }
+.sync-connection-editor form > p { margin: 8px 0; color: #526777; }
+.sync-connection-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.sync-connection-fields label { display: grid; gap: 6px; min-width: 0; font-weight: 700; }
+.sync-connection-fields input { width: 100%; min-width: 0; box-sizing: border-box; padding: 11px 12px; border: 1px solid #a9c8c3; border-radius: 9px; background: white; color: #153e45; font: inherit; direction: ltr; text-align: left; }
+.sync-connection-fields label:nth-child(2) input { direction: rtl; text-align: right; }
+.sync-connection-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.sync-connection-footer span { color: #526777; }
+.sync-connection-footer button { padding: 10px 15px; border: 0; border-radius: 9px; background: #176e65; color: white; font: inherit; font-weight: 800; cursor: pointer; }
+.sync-connection-editor .sync-ready,.sync-connection-editor .bi-error { margin-bottom: 0; }
 .sync-datasets { display: grid; gap: 1px; margin-top: 18px; background: #e2ebeb; border: 1px solid #e2ebeb; border-radius: 11px; overflow: hidden; }
 .sync-dataset { display: grid; grid-template-columns: minmax(220px,1fr) auto auto; align-items: center; gap: 14px; padding: 12px 15px; background: #fbfdfd; }
 .sync-dataset strong,.sync-dataset small { display: block; }
@@ -28,6 +40,7 @@
 .sync-badge.ok { background: #e3f2e9; color: #176543; }
 .sync-badge.error { background: #fff0e9; color: #8a391e; }
 @media (max-width: 800px) {
+  .sync-connection-fields { grid-template-columns: 1fr; }
   .sync-branch-head { display: block; }
   .sync-branch-actions { margin-top: 13px; }
   .sync-dataset { grid-template-columns: minmax(0,1fr) auto; }
