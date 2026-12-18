@@ -13,22 +13,20 @@ export default function EmployeeSidebarNavigation({ items, breadcrumb }: {
   const qararahItems = items.filter(item => item.href.startsWith("/qararah365"));
   const qararahHome = qararahItems.find(item => item.href === "/qararah365");
   const qararahPages = qararahHome ? [qararahHome, ...qararahItems.filter(item => item !== qararahHome)] : qararahItems;
-  const catalogItems = items.filter(item => item.href.startsWith("https://"));
-  const hrItems = items.filter(item => !item.href.startsWith("/qararah365") && !item.href.startsWith("https://"));
+  const hrItems = items.filter(item => !item.href.startsWith("/qararah365"));
   const exactMatch = items.some(item => item.href === pathname);
   const isActive = (item: EmployeeNavigationItem) => item.href === pathname ||
     (item.href === "/employees" && pathname.startsWith("/employees/")) ||
     (!exactMatch && item.breadcrumb === breadcrumb && (inQararah === item.href.startsWith("/qararah365")));
-  const link = (item: EmployeeNavigationItem, nested = false) =>
+  const link = (item: EmployeeNavigationItem, nested = false) => item.href.startsWith("https://") ?
+    <a key={item.href} className="nav-item" href={item.href} target="_blank" rel="noopener noreferrer">
+      <span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.label}</span>
+    </a> :
     <Link key={item.href} className={`nav-item${nested ? " employee-nav-child" : ""}${isActive(item) ? " active" : ""}`}
       href={item.href} aria-current={isActive(item) ? "page" : undefined}>
       <span className="nav-icon" aria-hidden="true">{item.icon}</span>
       <span>{item.href === "/qararah365" && nested ? "تحليل المبيعات" : item.label}</span>
     </Link>;
-  const externalLink = (item: EmployeeNavigationItem) => <a key={item.href} className="nav-item employee-nav-child"
-    href={item.href} target="_blank" rel="noopener noreferrer">
-    <span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.label}</span>
-  </a>;
 
   return <nav className="nav-list" aria-label="القائمة الرئيسية">
     {qararahPages.length > 0 && <details key={inQararah ? "qararah-current" : "qararah-closed"}
@@ -38,11 +36,6 @@ export default function EmployeeSidebarNavigation({ items, breadcrumb }: {
         <span className="employee-nav-chevron" aria-hidden="true">⌄</span>
       </summary>
       <div className="employee-nav-sublist">{qararahPages.map(item => link(item, true))}</div>
-    </details>}
-    {catalogItems.length > 0 && <details className="employee-nav-group">
-      <summary className="nav-item employee-nav-group-trigger"><span className="nav-icon" aria-hidden="true">▦</span>
-        <span>كتالوج قرارة</span><span className="employee-nav-chevron" aria-hidden="true">⌄</span></summary>
-      <div className="employee-nav-sublist">{catalogItems.map(externalLink)}</div>
     </details>}
     {hrItems.map(item => link(item))}
   </nav>;

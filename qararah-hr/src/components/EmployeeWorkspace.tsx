@@ -8,6 +8,8 @@ import EmployeeSidebarNavigation from "@/components/EmployeeSidebarNavigation";
 import { createClient } from "@/lib/supabase/server";
 import { canViewQararahReports } from "@/lib/qararah-report-access";
 
+const catalogAdminUrl = "https://qararah-catalog.onrender.com/catalog-admin?utm_source=chatgpt.com";
+
 const navigation = [
   { label: "مزامنة الفروع", href: "/qararah365/sync", icon: "↻", breadcrumb: "مزامنة الفروع" },
   { label: "تقرير المدير", href: "/qararah365/management", icon: "▤", breadcrumb: "تقرير المدير" },
@@ -17,6 +19,7 @@ const navigation = [
   { label: "متابعة المديونيات", href: "/qararah365/debts", icon: "▤", breadcrumb: "متابعة المديونيات" },
   { label: "قرارة 365", href: "/qararah365", icon: "▥", breadcrumb: "قرارة 365" },
   { label: "الرئيسية", href: "/", icon: "⌂", breadcrumb: "الرئيسية" },
+  { label: "كتالوج قرارة", href: catalogAdminUrl, icon: "▦" },
   { label: "الموظفون", href: "/employees", icon: "♙", breadcrumb: "الموظفون" },
   { label: "الحضور والانصراف", href: "/attendance", icon: "◷", breadcrumb: "الحضور والانصراف" },
   { label: "حضور بصمتي", href: "/my-attendance", icon: "◷", breadcrumb: "حضور بصمتي" },
@@ -35,14 +38,6 @@ const navigation = [
 
 const roleNames: Record<string, string> = { admin: "مدير النظام", hr: "مدير الموارد البشرية", branch_manager: "مدير الفرع", accountant: "محاسب", auditor: "مراجع الحسابات", employee: "موظف", yard_supervisor: "مسؤول ساحة" };
 type AccessProfile = { role?: string; branch_id?: string | null; user_roles?: string[] | null; additional_permissions?: string[] | null };
-
-function catalogUrl(value?: string) {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password ? url.toString() : null;
-  } catch { return null; }
-}
 
 export default async function EmployeeWorkspace({ children, userName, email, roleLabel, breadcrumb, initialAccessProfile, searchValue = "" }: { children: ReactNode; userName: string; email: string; roleLabel: string; breadcrumb: string; initialAccessProfile?: AccessProfile | null; searchValue?: string }) {
   let accessProfile: AccessProfile | null = initialAccessProfile ?? null;
@@ -72,6 +67,7 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
   const isQararahReportViewer = email.toLowerCase() === "belga@qararah.test" && await canViewQararahReports();
   const isBasicEmployee = hasRole("employee") && !hasRole("admin", "hr", "branch_manager", "accountant", "auditor", "yard_supervisor");
   const canSee = (href: string) => {
+    if (href === catalogAdminUrl) return true;
     if (href.startsWith("/qararah365")) return isQararahReportViewer;
     if (href === "/") return true;
     if (href === "/employees") return hasRole("admin", "hr", "branch_manager", "auditor") || hasPermission("employees.view_all", "employees.edit", "employees.manage_accounts");
@@ -90,15 +86,7 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
     return false;
   };
   const roleDisplay = [...new Set([...(accessProfile?.user_roles as string[] | null ?? []), accessProfile?.role].filter((role): role is string => Boolean(role)))].map((role) => roleNames[role] ?? role).join(" · ") || roleLabel;
-  const catalogPublic = catalogUrl(process.env.QARARAH_CATALOG_PUBLIC_URL);
-  const catalogDashboard = catalogUrl(process.env.QARARAH_CATALOG_DASHBOARD_URL ||
-    "https://qararah-catalog.onrender.com/catalog-admin");
-  const catalogNavigation = [
-    ...(catalogDashboard && isQararahReportViewer ? [{ label: "لوحة تحكم الكتالوج", href: catalogDashboard, icon: "▦" }] : []),
-    ...(catalogPublic ? [{ label: "عرض كتالوج قرارة", href: catalogPublic, icon: "▥" }] : []),
-  ];
-  const visibleNavigation = [...navigation.filter((item): item is typeof item & { href: string } => typeof item.href === "string" && canSee(item.href)),
-    ...catalogNavigation];
+  const visibleNavigation = navigation.filter((item): item is typeof item & { href: string } => typeof item.href === "string" && canSee(item.href));
   const mobileItems = visibleNavigation;
   return <main className={`app-shell employee-shell${isBasicEmployee ? " mobile-employee-shell" : ""}`} dir="rtl">
     <aside className="sidebar employee-sidebar">
