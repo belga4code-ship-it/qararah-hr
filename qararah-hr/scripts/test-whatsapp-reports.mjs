@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { allowedReportCommands, canRunCommand, helpMenu, isHelpCommand, isNumericReportCommand,
   normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "../src/lib/whatsapp-report-policy.ts";
+import { dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
 
 const command = { phrase: "تقرير مدير فرع السبعة", branch_id: "sabaa", enabled: true };
 test("unregistered and wrong-branch numbers cannot request a report", () => {
@@ -35,6 +36,49 @@ test("numbered menu stays within the sender's branch and grants", () => {
   assert.match(helpMenu(user, commands), /2\. المديونية/);
   assert.doesNotMatch(helpMenu(user, commands), /انباك/);
   assert.equal(resolveReportCommand(null, "2", commands), null);
+});
+test("options four through seven preserve branch boundaries", () => {
+  const commands = [
+    { phrase: "مبيعات اليوم السبعة", report_key: "sales_today", branch_id: "sabaa", enabled: true },
+    { phrase: "مبيعات الشهر السبعة", report_key: "sales_month", branch_id: "sabaa", enabled: true },
+    { phrase: "أصناف راكدة السبعة", report_key: "stagnant_stock", branch_id: "sabaa", enabled: true },
+    { phrase: "مقارنة الفروع", report_key: "branch_comparison", branch_id: "holding", enabled: true },
+  ];
+  const manager = { enabled: true, branch_id: "sabaa", allowed_commands: commands.map(item => item.phrase) };
+  const owner = { ...manager, branch_id: "holding" };
+  assert.equal(resolveReportCommand(manager, "4", commands)?.report_key, "sales_today");
+  assert.equal(resolveReportCommand(manager, "5 السبعة", commands)?.report_key, "sales_month");
+  assert.equal(resolveReportCommand(manager, "6", commands)?.report_key, "stagnant_stock");
+  assert.equal(resolveReportCommand(manager, "7", commands), null);
+  assert.equal(canRunCommand(manager, resolveReportCommand(manager, "مقارنة الفروع", commands)), false);
+  assert.equal(canRunCommand({ ...manager, allowed_commands: [...manager.allowed_commands, "مقارنة خاطئة"] },
+    { phrase: "مقارنة خاطئة", report_key: "branch_comparison", branch_id: "sabaa", enabled: true }), false);
+  assert.equal(resolveReportCommand(owner, "7", commands)?.report_key, "branch_comparison");
+  assert.equal(resolveReportCommand(owner, "7 السبعة", commands), null);
+  assert.match(helpMenu(owner, commands), /7\. مقارنة الفروع/);
+  assert.doesNotMatch(helpMenu(manager, commands), /مقارنة الفروع/);
+});
+test("sales periods compare matching days and reject invalid totals", () => {
+  assert.equal(shiftMonthClamped("2026-08-31", -6), "2026-02-28");
+  assert.deepEqual(previousMonthToDate("2026-03-31"), { from: "2026-02-01", to: "2026-02-28" });
+  assert.equal(salesTotal([{ indent: 0, entity: "صنف", total: 12 },
+    { indent: 1, entity: "فرعي", total: 5 }, { indent: 0, entity: "ثان", total: -2 }]), 10);
+  assert.throws(() => salesTotal([{ indent: 0, entity: "صنف", total: null }]));
+  assert.equal(stockValue({ bal_val: 123, stock_value: 999 }), 123);
+  assert.equal(stockValue({ stock_value: "50" }), 50);
+});
+test("dormant stock excludes recent, sold and uncertain items and sorts within units", () => {
+  const base = { unit: "قطعة", netSold: 0, availableSince: "2026-06-01", lastSale: null, issues: [] };
+  const items = [
+    { ...base, code: "A", name: "أ", qty: 5 }, { ...base, code: "B", name: "ب", qty: 12 },
+    { ...base, code: "C", name: "ج", qty: 30, availableSince: "2026-10-01" },
+    { ...base, code: "D", name: "د", qty: 50, netSold: 2 },
+    { ...base, code: "E", name: "هـ", qty: 40, issues: ["رصيد غير مؤكد"] },
+    { ...base, code: "F", name: "و", qty: 3, unit: "متر" },
+  ];
+  const groups = dormantItemsByUnit(items, "2026-06-20");
+  assert.deepEqual(groups.get("قطعة")?.map(item => item.code), ["B", "A"]);
+  assert.deepEqual(groups.get("متر")?.map(item => item.code), ["F"]);
 });
 test("only the granted branch command works", () => {
   assert.equal(canRunCommand({ enabled: true, branch_id: "sabaa", allowed_commands: [command.phrase] }, command), true);

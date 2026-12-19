@@ -2,7 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isNumericReportCommand, resolveReportCommand } from "@/lib/whatsapp-report-policy";
 
-export const maxDuration = 180;
+export const maxDuration = 300;
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;

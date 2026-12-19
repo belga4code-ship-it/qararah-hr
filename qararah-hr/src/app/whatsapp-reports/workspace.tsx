@@ -80,7 +80,7 @@ export default function WhatsAppReportsWorkspace() {
   }
   return <main className="page-content" dir="rtl" style={{ maxWidth: 1100, margin: "auto" }}>
     <h1>قرارة للتقارير الإدارية</h1>
-    <p>أرسل «مساعدة» لعرض أوامرك. للفرع المصرح لك به: 1 للمخزون، 2 للمديونية وأعلى 20 مدينًا، 3 لتقرير المدير. للإدارة: أضف اسم الفرع، مثل «2 السبعة».</p>
+    <p>أرسل «مساعدة» لعرض أوامرك. الأرقام 1–3 للتقارير الحالية، 4 لمبيعات اليوم، 5 لمبيعات الشهر، 6 للأصناف الراكدة، و7 لمقارنة الفروع للإدارة العامة. أضف اسم الفرع إذا كانت لديك صلاحية فروع متعددة، مثل «6 السبعة».</p>
     {error && <p role="alert" style={{ color: "#a32b20" }}>{error}</p>}
     <section className="card" style={{ padding: 20, marginBottom: 18 }}><h2>إعدادات الاتصال</h2>
       <p>طريقة الربط: {data?.settings?.provider === "qr" ? "QR تجريبي غير رسمي" : "WhatsApp Business Cloud API الرسمي"}.</p>
@@ -120,7 +120,9 @@ export default function WhatsAppReportsWorkspace() {
     </section>
     <section className="card" style={{ padding: 20, marginBottom: 18 }}><h2>الأوامر والتقارير</h2>
       <p>«مساعدة» تعرض للمستخدم المصرح له الأوامر المتاحة له فقط.</p>
-      {data?.commands.map(c => <p key={c.phrase}>{c.phrase} ← {reportTypes.find(report => report.key === c.report_key)?.label || c.report_key} ({branches.find(b => b.id === c.branch_id)?.label}) · {c.format} · {c.enabled ? "مفعّل" : "متوقف"}</p>)}
+      <details><summary>عرض جميع الأوامر المسجلة ({data?.commands.length || 0})</summary>
+        {data?.commands.map(c => <p key={c.phrase}>{c.phrase} ← {reportTypes.find(report => report.key === c.report_key)?.label || c.report_key} ({branches.find(b => b.id === c.branch_id)?.label}) · {c.format} · {c.enabled ? "مفعّل" : "متوقف"}</p>)}
+      </details>
       <form onSubmit={e => { e.preventDefault(); void act({ action: "command", phrase: newCommand, branch_id: branch, report_key: newCommandReport }); }}>
         <input aria-label="أمر جديد" placeholder="أمر نصي جديد" value={newCommand} onChange={e => setNewCommand(e.target.value)} required />
         <select aria-label="نوع التقرير للأمر" value={newCommandReport} onChange={e => setNewCommandReport(e.target.value)}>{reportTypes.map(report => <option key={report.key} value={report.key}>{report.label}</option>)}</select>
@@ -137,7 +139,7 @@ export default function WhatsAppReportsWorkspace() {
         {data?.commands.filter(command => command.enabled && data.users.find(user => user.phone === testPhone)?.allowed_commands.includes(command.phrase))
           .map(command => <option key={command.phrase} value={command.phrase}>{command.phrase}</option>)}
       </select>
-      <input aria-label="الأمر" placeholder="أو اكتب رقم الأمر، مثل 2 السبعة" value={phrase} onChange={e => setPhrase(e.target.value)} />
+      <input aria-label="الأمر" placeholder="أو اكتب رقم الأمر، مثل 6 السبعة أو 7" value={phrase} onChange={e => setPhrase(e.target.value)} />
       <button disabled={busy || !testPhone || !phrase.trim()} onClick={() => void act({ action: "preview", phone: testPhone, phrase })}>معاينة التقرير الحقيقي</button>
       <button disabled={busy || !testPhone || !phrase.trim() || !data?.settings?.enabled || (data?.settings?.provider === "qr" ? qr?.status !== "connected" : !data?.configured)} onClick={() => void act({ action: "send_test", phone: testPhone, phrase })}>إرسال تجربة إلى الرقم المحدد</button>
       {!data?.settings?.enabled && <p>البوت متوقف حاليًا؛ المعاينة متاحة، والإرسال يحتاج تشغيل البوت.</p>}

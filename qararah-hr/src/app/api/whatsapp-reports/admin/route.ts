@@ -112,6 +112,7 @@ export async function POST(request: Request) {
     const branch = String(input.branch_id || "");
     const reportKey = String(input.report_key || "branch_manager");
     if (!phrase || phrase.length > 100 || !reportTypes.some(report => report.key === reportKey) ||
+      (reportKey === "branch_comparison" && branch !== "holding") ||
       !["holding","gr","enbaak","tameer","sabaa","ain_zara","wadi_al_rabee"].includes(branch))
       return Response.json({ error: "الأمر أو الفرع غير صالح." }, { status: 400 });
     const { error } = await db.from("whatsapp_report_commands").upsert({ phrase, branch_id: branch,

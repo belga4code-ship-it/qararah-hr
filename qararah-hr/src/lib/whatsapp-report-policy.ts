@@ -16,6 +16,10 @@ export const reportTypes = [
   { number: "1", key: "stock", label: "المخزون", phrase: "مخزون" },
   { number: "2", key: "receivables", label: "المديونية وأعلى 20 مدينًا", phrase: "مديونية" },
   { number: "3", key: "branch_manager", label: "تقرير مدير الفرع", phrase: "تقرير" },
+  { number: "4", key: "sales_today", label: "مبيعات اليوم", phrase: "مبيعات اليوم" },
+  { number: "5", key: "sales_month", label: "مبيعات الشهر ومقارنتها", phrase: "مبيعات الشهر" },
+  { number: "6", key: "stagnant_stock", label: "الأصناف الراكدة خلال 6 أشهر", phrase: "أصناف راكدة" },
+  { number: "7", key: "branch_comparison", label: "مقارنة الفروع للإدارة العامة", phrase: "مقارنة الفروع" },
 ] as const;
 type ReportCommand = { phrase: string; branch_id: string; report_key: string; enabled: boolean };
 type ReportUser = { enabled: boolean; branch_id: string; allowed_commands: string[] };
@@ -23,13 +27,19 @@ type ReportUser = { enabled: boolean; branch_id: string; allowed_commands: strin
 export function canonicalReportPhrase(reportKey: string, branchId: string) {
   const report = reportTypes.find(item => item.key === reportKey);
   const branch = reportBranches.find(item => item.id === branchId);
-  return report && branch ? `${report.phrase} ${branch.name}` : "";
+  return report && branch ? report.key === "branch_comparison" ? report.phrase :
+    `${report.phrase} ${branch.name}` : "";
 }
 
 export function numericReportCommand(user: ReportUser | null, phrase: string, commands: ReportCommand[]) {
-  const match = /^([123])(?:\s+(.+))?$/.exec(normalizeCommand(phrase));
+  const match = /^([1-7])(?:\s+(.+))?$/.exec(normalizeCommand(phrase));
   if (!match || !user?.enabled) return null;
   const report = reportTypes.find(item => item.number === match[1]);
+  if (report?.key === "branch_comparison") {
+    if (match[2] || user.branch_id !== "holding") return null;
+    return commands.find(item => item.report_key === report.key && item.branch_id === "holding" &&
+      normalizeCommand(item.phrase) === report.phrase) || null;
+  }
   const branchText = match[2]?.trim();
   const branch = branchText ? reportBranches.find(item => normalizeCommand(item.name) === branchText) :
     reportBranches.find(item => item.id === user.branch_id && item.id !== "holding");
@@ -38,7 +48,7 @@ export function numericReportCommand(user: ReportUser | null, phrase: string, co
     normalizeCommand(item.phrase) === normalizeCommand(canonicalReportPhrase(report.key, branch.id))) || null;
 }
 
-export const isNumericReportCommand = (phrase: string) => /^([123])(?:\s+.+)?$/.test(normalizeCommand(phrase));
+export const isNumericReportCommand = (phrase: string) => /^([1-7])(?:\s+.+)?$/.test(normalizeCommand(phrase));
 export function resolveReportCommand(user: ReportUser | null, phrase: string, commands: ReportCommand[]) {
   return numericReportCommand(user, phrase, commands) ||
     commands.find(item => normalizeCommand(item.phrase) === normalizeCommand(phrase)) || null;
@@ -48,12 +58,14 @@ export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
   const lines: string[] = [];
   const branches = user.branch_id === "holding" ? reportBranches : reportBranches.filter(item => item.id === user.branch_id);
   for (const branch of branches) {
-    const entries = reportTypes.filter(report => commands.some(command =>
+    const entries = reportTypes.filter(report => report.key !== "branch_comparison" && commands.some(command =>
       command.report_key === report.key && command.branch_id === branch.id && canRunCommand(user, command)));
     if (!entries.length) continue;
     if (user.branch_id === "holding") lines.push(`📍 ${branch.name}: ${entries.map(entry => `${entry.number} ${branch.name} (${entry.label})`).join("، ")}`);
     else lines.push(...entries.map(entry => `${entry.number}. ${entry.label}`));
   }
+  if (user.branch_id === "holding" && commands.some(command => command.report_key === "branch_comparison" && canRunCommand(user, command)))
+    lines.push("7. مقارنة الفروع");
   return lines.length ? `الأوامر المتاحة لك:\n${lines.join("\n")}\n\nأرسل الرقم أو الأمر كما هو.` :
     "لا توجد تقارير مفعّلة لهذا الرقم حاليًا.";
 }
@@ -74,8 +86,9 @@ export function topDebtorsByCurrency<T extends { currency: string; balance: numb
 }
 
 export function canRunCommand(user: ReportUser | null,
-  command: { phrase: string; branch_id: string; enabled: boolean } | null) {
+  command: { phrase: string; branch_id: string; enabled: boolean; report_key?: string } | null) {
   return Boolean(user?.enabled && command?.enabled && user.allowed_commands.includes(command.phrase) &&
+    (command.report_key !== "branch_comparison" || (user.branch_id === "holding" && command.branch_id === "holding")) &&
     (user.branch_id === "holding" || user.branch_id === command.branch_id));
 }
 

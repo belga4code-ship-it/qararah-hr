@@ -6,8 +6,11 @@ import { fetchSalesReport } from "@/lib/erpnext-sales";
 import { fetchDebts } from "@/lib/erpnext-debts";
 import { fetchPayables } from "@/lib/erpnext-payables";
 import { fetchStock } from "@/lib/erpnext-stock";
+import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
+import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
-import { canRunCommand, helpMenu, isHelpCommand, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
+import { reportBranches, canRunCommand, helpMenu, isHelpCommand, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
+import { dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
 
 export { normalizePhone, normalizeCommand } from "@/lib/whatsapp-report-policy";
 
@@ -31,6 +34,92 @@ function assertErpAccess() {
 }
 const money = (value: number) => new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 }).format(value);
 
+async function salesPeriod(branch: string, from: string, to: string) {
+  const filters = { branch, from, to, group: "Item Group", measure: "Value" };
+  const result = await withFallback(() => fetchSalesReport(filters), () => salesFromDrive(filters));
+  return { ...result, total: salesTotal(result.data.rows) };
+}
+
+export async function buildSalesTodayReport(branch: string) {
+  assertErpAccess();
+  const today = tripoliDate();
+  const sales = await salesPeriod(branch, today, today);
+  return { text: [`🛒 مبيعات اليوم — ${sales.data.branchName}`, `التاريخ: ${today}`,
+    `الإجمالي: ${money(sales.total)} بعملة الشركة`, `المصدر: ${sales.source} · آخر تحديث: ${sales.savedAt}`].join("\n"),
+    source: sales.source };
+}
+
+export async function buildSalesMonthReport(branch: string) {
+  assertErpAccess();
+  const today = tripoliDate();
+  const from = `${today.slice(0, 7)}-01`;
+  const current = await salesPeriod(branch, from, today);
+  const previousDates = previousMonthToDate(today);
+  const lines = [`📈 مبيعات الشهر — ${current.data.branchName}`, `الفترة: ${from} إلى ${today}`,
+    `الإجمالي: ${money(current.total)} بعملة الشركة`, `المصدر: ${current.source} · آخر تحديث: ${current.savedAt}`];
+  try {
+    const previous = await salesPeriod(branch, previousDates.from, previousDates.to);
+    lines.push(`الشهر السابق حتى اليوم المناظر (${previousDates.from} إلى ${previousDates.to}): ${money(previous.total)}`);
+    lines.push(previous.total ? `التغير: ${money((current.total - previous.total) / Math.abs(previous.total) * 100)}٪` :
+      "التغير: لا توجد قيمة أساس لحساب النسبة.");
+    lines.push(`مصدر المقارنة: ${previous.source} · آخر تحديث: ${previous.savedAt}`);
+    return { text: lines.join("\n"), source: [...new Set([current.source, previous.source])].join(" + ") };
+  } catch {
+    lines.push("مقارنة الشهر السابق غير متاحة لعدم اكتمال بيانات نفس الفترة.");
+    return { text: lines.join("\n"), source: current.source };
+  }
+}
+
+export async function buildStagnantStockReport(branch: string) {
+  assertErpAccess();
+  const today = tripoliDate();
+  const from = shiftMonthClamped(today, -6);
+  const input = await fetchInventoryBranch(branch, from, today, "auto", false);
+  const coverage = input.source.coverage;
+  if (!input.sales || !input.ledger || input.source.asOf !== today ||
+      (coverage && (coverage.completeMonths !== coverage.totalMonths || coverage.continuityProblems.length)))
+    throw new Error("سجل المبيعات وحركة المخزون لآخر ستة أشهر غير مكتمل؛ لا يمكن تأكيد الأصناف الراكدة.");
+  const analysis = analyzeInventory([input], { from, to: today, oldDollar: 1, currentDollar: 1,
+    loadingPercent: 0, slowPercent: 0, targetCoverageMonths: 6 });
+  const groups = dormantItemsByUnit(analysis.items, from);
+  const count = [...groups.values()].reduce((sum, items) => sum + items.length, 0);
+  const lines = [`📦 الأصناف دون بيع خلال 6 أشهر — ${input.name}`, `الفترة: ${from} إلى ${today}`,
+    `عدد الأصناف المؤكدة ذات رصيد متوفر: ${count}`];
+  let shown = 0;
+  for (const [unit, items] of groups) {
+    if (shown >= 20) break;
+    lines.push(`\n${unit}:`);
+    for (const item of items.slice(0, 20 - shown)) {
+      lines.push(`${++shown}. ${item.name} (${item.code}) — ${money(item.qty)} ${unit}`);
+    }
+  }
+  if (count > shown) lines.push(`و${count - shown} صنف آخر؛ الترتيب من الأكبر للأصغر داخل كل وحدة قياس.`);
+  if (!count) lines.push("لا توجد أصناف يمكن تأكيد ركودها بهذه البيانات.");
+  const source = input.source.kind === "drive" ? "Google Drive" : "ERPNext";
+  lines.push(`المصدر: ${source} · آخر تحديث: ${input.source.fetchedAt}`);
+  return { text: lines.join("\n"), source };
+}
+
+export async function buildBranchComparisonReport() {
+  assertErpAccess();
+  const today = tripoliDate();
+  const from = `${today.slice(0, 7)}-01`;
+  const branches = reportBranches.filter(branch => branch.id !== "holding");
+  const results = await Promise.allSettled(branches.map(branch => salesPeriod(branch.id, from, today)));
+  const lines = [`📊 مقارنة مبيعات الفروع`, `الفترة نفسها لكل الفروع: ${from} إلى ${today}`];
+  const sources = new Set<string>();
+  const unavailable: string[] = [];
+  results.forEach((result, index) => {
+    if (result.status === "rejected") { unavailable.push(branches[index].name); return; }
+    sources.add(result.value.source);
+    lines.push(`• ${branches[index].name}: ${money(result.value.total)} بعملة الشركة · ${result.value.source} (${result.value.savedAt})`);
+  });
+  if (!sources.size) throw new Error("لم تتوفر بيانات مبيعات أي فرع للمقارنة.");
+  if (unavailable.length) lines.push(`مقارنة جزئية؛ بيانات غير متاحة: ${unavailable.join("، ")}`);
+  lines.push("كل مبلغ بعملة شركته؛ لا يُجمع أو يُرتّب عبر العملات المختلفة.");
+  return { text: lines.join("\n"), source: [...sources].join(" + ") };
+}
+
 export async function buildStockReport(branch: string) {
   assertErpAccess();
   const to = tripoliDate();
@@ -40,14 +129,14 @@ export async function buildStockReport(branch: string) {
   const rows = stock.data.rows.filter(row => String(row.item_code || "").trim() && Number(row.bal_qty ?? row.actual_qty) > 0);
   const items = new Set(rows.map(row => String(row.item_code)));
   const warehouses = new Set(rows.map(row => String(row.warehouse || "")).filter(Boolean));
-  const valued = rows.filter(row => row.stock_value !== null && row.stock_value !== undefined && Number.isFinite(Number(row.stock_value)));
+  const valued = rows.filter(row => stockValue(row) !== null);
   const lines = [`📦 مخزون ${stock.data.branch}`, `حتى ${to}`, `أصناف برصيد موجب: ${items.size}`, `المخازن: ${warehouses.size}`];
-  if (valued.length === rows.length && rows.length) lines.push(`قيمة الأرصدة الموجبة: ${money(valued.reduce((sum, row) => sum + Number(row.stock_value), 0))} بعملة الشركة`);
+  if (valued.length === rows.length && rows.length) lines.push(`قيمة الأرصدة الموجبة: ${money(valued.reduce((sum, row) => sum + stockValue(row)!, 0))} بعملة الشركة`);
   if (!rows.length) lines.push("لا توجد أرصدة مخزون موجبة ظاهرة.");
   else {
-    const top = [...rows].sort((a, b) => Number(b.stock_value || 0) - Number(a.stock_value || 0)).slice(0, 10);
+    const top = [...rows].sort((a, b) => (stockValue(b) || 0) - (stockValue(a) || 0)).slice(0, 10);
     lines.push(valued.length === rows.length ? "أعلى 10 أرصدة بالقيمة:" : "أول 10 أرصدة ظاهرة:");
-    for (const row of top) lines.push(`• ${String(row.item_name || row.item_code)}: ${money(Number(row.bal_qty ?? row.actual_qty))} ${String(row.stock_uom || "")}${valued.length === rows.length ? ` · ${money(Number(row.stock_value))}` : ""}`);
+    for (const row of top) lines.push(`• ${String(row.item_name || row.item_code)}: ${money(Number(row.bal_qty ?? row.actual_qty))} ${String(row.stock_uom || "")}${valued.length === rows.length ? ` · ${money(stockValue(row)!)}` : ""}`);
   }
   lines.push(`المصدر: ${stock.source} · آخر تحديث: ${stock.savedAt}`);
   return { text: lines.join("\n"), source: stock.source };
@@ -73,11 +162,8 @@ export async function buildBranchManagerReport(branch: string) {
   assertErpAccess();
   const to = tripoliDate();
   const from = `${to.slice(0, 7)}-01`;
-  const filters = { branch, from, to, group: "Item Group", measure: "Value" };
-  const sales = await withFallback(() => fetchSalesReport(filters), () => salesFromDrive(filters));
-  const total = sales.data.rows.filter(row => !Number(row.indent) && row.entity)
-    .reduce((sum, row) => sum + (Number(row.total) || 0), 0);
-  if (!Number.isFinite(total)) throw new Error("قيمة المبيعات غير صالحة.");
+  const sales = await salesPeriod(branch, from, to);
+  const total = sales.total;
   const lines = [`📊 تقرير فرع ${sales.data.branchName}`, `الفترة: ${from} إلى ${to}`,
     `المبيعات: ${money(total)} بعملة الشركة`];
   const sources = [sales.source];
@@ -133,7 +219,11 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     return { status: "denied" as const, userName: user.name, reportKey: command.report_key, branch: command.branch_id, source: null, text: "" };
   const result = command.report_key === "branch_manager" ? await buildBranchManagerReport(command.branch_id) :
     command.report_key === "stock" ? await buildStockReport(command.branch_id) :
-    command.report_key === "receivables" ? await buildReceivablesReport(command.branch_id) : null;
+    command.report_key === "receivables" ? await buildReceivablesReport(command.branch_id) :
+    command.report_key === "sales_today" ? await buildSalesTodayReport(command.branch_id) :
+    command.report_key === "sales_month" ? await buildSalesMonthReport(command.branch_id) :
+    command.report_key === "stagnant_stock" ? await buildStagnantStockReport(command.branch_id) :
+    command.report_key === "branch_comparison" ? await buildBranchComparisonReport() : null;
   if (!result) throw new Error("نوع التقرير غير مدعوم.");
   return { status: "success" as const, userName: user.name, reportKey: command.report_key,
     branch: command.branch_id, source: result.source, text: result.text };

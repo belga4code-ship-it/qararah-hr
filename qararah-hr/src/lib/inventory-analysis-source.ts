@@ -196,7 +196,7 @@ async function driveStock(branch: string, company: string, from: string, to: str
 }
 
 export async function fetchInventoryBranch(branch: string, from: string, to: string,
-  mode: "auto" | "drive" = "auto"): Promise<InventoryBranchInput> {
+  mode: "auto" | "drive" = "auto", includePricing = true): Promise<InventoryBranchInput> {
   const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.company || !config.url || !config.key || !config.secret) throw new Error("ربط ERPNext لهذا الفرع غير مهيأ.");
   try {
@@ -206,7 +206,8 @@ export async function fetchInventoryBranch(branch: string, from: string, to: str
       ledgerEntries(branch, config.company, from, to)
         .catch(() => historicalReport(branch, "Stock Ledger", config.company, from, to)),
       historicalReport(branch, "Item-wise Sales Register", config.company, from, to),
-      sellingPrices(branch, to, stock),
+      includePricing ? sellingPrices(branch, to, stock) :
+        Promise.resolve({ prices: {}, areas: {}, priceList: "", limited: false }),
     ]);
     if (ledger.status === "rejected" || sales.status === "rejected") {
       try {
@@ -224,8 +225,9 @@ export async function fetchInventoryBranch(branch: string, from: string, to: str
     const notes: string[] = [];
     if (ledger.status === "rejected") notes.push("تعذر قراءة Stock Ledger؛ مدة التوفر غير مؤكدة.");
     if (sales.status === "rejected") notes.push("تعذر قراءة سجل المبيعات التفصيلي؛ تصنيف الركود غير مؤكد.");
-    if (pricing.status === "rejected") notes.push("تعذر قراءة أسعار البيع الحالية أو معاملات الوحدات.");
-    else if (pricing.value.limited) notes.push("لم تُقرأ معاملات جميع الأصناف؛ بعض مقارنات السعر والمساحة غير متاحة.");
+    if (includePricing && pricing.status === "rejected") notes.push("تعذر قراءة أسعار البيع الحالية أو معاملات الوحدات.");
+    else if (pricing.status === "fulfilled" && pricing.value.limited)
+      notes.push("لم تُقرأ معاملات جميع الأصناف؛ بعض مقارنات السعر والمساحة غير متاحة.");
     return { id: branch, name: config.name, stock,
       ledger: ledger.status === "fulfilled" ? ledger.value : null,
       sales: sales.status === "fulfilled" ? sales.value : null,
