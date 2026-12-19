@@ -43,7 +43,9 @@ function environmentConnections(): ErpConnection[] {
     { id: "tameer", name: "التعمير", company: "شركة قرارة فرع التعمير",
       url: process.env.ERPNEXT_TAMEER_URL || "https://al-tameer.garrara.ly",
       key: process.env.ERPNEXT_TAMEER_API_KEY, secret: process.env.ERPNEXT_TAMEER_API_SECRET },
-    { id: "sabaa", name: "السبعة", company: "", url: "", key: undefined, secret: undefined },
+    { id: "sabaa", name: "السبعة وVIP", company: process.env.ERPNEXT_SABAA_COMPANY || "شركة قرارة فرع السبعة VIP",
+      url: process.env.ERPNEXT_SABAA_URL || "https://al-sabaa.garrara.ly",
+      key: process.env.ERPNEXT_SABAA_API_KEY, secret: process.env.ERPNEXT_SABAA_API_SECRET },
     { id: "ain_zara", name: "عين زارة", company: "", url: "", key: undefined, secret: undefined },
     { id: "wadi_al_rabee", name: "وادي الربيع", company: "", url: "", key: undefined, secret: undefined },
   ].map(item => ({ ...item, source: "environment" as const, updatedAt: null }));
