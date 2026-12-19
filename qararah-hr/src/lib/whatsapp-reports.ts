@@ -5,8 +5,9 @@ import { tripoliDate } from "@/lib/qararah-exchange";
 import { fetchSalesReport } from "@/lib/erpnext-sales";
 import { fetchDebts } from "@/lib/erpnext-debts";
 import { fetchPayables } from "@/lib/erpnext-payables";
-import { salesFromDrive, debtsFromDrive, payablesFromDrive } from "@/lib/qararah-drive-fallback";
-import { allowedReportCommands, canRunCommand, isHelpCommand, normalizeCommand, normalizePhone } from "@/lib/whatsapp-report-policy";
+import { fetchStock } from "@/lib/erpnext-stock";
+import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
+import { canRunCommand, helpMenu, isHelpCommand, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
 
 export { normalizePhone, normalizeCommand } from "@/lib/whatsapp-report-policy";
 
@@ -23,10 +24,53 @@ async function withFallback<T>(live: () => Promise<T>, drive: () => Promise<{ pa
   catch { const result = await drive(); return { data: result.payload, source: "Google Drive", savedAt: result.snapshot.fetchedAt }; }
 }
 
-export async function buildBranchManagerReport(branch: string) {
+function assertErpAccess() {
   if (process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED !== "true" &&
       process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT !== "true")
     throw new Error("إذن استخدام اتصال ERP للتجربة غير مفعّل.");
+}
+const money = (value: number) => new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 }).format(value);
+
+export async function buildStockReport(branch: string) {
+  assertErpAccess();
+  const to = tripoliDate();
+  const from = `${to.slice(0, 7)}-01`;
+  const stock = await withFallback(() => fetchStock(branch, "Stock Balance", from, to, "", ""),
+    () => stockFromDrive(branch, from, to, "Stock Balance", "", ""));
+  const rows = stock.data.rows.filter(row => String(row.item_code || "").trim() && Number(row.bal_qty ?? row.actual_qty) > 0);
+  const items = new Set(rows.map(row => String(row.item_code)));
+  const warehouses = new Set(rows.map(row => String(row.warehouse || "")).filter(Boolean));
+  const valued = rows.filter(row => row.stock_value !== null && row.stock_value !== undefined && Number.isFinite(Number(row.stock_value)));
+  const lines = [`📦 مخزون ${stock.data.branch}`, `حتى ${to}`, `أصناف برصيد موجب: ${items.size}`, `المخازن: ${warehouses.size}`];
+  if (valued.length === rows.length && rows.length) lines.push(`قيمة الأرصدة الموجبة: ${money(valued.reduce((sum, row) => sum + Number(row.stock_value), 0))} بعملة الشركة`);
+  if (!rows.length) lines.push("لا توجد أرصدة مخزون موجبة ظاهرة.");
+  else {
+    const top = [...rows].sort((a, b) => Number(b.stock_value || 0) - Number(a.stock_value || 0)).slice(0, 10);
+    lines.push(valued.length === rows.length ? "أعلى 10 أرصدة بالقيمة:" : "أول 10 أرصدة ظاهرة:");
+    for (const row of top) lines.push(`• ${String(row.item_name || row.item_code)}: ${money(Number(row.bal_qty ?? row.actual_qty))} ${String(row.stock_uom || "")}${valued.length === rows.length ? ` · ${money(Number(row.stock_value))}` : ""}`);
+  }
+  lines.push(`المصدر: ${stock.source} · آخر تحديث: ${stock.savedAt}`);
+  return { text: lines.join("\n"), source: stock.source };
+}
+
+export async function buildReceivablesReport(branch: string) {
+  assertErpAccess();
+  const to = tripoliDate();
+  const debts = await withFallback(() => fetchDebts(branch, to), () => debtsFromDrive(branch, to));
+  const byCurrency = topDebtorsByCurrency(debts.data.rows);
+  const lines = [`💳 مديونية عملاء ${debts.data.branch}`, `حتى ${to}`];
+  if (!byCurrency.size) lines.push("لا توجد أرصدة مدينة موجبة ظاهرة.");
+  for (const [currency, group] of byCurrency) {
+    lines.push(`\n${currency}: ${money(group.total)} · ${group.count} مدين`);
+    lines.push(`أعلى ${group.top.length} مدينًا (${currency}):`);
+    group.top.forEach((row, index) => lines.push(`${index + 1}. ${row.name} — ${money(row.balance)} ${currency}`));
+  }
+  lines.push(`\nالمصدر: ${debts.source} · آخر تحديث: ${debts.savedAt}`);
+  return { text: lines.join("\n"), source: debts.source };
+}
+
+export async function buildBranchManagerReport(branch: string) {
+  assertErpAccess();
   const to = tripoliDate();
   const from = `${to.slice(0, 7)}-01`;
   const filters = { branch, from, to, group: "Item Group", measure: "Value" };
@@ -34,7 +78,6 @@ export async function buildBranchManagerReport(branch: string) {
   const total = sales.data.rows.filter(row => !Number(row.indent) && row.entity)
     .reduce((sum, row) => sum + (Number(row.total) || 0), 0);
   if (!Number.isFinite(total)) throw new Error("قيمة المبيعات غير صالحة.");
-  const money = (value: number) => new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 }).format(value);
   const lines = [`📊 تقرير فرع ${sales.data.branchName}`, `الفترة: ${from} إلى ${to}`,
     `المبيعات: ${money(total)} بعملة الشركة`];
   const sources = [sales.source];
@@ -81,17 +124,17 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     .select("phrase,report_key,branch_id,enabled").eq("enabled", true);
   if (commandError) throw commandError;
   if (isHelpCommand(commandText)) {
-    const available = allowedReportCommands(user, commands || []);
-    const text = available.length ? `الأوامر المتاحة لك:\n${available.map((item, index) => `${index + 1}. ${item}`).join("\n")}\n\nانسخ الأمر وأرسله كما هو.`
-      : "لا توجد تقارير مفعّلة لهذا الرقم حاليًا.";
+    const text = helpMenu(user, commands || []);
     return { status: "success" as const, userName: user.name, reportKey: "help", branch: null, source: null, text };
   }
-  const command = commands?.find(row => normalizeCommand(row.phrase) === commandText);
+  const command = resolveReportCommand(user, commandText, commands || []);
   if (!command) return { status: "ignored" as const, userName: user.name, reportKey: null, branch: null, source: null, text: "" };
   if (!canRunCommand(user, command))
     return { status: "denied" as const, userName: user.name, reportKey: command.report_key, branch: command.branch_id, source: null, text: "" };
-  if (command.report_key !== "branch_manager") throw new Error("نوع التقرير غير مدعوم.");
-  const result = await buildBranchManagerReport(command.branch_id);
+  const result = command.report_key === "branch_manager" ? await buildBranchManagerReport(command.branch_id) :
+    command.report_key === "stock" ? await buildStockReport(command.branch_id) :
+    command.report_key === "receivables" ? await buildReceivablesReport(command.branch_id) : null;
+  if (!result) throw new Error("نوع التقرير غير مدعوم.");
   return { status: "success" as const, userName: user.name, reportKey: command.report_key,
     branch: command.branch_id, source: result.source, text: result.text };
 }

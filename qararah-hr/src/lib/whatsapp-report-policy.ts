@@ -6,13 +6,80 @@ export const normalizeCommand = (value: string) => value.normalize("NFKC").repla
   .replace(/\s+/g, " ").trim();
 export const isHelpCommand = (value: string) => ["مساعدة", "قائمة"].includes(normalizeCommand(value));
 
-export function canRunCommand(user: { enabled: boolean; branch_id: string; allowed_commands: string[] } | null,
+export const reportBranches = [
+  { id: "sabaa", name: "السبعة" }, { id: "enbaak", name: "انباك" },
+  { id: "gr", name: "الحامية" }, { id: "tameer", name: "التعمير" },
+  { id: "ain_zara", name: "عين زارا" }, { id: "wadi_al_rabee", name: "وادي الربيع" },
+  { id: "holding", name: "قرارة القابضة" },
+] as const;
+export const reportTypes = [
+  { number: "1", key: "stock", label: "المخزون", phrase: "مخزون" },
+  { number: "2", key: "receivables", label: "المديونية وأعلى 20 مدينًا", phrase: "مديونية" },
+  { number: "3", key: "branch_manager", label: "تقرير مدير الفرع", phrase: "تقرير" },
+] as const;
+type ReportCommand = { phrase: string; branch_id: string; report_key: string; enabled: boolean };
+type ReportUser = { enabled: boolean; branch_id: string; allowed_commands: string[] };
+
+export function canonicalReportPhrase(reportKey: string, branchId: string) {
+  const report = reportTypes.find(item => item.key === reportKey);
+  const branch = reportBranches.find(item => item.id === branchId);
+  return report && branch ? `${report.phrase} ${branch.name}` : "";
+}
+
+export function numericReportCommand(user: ReportUser | null, phrase: string, commands: ReportCommand[]) {
+  const match = /^([123])(?:\s+(.+))?$/.exec(normalizeCommand(phrase));
+  if (!match || !user?.enabled) return null;
+  const report = reportTypes.find(item => item.number === match[1]);
+  const branchText = match[2]?.trim();
+  const branch = branchText ? reportBranches.find(item => normalizeCommand(item.name) === branchText) :
+    reportBranches.find(item => item.id === user.branch_id && item.id !== "holding");
+  if (!report || !branch) return null;
+  return commands.find(item => item.report_key === report.key && item.branch_id === branch.id &&
+    normalizeCommand(item.phrase) === normalizeCommand(canonicalReportPhrase(report.key, branch.id))) || null;
+}
+
+export const isNumericReportCommand = (phrase: string) => /^([123])(?:\s+.+)?$/.test(normalizeCommand(phrase));
+export function resolveReportCommand(user: ReportUser | null, phrase: string, commands: ReportCommand[]) {
+  return numericReportCommand(user, phrase, commands) ||
+    commands.find(item => normalizeCommand(item.phrase) === normalizeCommand(phrase)) || null;
+}
+
+export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
+  const lines: string[] = [];
+  const branches = user.branch_id === "holding" ? reportBranches : reportBranches.filter(item => item.id === user.branch_id);
+  for (const branch of branches) {
+    const entries = reportTypes.filter(report => commands.some(command =>
+      command.report_key === report.key && command.branch_id === branch.id && canRunCommand(user, command)));
+    if (!entries.length) continue;
+    if (user.branch_id === "holding") lines.push(`📍 ${branch.name}: ${entries.map(entry => `${entry.number} ${branch.name} (${entry.label})`).join("، ")}`);
+    else lines.push(...entries.map(entry => `${entry.number}. ${entry.label}`));
+  }
+  return lines.length ? `الأوامر المتاحة لك:\n${lines.join("\n")}\n\nأرسل الرقم أو الأمر كما هو.` :
+    "لا توجد تقارير مفعّلة لهذا الرقم حاليًا.";
+}
+
+export function topDebtorsByCurrency<T extends { currency: string; balance: number }>(rows: T[], limit = 20) {
+  const groups = new Map<string, { total: number; count: number; top: T[] }>();
+  for (const row of rows) {
+    if (!Number.isFinite(row.balance) || row.balance <= 0) continue;
+    const currency = row.currency || "عملة غير محددة";
+    const group = groups.get(currency) || { total: 0, count: 0, top: [] };
+    group.total += row.balance;
+    group.count += 1;
+    group.top.push(row);
+    groups.set(currency, group);
+  }
+  for (const group of groups.values()) group.top = group.top.sort((a, b) => b.balance - a.balance).slice(0, limit);
+  return groups;
+}
+
+export function canRunCommand(user: ReportUser | null,
   command: { phrase: string; branch_id: string; enabled: boolean } | null) {
   return Boolean(user?.enabled && command?.enabled && user.allowed_commands.includes(command.phrase) &&
     (user.branch_id === "holding" || user.branch_id === command.branch_id));
 }
 
-export function allowedReportCommands(user: { enabled: boolean; branch_id: string; allowed_commands: string[] } | null,
+export function allowedReportCommands(user: ReportUser | null,
   commands: { phrase: string; branch_id: string; report_key: string; enabled: boolean }[]) {
   const preferred = new Map<string, string>();
   for (const command of commands) {

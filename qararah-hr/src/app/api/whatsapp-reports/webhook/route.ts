@@ -1,6 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
-import { canRunCommand, isHelpCommand } from "@/lib/whatsapp-report-policy";
+import { canRunCommand, isHelpCommand, isNumericReportCommand, resolveReportCommand } from "@/lib/whatsapp-report-policy";
 
 export const maxDuration = 180;
 
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     const sender = normalizePhone(message.from);
     const phrase = normalizeCommand(message.text.body);
     const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-    if (!isHelpCommand(phrase) && !commands?.some(item => normalizeCommand(item.phrase) === phrase)) continue;
+    if (!isHelpCommand(phrase) && !isNumericReportCommand(phrase) && !commands?.some(item => normalizeCommand(item.phrase) === phrase)) continue;
     const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
       message_id: message.id, sender: sender || "invalid", command_text: phrase.slice(0, 500), status: "received",
     }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
@@ -44,9 +44,9 @@ export async function POST(request: Request) {
       let sendStatus = "failed";
       const [{ data: user }, { data: commands }] = await Promise.all([
         db.from("whatsapp_report_users").select("enabled,branch_id,allowed_commands").eq("phone", sender).maybeSingle(),
-        db.from("whatsapp_report_commands").select("phrase,branch_id,enabled"),
+        db.from("whatsapp_report_commands").select("phrase,report_key,branch_id,enabled"),
       ]);
-      const command = commands?.find(item => normalizeCommand(item.phrase) === phrase);
+      const command = resolveReportCommand(user, phrase, commands || []);
       if (canRunCommand(user, command || null)) {
         try {
           await sendWhatsAppText(sender, "التقرير غير متاح حاليًا لأن بيانات الفرع المطلوبة غير متوفرة أو تعذر الاتصال بالمصدر. حاول لاحقًا.");

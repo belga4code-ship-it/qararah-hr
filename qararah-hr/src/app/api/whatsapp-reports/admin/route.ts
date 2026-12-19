@@ -1,6 +1,7 @@
 import { qararahReportUser } from "@/lib/qararah-report-access";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizePhone, sendWhatsAppText } from "@/lib/whatsapp-reports";
+import { reportTypes } from "@/lib/whatsapp-report-policy";
 
 async function authorized() { return Boolean(await qararahReportUser()); }
 
@@ -76,19 +77,45 @@ export async function POST(request: Request) {
     const branch = String(input.branch_id || "");
     if (!phone || !name || name.length > 100 || !["holding","gr","enbaak","tameer","sabaa","ain_zara","wadi_al_rabee"].includes(branch))
       return Response.json({ error: "بيانات المستخدم غير صالحة. أدخل الرقم بصيغة دولية." }, { status: 400 });
+    const requested = Array.isArray(input.report_keys) ? input.report_keys.filter((key: unknown) =>
+      typeof key === "string" && reportTypes.some(report => report.key === key)) : reportTypes.map(report => report.key);
+    const { data: available, error: commandError } = await db.from("whatsapp_report_commands")
+      .select("phrase,report_key,branch_id").eq("enabled", true);
+    if (commandError) return Response.json({ error: commandError.message }, { status: 500 });
+    const allowed = (available || []).filter(command => (branch === "holding" || command.branch_id === branch) &&
+      requested.includes(command.report_key)).map(command => command.phrase);
     const { error } = await db.from("whatsapp_report_users").upsert({ phone, name, branch_id: branch,
       employee_id: input.employee_id || null, enabled: input.enabled !== false,
-      allowed_commands: Array.isArray(input.allowed_commands) ? input.allowed_commands :
-        branch === "sabaa" || branch === "holding" ? ["تقرير مدير فرع السبعة", "تقرير السبعة"] : [] }, { onConflict: "phone" });
+      allowed_commands: allowed }, { onConflict: "phone" });
+    return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
+  }
+  if (input.action === "permissions") {
+    const phone = normalizePhone(String(input.phone || ""));
+    const key = String(input.report_key || "");
+    if (!phone || !reportTypes.some(report => report.key === key) || typeof input.enabled !== "boolean")
+      return Response.json({ error: "بيانات الصلاحية غير صالحة." }, { status: 400 });
+    const { data: user, error: userError } = await db.from("whatsapp_report_users")
+      .select("branch_id,allowed_commands").eq("phone", phone).single();
+    if (userError || !user) return Response.json({ error: "المستخدم غير موجود." }, { status: 404 });
+    const { data: commands, error: commandError } = await db.from("whatsapp_report_commands")
+      .select("phrase,branch_id").eq("report_key", key).eq("enabled", true);
+    if (commandError) return Response.json({ error: commandError.message }, { status: 500 });
+    const phrases = (commands || []).filter(command => user.branch_id === "holding" || command.branch_id === user.branch_id)
+      .map(command => command.phrase);
+    const allowed = new Set<string>(user.allowed_commands || []);
+    for (const phrase of phrases) if (input.enabled) allowed.add(phrase); else allowed.delete(phrase);
+    const { error } = await db.from("whatsapp_report_users").update({ allowed_commands: [...allowed] }).eq("phone", phone);
     return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
   }
   if (input.action === "command") {
     const phrase = String(input.phrase || "").normalize("NFKC").trim();
     const branch = String(input.branch_id || "");
-    if (!phrase || phrase.length > 100 || !["holding","gr","enbaak","tameer","sabaa","ain_zara","wadi_al_rabee"].includes(branch))
+    const reportKey = String(input.report_key || "branch_manager");
+    if (!phrase || phrase.length > 100 || !reportTypes.some(report => report.key === reportKey) ||
+      !["holding","gr","enbaak","tameer","sabaa","ain_zara","wadi_al_rabee"].includes(branch))
       return Response.json({ error: "الأمر أو الفرع غير صالح." }, { status: 400 });
     const { error } = await db.from("whatsapp_report_commands").upsert({ phrase, branch_id: branch,
-      report_key: "branch_manager", enabled: input.enabled !== false, format: "text" }, { onConflict: "phrase" });
+      report_key: reportKey, enabled: input.enabled !== false, format: "text" }, { onConflict: "phrase" });
     return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
   }
   if (input.action === "preview" || input.action === "send_test") {
@@ -99,7 +126,8 @@ export async function POST(request: Request) {
       const result = evaluated = await evaluateReportRequest(sender, String(input.phrase || ""));
       if (result.status !== "success") return Response.json({ error: result.status === "denied" ? "الرقم أو الأمر غير مصرح له." : "الأمر غير معروف." }, { status: 403 });
       if (input.action === "send_test") {
-        const { data: settings } = await db.from("whatsapp_report_settings").select("provider").eq("id", true).single();
+        const { data: settings } = await db.from("whatsapp_report_settings").select("provider,enabled").eq("id", true).single();
+        if (!settings?.enabled) return Response.json({ error: "البوت متوقف؛ شغّله قبل إرسال رسالة اختبار." }, { status: 409 });
         if (settings?.provider === "qr") {
           const { sendQrText } = await import("@/lib/whatsapp-qr-runtime");
           await sendQrText(sender, result.text);
