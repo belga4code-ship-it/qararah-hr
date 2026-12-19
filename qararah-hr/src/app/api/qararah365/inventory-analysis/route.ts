@@ -20,6 +20,10 @@ const uuid = (value: unknown): value is string => typeof value === "string" &&
 function parseRequest(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("إعدادات التقرير غير صالحة.");
   const body = value as Record<string, unknown>;
+  const sourceMode: "auto" | "drive" | null = body.sourceMode === "drive" ? "drive" :
+    body.sourceMode === undefined || body.sourceMode === "auto" ?
+    "auto" : null;
+  if (!sourceMode) throw new Error("مصدر البيانات غير صالح.");
   const branches = body.branches;
   if (!Array.isArray(branches) || branches.length < 1 || branches.length > 7 ||
       !branches.every(branch => typeof branch === "string" && /^[a-z_]{2,30}$/.test(branch)) ||
@@ -30,7 +34,7 @@ function parseRequest(value: unknown) {
   if (!finite(body.oldDollar, 0.000001, 1000) || !finite(body.currentDollar, 0.000001, 1000) ||
       !finite(body.loadingPercent, 0, 500) || !finite(body.slowPercent, 0, 100) ||
       !finite(body.targetCoverageMonths, 0.1, 24)) throw new Error("قيم التحليل غير صالحة.");
-  return { branches: branches as string[], options: { from: body.from, to: body.to,
+  return { branches: branches as string[], sourceMode, options: { from: body.from, to: body.to,
     oldDollar: body.oldDollar, currentDollar: body.currentDollar,
     loadingPercent: body.loadingPercent, slowPercent: body.slowPercent,
     targetCoverageMonths: body.targetCoverageMonths } as InventoryAnalysisOptions };
@@ -59,20 +63,27 @@ export async function POST(request: Request) {
   const access = await qararahReportUser();
   if (!access) return Response.json({ error: "غير مصرح." }, { status: 403, headers });
   try {
-    const { branches, options } = parseRequest(await request.json());
+    const { branches, options, sourceMode } = parseRequest(await request.json());
     const configured = await branchConnections();
     if (branches.some(id => !configured.some(branch => branch.id === id && branch.company && branch.url && branch.key && branch.secret)))
       return Response.json({ error: "أحد الفروع المحددة غير مهيأ في ERPNext." }, { status: 400, headers });
     const { data: settings, error: settingsError } = await access.supabase.from("qararah365_inventory_item_settings")
-      .select("branch_id,item_code,origin,dollar_share").in("branch_id", branches);
+      .select("branch_id,item_code,origin,dollar_share,purchase_month").in("branch_id", branches);
     if (settingsError) throw new Error("تعذر قراءة إعدادات منشأ الأصناف؛ تحقق من تحديث قاعدة البيانات.");
+    const { data: rates, error: ratesError } = await access.supabase.from("qararah365_inventory_fx_rates")
+      .select("month,lyd_per_usd").limit(120);
+    if (ratesError) throw new Error("تعذر قراءة أسعار الدولار الشهرية؛ تحقق من تحديث قاعدة البيانات.");
+    options.monthlyDollar = Object.fromEntries((rates ?? []).map(rate =>
+      [rate.month, Number(rate.lyd_per_usd)]));
     const byBranch = new Map<string, Record<string, InventoryItemSetting>>();
     for (const row of settings ?? []) {
       const items = byBranch.get(row.branch_id) ?? {};
-      items[row.item_code] = { origin: row.origin, dollarShare: Number(row.dollar_share) };
+      items[row.item_code] = { origin: row.origin, dollarShare: Number(row.dollar_share),
+        purchaseMonth: row.purchase_month };
       byBranch.set(row.branch_id, items);
     }
-    const loaded = await Promise.allSettled(branches.map(branch => fetchInventoryBranch(branch, options.from, options.to)));
+    const loaded = await Promise.allSettled(branches.map(branch =>
+      fetchInventoryBranch(branch, options.from, options.to, sourceMode)));
     const errors: NonNullable<InventoryAnalysis["errors"]> = [];
     const inputs = loaded.flatMap((result, index) => {
       if (result.status === "rejected") {

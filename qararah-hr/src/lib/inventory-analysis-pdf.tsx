@@ -45,7 +45,7 @@ function InventoryDocument({ report, approvedAt }: { report: InventoryAnalysis; 
     ["الرصيد الرسمي", report.summary.officialValue], ["المؤهل للتحليل", report.summary.totalValue],
     ["دون خروج بالفترة", report.summary.noOutValue], ["دون بيع بالفترة", report.summary.noSaleValue],
     ["الراكد المؤكد", report.summary.stagnantValue], ["بطيء الحركة", report.summary.slowValue],
-    ["المستهدف", report.summary.targetValue],
+    ["المستهدف", report.summary.targetValue], ["فرق الإحلال التقديري", report.summary.replacementDifferenceValue ?? 0],
   ] as const;
   return <Document title="تحليل المخزون والتوصيات — قرارة" author="قرارة 365" language="ar">
     <Page size="A4" orientation="landscape" style={styles.page} wrap>
@@ -62,6 +62,7 @@ function InventoryDocument({ report, approvedAt }: { report: InventoryAnalysis; 
         <Text style={styles.cardLabel}>{label}</Text><Text style={styles.cardValue}>{format.format(value)} د.ل</Text></View>)}</View>
       <Text style={styles.right}>نسبة المخزون المستهدف: {report.summary.targetPercent === null ? "غير متاحة" : `${format.format(report.summary.targetPercent)}%`}</Text>
       <Text style={styles.note}>تكلفة الإحلال وحد تغطية التكلفة تقديرات إدارية مستقلة عن القيمة الدفترية، وقبل المصاريف والضرائب وهامش الربح.</Text>
+      <Text style={styles.note}>أسعار الدولار الشهرية مثبتة لـ {report.summary.fxMonthlyCount ?? 0} صنف؛ تقدير يحتاج مراجعة لـ {report.summary.fxEstimatedCount ?? 0} صنف. فرق التكلفة مقارنة بتقييم الرصيد، وليس ربحاً محاسبياً.</Text>
       <Text style={styles.section}>الأصناف مرتبة حسب الأولوية</Text>
       <View style={styles.tableHeader} fixed>
         <Text style={[styles.cell, styles.cellCode]}>الصنف / آخر بيع وخروج</Text><Text style={[styles.cell, styles.cellBranch]}>الفرع</Text>
@@ -76,7 +77,7 @@ function InventoryDocument({ report, approvedAt }: { report: InventoryAnalysis; 
         <Text style={[styles.cell, styles.cellQty]}>{format.format(item.qty)} {item.unit}</Text>
         <Text style={[styles.cell, styles.cellValue]}>{format.format(item.value)}</Text>
         <Text style={[styles.cell, styles.cellAge]}>خروج: {item.daysWithoutOut === null ? "؟" : `${item.daysWithoutOut} يوم+`}{"\n"}بيع: {item.daysWithoutSale === null ? "؟" : `${item.daysWithoutSale} يوم+`}</Text>
-        <Text style={[styles.cell, styles.cellCost]}>{item.unitCost === null ? "—" : format.format(item.unitCost)} / {item.replacementCost === null ? "—" : format.format(item.replacementCost)} / {item.suggestedFloor === null ? "—" : format.format(item.suggestedFloor)}</Text>
+        <Text style={[styles.cell, styles.cellCost]}>{item.unitCost === null ? "—" : format.format(item.unitCost)} / {item.replacementCost === null ? "—" : format.format(item.replacementCost)} / {item.suggestedFloor === null ? "—" : format.format(item.suggestedFloor)}{"\n"}فرق: {item.costDifference == null ? "—" : format.format(item.costDifference)} · دولار {item.fxRateUsed == null ? "—" : format.format(item.fxRateUsed)} {item.purchaseMonth || ""}</Text>
         <Text style={[styles.cell, styles.cellSelling]}>{item.currentSellingPrice === null ? "—" : format.format(item.currentSellingPrice)} / {item.priceGap === null ? "—" : format.format(item.priceGap)}</Text>
         <Text style={[styles.cell, styles.cellStatus]}>{names[item.status]}</Text>
         <Text style={[styles.cell, styles.cellAction]}>{item.recommendation}</Text>

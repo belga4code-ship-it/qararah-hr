@@ -1,4 +1,22 @@
 .inventory-analysis { display: grid; gap: 18px; }
+.ia-report { display: grid; gap: 18px; }
+.ia-navigation, .ia-import-actions, .ia-previous { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.ia-navigation button, .ia-import button, .ia-fx button { min-height: 38px; padding: 7px 14px;
+  border: 1px solid #176e65; border-radius: 8px; background: #176e65; color: #fff; font-weight: 700; cursor: pointer; }
+.ia-navigation button:last-child { background: #fff; color: #176e65; }
+.ia-navigation button:disabled, .ia-import button:disabled, .ia-fx button:disabled { opacity: .55; cursor: not-allowed; }
+.ia-import, .ia-fx { display: grid; gap: 12px; padding: 18px; border: 1px solid #d9e7e4; border-radius: 14px; background: #fff; }
+.ia-import h2, .ia-import p, .ia-fx p { margin: 0; }
+.ia-import p, .ia-fx p { color: #526777; }
+.ia-fx summary { cursor: pointer; color: #176e65; font-weight: 700; }
+.ia-fx:not([open]) > :not(summary) { display: none; }
+.ia-fx form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.ia-fx label, .ia-previous label { display: grid; gap: 5px; font-size: 13px; color: #526777; }
+.ia-fx input, .ia-previous select { min-height: 38px; padding: 7px 9px; border: 1px solid #cbded9; border-radius: 8px; }
+.ia-month-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.ia-month-grid > div, .ia-month-grid > button { display: grid; gap: 4px; text-align: right; padding: 10px; border: 1px solid #d9e7e4;
+  border-radius: 8px; background: #f8fbfa; color: #173f4c; }
+.ia-month-grid small { color: #9a4d25; }
 .ia-hero { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
 .ia-hero h1 { margin: 4px 0 8px; }
 .ia-hero p:last-child { color: #526777; margin: 0; }
@@ -38,6 +56,8 @@
 .ia-table td .ia-issue { color: #973f34; }
 .ia-table select { min-width: 105px; font-size: 12px; }
 .ia-table input[type="number"] { display: block; width: 78px; min-height: 30px; border: 1px solid #cbded9;
+  border-radius: 6px; padding: 3px 5px; margin-top: 4px; }
+.ia-table input[type="month"] { display: block; width: 135px; min-height: 30px; border: 1px solid #cbded9;
   border-radius: 6px; padding: 3px 5px; margin-top: 4px; }
 .ia-status { display: inline-block; margin-top: 6px; border-radius: 13px; padding: 3px 8px; background: #edf6f4; color: #176e65; }
 .ia-status.severe, .ia-status.stagnant { background: #fff0e8; color: #9a4d25; }

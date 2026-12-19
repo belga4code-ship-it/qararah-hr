@@ -2,6 +2,7 @@ import "server-only";
 import { branchConnections } from "./erpnext-sales";
 import { stockRequest } from "./erpnext-stock";
 import { listErpSyncFiles, readErpSyncSnapshot } from "./google-drive-erp";
+import { combineMonthlyInventory, inventoryMonths, type MonthlyInventorySnapshot } from "./inventory-months";
 import type { InventoryBranchInput, InventoryRawRow } from "./inventory-analysis";
 
 type Price = { rate: number; unit: string; currency: string; priceList: string; conversionFactor: number | null };
@@ -131,6 +132,47 @@ function validStock(rows: InventoryRawRow[]) {
 
 async function driveStock(branch: string, company: string, from: string, to: string) {
   const allFiles = await listErpSyncFiles();
+  const months = inventoryMonths(from, to);
+  const complete: MonthlyInventorySnapshot[] = [];
+  const missing: string[] = [];
+  for (const period of months) {
+    const read = async (dataset: "stock_balance" | "stock_ledger" | "sales_register") => {
+      const candidates = allFiles.filter(file => file.verified && file.branch === branch &&
+        file.month === period.month && file.dataset === dataset)
+        .sort((a, b) => b.createdTime.localeCompare(a.createdTime));
+      for (const file of candidates) {
+        try {
+          const snapshot = await readErpSyncSnapshot(file.id);
+          if (snapshot.company !== company || snapshot.from !== period.from || snapshot.to !== period.to) continue;
+          const rows = dataset === "stock_ledger" ? snapshot.data :
+            (snapshot.data as { result?: unknown })?.result;
+          if (!Array.isArray(rows) || rows.length !== snapshot.rowCount) continue;
+          if (dataset === "stock_balance") validStock(rows as InventoryRawRow[]);
+          return { rows: rows as InventoryRawRow[], fetchedAt: snapshot.fetchedAt };
+        } catch { /* Try another verified copy. */ }
+      }
+      return null;
+    };
+    const [stock, ledger, sales] = await Promise.all([read("stock_balance"), read("stock_ledger"), read("sales_register")]);
+    if (!stock || !ledger || !sales) {
+      missing.push(`${period.month}: ${[!stock && "الرصيد", !ledger && "الحركات", !sales && "المبيعات"].filter(Boolean).join("، ")}`);
+      continue;
+    }
+    complete.push({ ...period, stock: stock.rows, ledger: ledger.rows, sales: sales.rows,
+      fetchedAt: stock.fetchedAt });
+  }
+  if (complete.length === months.length) {
+    try {
+      const combined = combineMonthlyInventory(complete, from, to);
+      return { ...combined, asOf: to, fetchedAt: complete.at(-1)!.fetchedAt,
+        coverage: { totalMonths: months.length, completeMonths: months.length, missing: [],
+          continuityProblems: combined.problems },
+        note: combined.problems.length ? `نسخ الأشهر موجودة، لكن ظهرت ${combined.problems.length} فروقات رصيد بين الأشهر.` :
+          `نسخ Google Drive مكتملة ومتحقق منها: ${months.length} شهر.` };
+    } catch (error) {
+      missing.push(`فشل تجميع الأشهر: ${error instanceof Error ? error.message : "بيانات غير صالحة"}`);
+    }
+  }
   const files = allFiles
     .filter(file => file.verified && file.branch === branch && file.dataset === "stock_balance" && file.month <= to.slice(0, 7))
     .sort((a, b) => b.month.localeCompare(a.month) || b.createdTime.localeCompare(a.createdTime));
@@ -142,39 +184,23 @@ async function driveStock(branch: string, company: string, from: string, to: str
       const raw = validStock((snapshot.data as { result: InventoryRawRow[] }).result);
       // A monthly snapshot describes movements in its own month only. Preserve the official closing balance,
       // but never attribute its opening/in/out quantities to a different requested period.
-      const exactPeriod = snapshot.from === from && snapshot.to === to;
-      const matching = async (dataset: "stock_ledger" | "sales_register") => {
-        if (!exactPeriod) return null;
-        const candidate = allFiles.filter(item => item.verified && item.branch === branch &&
-          item.dataset === dataset && item.month === snapshot.month)
-          .sort((a, b) => b.createdTime.localeCompare(a.createdTime));
-        for (const file of candidate) {
-          try {
-            const history = await readErpSyncSnapshot(file.id);
-            if (history.company !== company || history.from !== from || history.to !== to) continue;
-            const rows = dataset === "stock_ledger" ? history.data :
-              (history.data as { result?: unknown }).result;
-            if (Array.isArray(rows) && rows.length === history.rowCount) return rows as InventoryRawRow[];
-          } catch { /* Try another verified copy. */ }
-        }
-        return null;
-      };
-      const [ledger, sales] = await Promise.all([matching("stock_ledger"), matching("sales_register")]);
-      return { stock: exactPeriod ? raw : raw.map(row => ({ ...row, opening_qty: null, in_qty: null, out_qty: null })),
-        ledger, sales,
+      return { stock: raw.map(row => ({ ...row, opening_qty: null, in_qty: null, out_qty: null })),
+        ledger: null, sales: null,
         asOf: snapshot.to, fetchedAt: snapshot.fetchedAt,
-        note: exactPeriod ? ledger && sales ? "نسخ Google Drive الثلاث متطابقة مع الفترة ومتحقق من سلامتها." :
-          "نسخة الرصيد مطابقة للفترة، لكن سجل الحركة أو البيع التفصيلي غير متاح؛ الركود غير مؤكد." :
-          `نسخة ${snapshot.from} إلى ${snapshot.to}؛ حركة الفترة المطلوبة غير متاحة، لذلك مؤشرات الركود غير مؤكدة.` };
+        coverage: { totalMonths: months.length, completeMonths: complete.length, missing,
+          continuityProblems: [] },
+        note: `نسخة الرصيد حتى ${snapshot.to}؛ ${complete.length}/${months.length} شهر مكتمل، وحركة الفترة غير مؤكدة.` };
     } catch { /* Try the next verified snapshot. */ }
   }
   throw new Error("تعذر ERPNext ولا توجد نسخة مخزون سليمة في Google Drive لهذا الفرع.");
 }
 
-export async function fetchInventoryBranch(branch: string, from: string, to: string): Promise<InventoryBranchInput> {
+export async function fetchInventoryBranch(branch: string, from: string, to: string,
+  mode: "auto" | "drive" = "auto"): Promise<InventoryBranchInput> {
   const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.company || !config.url || !config.key || !config.secret) throw new Error("ربط ERPNext لهذا الفرع غير مهيأ.");
   try {
+    if (mode === "drive") throw new Error("تم اختيار نسخ Google Drive المحفوظة.");
     const stock = validStock(await report(branch, "Stock Balance", config.company, from, to));
     const [ledger, sales, pricing] = await Promise.allSettled([
       ledgerEntries(branch, config.company, from, to)
@@ -182,6 +208,19 @@ export async function fetchInventoryBranch(branch: string, from: string, to: str
       historicalReport(branch, "Item-wise Sales Register", config.company, from, to),
       sellingPrices(branch, to, stock),
     ]);
+    if (ledger.status === "rejected" || sales.status === "rejected") {
+      try {
+        const backup = await driveStock(branch, config.company, from, to);
+        if (backup.ledger && backup.sales && backup.coverage.completeMonths === backup.coverage.totalMonths &&
+            backup.coverage.continuityProblems.length === 0)
+          return { id: branch, name: config.name, stock: backup.stock, ledger: backup.ledger, sales: backup.sales,
+            prices: pricing.status === "fulfilled" ? pricing.value.prices : {},
+            areas: pricing.status === "fulfilled" ? pricing.value.areas : {},
+            source: { kind: "drive", fetchedAt: backup.fetchedAt, asOf: backup.asOf,
+              coverage: backup.coverage,
+              note: `${backup.note} قراءة حركة أو مبيعات ERPNext المباشرة لم تكتمل.` } };
+      } catch { /* Keep the live official balance with an explicit partial-history warning. */ }
+    }
     const notes: string[] = [];
     if (ledger.status === "rejected") notes.push("تعذر قراءة Stock Ledger؛ مدة التوفر غير مؤكدة.");
     if (sales.status === "rejected") notes.push("تعذر قراءة سجل المبيعات التفصيلي؛ تصنيف الركود غير مؤكد.");
@@ -197,6 +236,8 @@ export async function fetchInventoryBranch(branch: string, from: string, to: str
     const fallback = await driveStock(branch, config.company, from, to);
     return { id: branch, name: config.name, stock: fallback.stock, ledger: fallback.ledger, sales: fallback.sales,
       source: { kind: "drive", fetchedAt: fallback.fetchedAt, asOf: fallback.asOf,
-        note: `${fallback.note} تعذر الاتصال المباشر: ${error instanceof Error ? error.message : "خطأ غير معروف"}` } };
+        coverage: fallback.coverage,
+        note: mode === "drive" ? fallback.note :
+          `${fallback.note} تعذر الاتصال المباشر: ${error instanceof Error ? error.message : "خطأ غير معروف"}` } };
   }
 }

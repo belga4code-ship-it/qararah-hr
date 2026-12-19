@@ -1,11 +1,13 @@
 export type InventoryRawRow = Record<string, unknown>;
 export type ItemOrigin = "imported" | "local" | "unknown";
-export type InventoryItemSetting = { origin: ItemOrigin; dollarShare: number };
+export type InventoryItemSetting = { origin: ItemOrigin; dollarShare: number; purchaseMonth?: string | null };
 export type InventoryAnalysisOptions = {
   from: string; to: string; oldDollar: number; currentDollar: number;
   loadingPercent: number; slowPercent: number; targetCoverageMonths: number;
+  monthlyDollar?: Record<string, number>;
 };
-export type InventorySource = { kind: "live" | "drive" | "upload"; fetchedAt: string; asOf: string; note?: string };
+export type InventorySource = { kind: "live" | "drive" | "upload"; fetchedAt: string; asOf: string; note?: string;
+  coverage?: { totalMonths: number; completeMonths: number; missing: string[]; continuityProblems: string[] } };
 export type InventoryBranchInput = {
   id: string; name: string; stock: InventoryRawRow[]; ledger: InventoryRawRow[] | null;
   sales: InventoryRawRow[] | null; source: InventorySource;
@@ -24,6 +26,9 @@ export type InventoryItemResult = {
   noMovement: boolean; status: InventoryStatus;
   valueIncluded: boolean; origin: ItemOrigin; dollarShare: number;
   replacementCost: number | null; suggestedFloor: number | null; replacementValue: number | null;
+  purchaseMonth: string | null; fxRateUsed: number | null; fxBasis: "manual" | "single_receipt" |
+    "latest_receipt_estimate" | "fallback" | "local";
+  fxNote: string; costDifference: number | null; replacementValueDifference: number | null;
   currentSellingPrice: number | null; sellingPriceList: string | null; sellingPriceNote: string | null;
   priceGap: number | null; areaM2PerUnit: number | null; costPerM2: number | null;
   issues: string[]; recommendation: string;
@@ -36,7 +41,8 @@ export type InventoryAnalysis = {
   summary: { officialValue: number; totalValue: number; noOutValue: number; noSaleValue: number;
     stagnantValue: number; slowValue: number;
     targetValue: number; targetPercent: number | null; itemCount: number; targetCount: number;
-    excludedValue: number; partial: boolean };
+    excludedValue: number; replacementDifferenceValue: number; fxEstimatedCount: number;
+    fxMonthlyCount: number; partial: boolean };
 };
 
 const EPS = 0.000001;
@@ -51,6 +57,7 @@ const days = (from: string, to: string) => Math.max(0, Math.round((Date.parse(to
 const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(EPS, Math.abs(b) * 0.000001);
 
 type MutableItem = InventoryItemResult & { units: Set<string>; ledgerSeen: boolean; valueValid: boolean;
+  supplierMonths: Set<string>;
   openingByWarehouse: Map<string, number>; closingByWarehouse: Map<string, number> };
 
 function applyLedger(items: Map<string, MutableItem>, rows: InventoryRawRow[], from: string, to: string) {
@@ -95,6 +102,8 @@ function applyLedger(items: Map<string, MutableItem>, rows: InventoryRawRow[], f
     // then derive the adjustment from qty_after_transaction instead.
     const delta = !useReported.has(keyForWarehouse) && before !== undefined && after !== null ?
       after - before : reportedDelta;
+    if (delta > EPS && (type === "Purchase Receipt" || type === "Purchase Invoice"))
+      items.get(code)?.supplierMonths.add(when.slice(0, 7));
     if (before !== undefined) balances.set(keyForWarehouse, after ?? before + delta);
     const key = `${code}\u0000${type}\u0000${voucher || warehouse + when}\u0000${when}`;
     const entry = vouchers.get(key) ?? { code, date: when, type, voucher, delta: 0, out: 0 };
@@ -197,10 +206,12 @@ export function analyzeInventory(inputs: InventoryBranchInput[], options: Invent
         lastOut: null, availableSince: null, daysWithoutSale: null, daysWithoutOut: null, noMovement: false,
         status: "unconfirmed" as InventoryStatus, valueIncluded: false,
         origin: "unknown" as ItemOrigin, dollarShare: 100, replacementCost: null,
-        suggestedFloor: null, replacementValue: null, currentSellingPrice: null,
+        suggestedFloor: null, replacementValue: null, purchaseMonth: null, fxRateUsed: null,
+        fxBasis: "fallback" as const, fxNote: "", costDifference: null,
+        replacementValueDifference: null, currentSellingPrice: null,
         sellingPriceList: null, sellingPriceNote: null, priceGap: null,
         areaM2PerUnit: null, costPerM2: null, issues: [], recommendation: "",
-        units: new Set<string>(), ledgerSeen: false, valueValid: true,
+        units: new Set<string>(), supplierMonths: new Set<string>(), ledgerSeen: false, valueValid: true,
         openingByWarehouse: new Map<string, number>(), closingByWarehouse: new Map<string, number>(),
       };
       if (unit) current.units.add(unit);
@@ -255,11 +266,34 @@ export function analyzeInventory(inputs: InventoryBranchInput[], options: Invent
           item.qualifiedOutQty / item.qty * 100 <= options.slowPercent) item.status = "slow";
         else item.status = "active";
       } else if (item.qty <= EPS) item.status = "none";
-      const setting = input.settings?.[item.code] ?? { origin: "unknown" as const, dollarShare: 100 };
+      const setting = input.settings?.[item.code] ?? { origin: "imported" as const, dollarShare: 100 };
       item.origin = setting.origin; item.dollarShare = setting.dollarShare;
-      const price = replacementCost(item.unitCost, setting, options.oldDollar, options.currentDollar, options.loadingPercent);
+      const supplierMonths = [...item.supplierMonths].sort();
+      const manualMonth = setting.purchaseMonth && /^20\d{2}-(0[1-9]|1[0-2])$/.test(setting.purchaseMonth) &&
+        setting.purchaseMonth <= input.source.asOf.slice(0, 7) ?
+        setting.purchaseMonth : null;
+      item.purchaseMonth = manualMonth ?? supplierMonths.at(-1) ?? null;
+      item.fxBasis = setting.origin === "local" ? "local" : manualMonth ? "manual" :
+        supplierMonths.length === 1 && item.openingQty !== null && item.openingQty <= EPS ?
+          "single_receipt" : supplierMonths.length ? "latest_receipt_estimate" : "fallback";
+      const monthlyRate = item.purchaseMonth ? options.monthlyDollar?.[item.purchaseMonth] : undefined;
+      const oldRate = typeof monthlyRate === "number" && monthlyRate > 0 ? monthlyRate : options.oldDollar;
+      item.fxRateUsed = setting.origin === "local" || setting.origin === "unknown" ? null : oldRate;
+      item.fxNote = setting.origin === "unknown" ? "منشأ الصنف غير محدد؛ لا تُحسب تكلفة الإحلال." :
+        setting.origin === "local" ? "صنف محلي؛ لا يُطبّق سعر الدولار." :
+        item.fxBasis === "manual" && monthlyRate ? `شهر الشراء محدد يدوياً: ${item.purchaseMonth}.` :
+          item.fxBasis === "single_receipt" && monthlyRate ? `شهر توريد واحد ظاهر في الفترة: ${item.purchaseMonth}.` :
+            item.fxBasis === "latest_receipt_estimate" && monthlyRate ?
+              `تقدير بسعر آخر شهر توريد ظاهر (${item.purchaseMonth})؛ قد يحتوي الرصيد دفعات أقدم.` :
+              item.purchaseMonth && !monthlyRate ?
+                `سعر ${item.purchaseMonth} غير محفوظ؛ استُخدم سعر الشراء العام ${options.oldDollar} كتقدير.` :
+                `شهر شراء الرصيد غير مثبت؛ استُخدم سعر الشراء العام ${options.oldDollar} كتقدير.`;
+      const price = replacementCost(item.unitCost, setting, oldRate, options.currentDollar, options.loadingPercent);
       item.replacementCost = price.cost; item.suggestedFloor = price.floor;
       item.replacementValue = price.cost === null || item.qty <= EPS ? null : item.qty * price.cost;
+      item.costDifference = price.cost === null || item.unitCost === null ? null : price.cost - item.unitCost;
+      item.replacementValueDifference = item.costDifference === null || item.qty <= EPS ? null :
+        item.qty * item.costDifference;
       const selling = input.prices?.[item.code];
       if (selling) {
         item.sellingPriceList = selling.priceList;
@@ -283,9 +317,10 @@ export function analyzeInventory(inputs: InventoryBranchInput[], options: Invent
       if (item.priceGap !== null && item.priceGap < -EPS)
         item.recommendation += " سعر البيع الحالي أقل من تكلفة الإحلال التقديرية؛ راجع قائمة الأسعار.";
       if (item.origin === "unknown") item.recommendation += " حدّد منشأ الصنف قبل تقدير تكلفة الإحلال.";
-      const { units: _units, ledgerSeen: _ledgerSeen, valueValid: _valueValid,
+      const { units: _units, supplierMonths: _supplierMonths, ledgerSeen: _ledgerSeen, valueValid: _valueValid,
         openingByWarehouse: _openingByWarehouse, closingByWarehouse: _closingByWarehouse, ...result } = item;
-      void _units; void _ledgerSeen; void _valueValid; void _openingByWarehouse; void _closingByWarehouse;
+      void _units; void _supplierMonths; void _ledgerSeen; void _valueValid;
+      void _openingByWarehouse; void _closingByWarehouse;
       items.push(result);
     }
   }
@@ -309,7 +344,17 @@ export function analyzeInventory(inputs: InventoryBranchInput[], options: Invent
       targetPercent: totalValue > EPS ? targetValue / totalValue * 100 : null,
       itemCount: items.length,
       targetCount: items.filter(item => item.valueIncluded && ["stagnant", "severe", "slow"].includes(item.status)).length,
+      replacementDifferenceValue: items.filter(item => item.valueIncluded)
+        .reduce((sum, item) => sum + (item.replacementValueDifference ?? 0), 0),
+      fxEstimatedCount: items.filter(item => item.qty > EPS && item.origin === "imported" &&
+        !((item.fxBasis === "manual" || item.fxBasis === "single_receipt") &&
+          item.purchaseMonth && options.monthlyDollar?.[item.purchaseMonth])).length,
+      fxMonthlyCount: items.filter(item => item.qty > EPS && item.origin === "imported" &&
+        (item.fxBasis === "manual" || item.fxBasis === "single_receipt") && item.purchaseMonth &&
+        Boolean(options.monthlyDollar?.[item.purchaseMonth])).length,
       excludedValue: items.filter(item => !item.valueIncluded).reduce((sum, item) => sum + Math.max(0, item.value), 0),
-      partial: sources.some(source => source.source.kind === "upload" || !source.ledgerAvailable || !source.salesAvailable) ||
+      partial: sources.some(source => source.source.kind === "upload" || !source.ledgerAvailable || !source.salesAvailable ||
+        Boolean(source.source.coverage && (source.source.coverage.completeMonths !== source.source.coverage.totalMonths ||
+          source.source.coverage.continuityProblems.length))) ||
         items.some(item => item.issues.length > 0) } };
 }

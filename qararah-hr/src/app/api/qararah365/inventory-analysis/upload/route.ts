@@ -77,7 +77,17 @@ export async function POST(request: Request) {
       rows.push(source);
     }
     if (!rows.length) throw new Error("لا توجد أصناف صالحة في الملف.");
+    const [{ data: settings, error: settingsError }, { data: rates, error: ratesError }] = await Promise.all([
+      access.supabase.from("qararah365_inventory_item_settings")
+        .select("item_code,origin,dollar_share,purchase_month").eq("branch_id", branch),
+      access.supabase.from("qararah365_inventory_fx_rates").select("month,lyd_per_usd").limit(120),
+    ]);
+    if (settingsError || ratesError) throw new Error("تعذر قراءة إعدادات الأصناف أو الدولار الشهري.");
+    options.monthlyDollar = Object.fromEntries((rates ?? []).map(rate => [rate.month, Number(rate.lyd_per_usd)]));
+    const itemSettings = Object.fromEntries((settings ?? []).map(item => [item.item_code,
+      { origin: item.origin, dollarShare: Number(item.dollar_share), purchaseMonth: item.purchase_month }]));
     const analysis = analyzeInventory([{ id: branch, name: config.name, stock: rows, ledger: null, sales: null,
+      settings: itemSettings,
       source: { kind: "upload", fetchedAt: new Date().toISOString(), asOf: to,
         note: `استيراد يدوي من ${file.name}. تاريخ رصيد الملف يحتاج تأكيداً؛ لا توجد حركة أو مبيعات موثقة.` } }], options);
     analysis.summary.partial = true;

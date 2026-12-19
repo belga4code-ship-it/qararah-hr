@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analyzeInventory, replacementCost } from "../src/lib/inventory-analysis.ts";
+import { inventoryMonths, combineMonthlyInventory } from "../src/lib/inventory-months.ts";
 
 const options = { from: "2026-06-01", to: "2026-12-18", oldDollar: 7, currentDollar: 11.5,
   loadingPercent: 0, slowPercent: 10, targetCoverageMonths: 2 };
@@ -124,4 +125,75 @@ test("piece area and selling price conversion use only supplied ERPNext factors"
   const missing = analyzeInventory(base, options).items[0];
   assert.equal(missing.currentSellingPrice, null);
   assert.match(missing.sellingPriceNote, /معامل تحويل/);
+});
+
+test("monthly dollar rate uses a known supplier month and keeps old book cost", () => {
+  const ledger = [{ item_code: "FX", warehouse: "الرئيسي", posting_date: "2026-10-03",
+    voucher_type: "Purchase Receipt", voucher_no: "PR-FX", actual_qty: 10 }];
+  const result = analyzeInventory(input([stock("FX", "الرئيسي", 0, 10, 0, 10, 7000)], ledger),
+    { ...options, monthlyDollar: { "2026-10": 8.5 } }).items[0];
+  assert.equal(result.unitCost, 700);
+  assert.equal(result.origin, "imported");
+  assert.equal(result.purchaseMonth, "2026-10");
+  assert.equal(result.fxBasis, "single_receipt");
+  assert.equal(result.fxRateUsed, 8.5);
+  assert.ok(Math.abs(result.replacementCost - 700 * 11.5 / 8.5) < 1e-9);
+  assert.ok(Math.abs(result.costDifference - (700 * 11.5 / 8.5 - 700)) < 1e-9);
+});
+
+test("old or mixed stock is marked estimated until a purchase month is selected", () => {
+  const ledger = [
+    { item_code: "MIX", warehouse: "الرئيسي", posting_date: "2026-09-01",
+      voucher_type: "Purchase Receipt", voucher_no: "PR-1", actual_qty: 5 },
+    { item_code: "MIX", warehouse: "الرئيسي", posting_date: "2026-10-01",
+      voucher_type: "Purchase Receipt", voucher_no: "PR-2", actual_qty: 5 },
+  ];
+  const rows = input([stock("MIX", "الرئيسي", 10, 10, 0, 20, 14000)], ledger);
+  const rates = { ...options, monthlyDollar: { "2026-09": 8, "2026-10": 9 } };
+  const estimated = analyzeInventory(rows, rates).items[0];
+  assert.equal(estimated.fxBasis, "latest_receipt_estimate");
+  assert.equal(estimated.fxRateUsed, 9);
+  assert.match(estimated.fxNote, /تقدير/);
+  rows[0].settings = { MIX: { origin: "imported", dollarShare: 100, purchaseMonth: "2026-09" } };
+  const chosen = analyzeInventory(rows, rates).items[0];
+  assert.equal(chosen.fxBasis, "manual");
+  assert.equal(chosen.fxRateUsed, 8);
+});
+
+test("month slices span years without duplicate boundary days", () => {
+  assert.deepEqual(inventoryMonths("2026-11-15", "2027-02-10"), [
+    { month: "2026-11", from: "2026-11-15", to: "2026-11-30" },
+    { month: "2026-12", from: "2026-12-01", to: "2026-12-31" },
+    { month: "2027-01", from: "2027-01-01", to: "2027-01-31" },
+    { month: "2027-02", from: "2027-02-01", to: "2027-02-10" },
+  ]);
+});
+
+test("monthly snapshots sum movements but use only the final month's balance", () => {
+  const snapshots = [
+    { month: "2026-10", from: "2026-10-01", to: "2026-10-31", fetchedAt: "2026-11-01T00:00:00Z",
+      stock: [stock("A", "الرئيسي", 10, 5, 2, 13, 130)], ledger: [{ name: "L1" }], sales: [{ name: "S1" }] },
+    { month: "2026-11", from: "2026-11-01", to: "2026-11-30", fetchedAt: "2026-12-01T00:00:00Z",
+      stock: [stock("A", "الرئيسي", 13, 4, 3, 14, 140)], ledger: [{ name: "L2" }], sales: [] },
+  ];
+  const combined = combineMonthlyInventory(snapshots, "2026-10-01", "2026-11-30");
+  assert.equal(combined.stock[0].opening_qty, 10);
+  assert.equal(combined.stock[0].in_qty, 9);
+  assert.equal(combined.stock[0].out_qty, 5);
+  assert.equal(combined.stock[0].bal_qty, 14);
+  assert.equal(combined.stock[0].bal_val, 140);
+  assert.equal(combined.ledger.length, 2);
+  assert.equal(combined.sales.length, 1);
+  assert.deepEqual(combined.problems, []);
+  snapshots[1].stock[0].opening_qty = 12;
+  assert.equal(combineMonthlyInventory(snapshots, "2026-10-01", "2026-11-30").problems.length, 1);
+  assert.throws(() => combineMonthlyInventory(snapshots, "2026-10-05", "2026-11-30"),
+    /لا تغطي الفترة/);
+});
+
+test("an archived report stays partial when one month is missing", () => {
+  const rows = input([stock("ARCHIVE", "الرئيسي", 10, 0, 0, 10, 100)]);
+  rows[0].source = { ...source, kind: "drive", coverage: { totalMonths: 2, completeMonths: 1,
+    missing: ["2026-11: المبيعات"], continuityProblems: [] } };
+  assert.equal(analyzeInventory(rows, options).summary.partial, true);
 });
