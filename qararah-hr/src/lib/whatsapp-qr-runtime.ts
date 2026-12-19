@@ -71,6 +71,10 @@ export async function startQrConnection(expectedPhone: string) {
   if (process.env.WHATSAPP_QR_ALLOWED !== "true") throw new Error("فعّل WHATSAPP_QR_ALLOWED على الخادم لهذا الرقم التجريبي أولًا.");
   if (!expectedPhone) throw new Error("رقم البوت غير محدد.");
   if (runtime.status === "connected" || runtime.status === "qr" || runtime.starting) return runtime.starting;
+  if (runtime.socket) {
+    await runtime.socket.end(undefined);
+    runtime.socket = null;
+  }
   runtime.status = "connecting"; runtime.error = null; runtime.qrImage = null;
   runtime.starting = (async () => {
     const { state, saveCreds } = await readQrAuthState();
@@ -92,9 +96,10 @@ export async function startQrConnection(expectedPhone: string) {
         runtime.status = "connected"; runtime.qrImage = null; runtime.lastConnectedAt = new Date().toISOString(); runtime.error = null;
       }
       if (update.connection === "close") {
-        runtime.status = "disconnected"; runtime.qrImage = null;
+        runtime.status = "connecting"; runtime.qrImage = null;
         const code = (update.lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode;
-        runtime.error = code === DisconnectReason.loggedOut ? "انتهت الجلسة. أعد مسح QR." : "انقطع اتصال واتساب.";
+        if (code === DisconnectReason.loggedOut) runtime.status = "disconnected";
+        runtime.error = code === DisconnectReason.loggedOut ? "انتهت الجلسة. أعد مسح QR." : "انقطع الاتصال، جاري إعادة المحاولة.";
       }
     });
     socket.ev.on("messages.upsert", ({ messages, type }) => {

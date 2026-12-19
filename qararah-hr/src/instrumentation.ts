@@ -6,8 +6,11 @@ export function register() {
       const { createAdminClient } = await import("@/lib/supabase/admin");
       const { startQrConnection } = await import("@/lib/whatsapp-qr-runtime");
       const db = createAdminClient();
-      const { data } = await db.from("whatsapp_report_settings").select("enabled,provider,phone_number").eq("id", true).single();
-      if (data?.enabled && data.provider === "qr" && data.phone_number) await startQrConnection(data.phone_number);
+      const { data } = await db.from("whatsapp_report_settings").select("provider,phone_number").eq("id", true).single();
+      if (data?.provider === "qr" && data.phone_number) {
+        const { count } = await db.from("whatsapp_report_auth").select("name", { count: "exact", head: true }).eq("name", "creds");
+        if (count) await startQrConnection(data.phone_number);
+      }
     })().catch(() => { /* The dashboard reports connection errors; retry from there. */ });
   }, 1000);
 }
