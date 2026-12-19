@@ -33,7 +33,9 @@ export async function GET() {
   return Response.json({ settings: settings.data, users: users.data, commands: commands.data, logs: logs.data,
     configured: Boolean(process.env.WHATSAPP_CLOUD_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID &&
       process.env.WHATSAPP_META_APP_SECRET && process.env.WHATSAPP_VERIFY_TOKEN),
-    qrAllowed: process.env.WHATSAPP_QR_ALLOWED === "true" && Boolean(process.env.WHATSAPP_SESSION_KEY) });
+    qrAllowed: process.env.WHATSAPP_QR_ALLOWED === "true" && Boolean(process.env.WHATSAPP_SESSION_KEY),
+    erpAccessMode: process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED === "true" ? "read_only" :
+      process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT === "true" ? "elevated_pilot" : "blocked" });
 }
 
 export async function POST(request: Request) {
@@ -49,8 +51,10 @@ export async function POST(request: Request) {
     } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "تعذر الاتصال بـMeta." }, { status: 502 }); }
   }
   if (input.action === "settings") {
-    if (typeof input.enabled !== "boolean" || (input.enabled && process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED !== "true"))
-      return Response.json({ error: "أكّد أن صلاحيات ERPNext للقراءة فقط قبل تشغيل البوت." }, { status: 400 });
+    if (typeof input.enabled !== "boolean" || (input.enabled &&
+      process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED !== "true" &&
+      process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT !== "true"))
+      return Response.json({ error: "يلزم تأكيد مفتاح ERP للقراءة فقط أو تفعيل خيار تجربة المفتاح الحالي صراحةً." }, { status: 400 });
     if (input.enabled) {
       try {
         const { data: settings } = await db.from("whatsapp_report_settings").select("phone_number,provider").eq("id", true).single();

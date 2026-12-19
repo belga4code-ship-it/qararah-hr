@@ -8,6 +8,7 @@
 2. أنشئ تطبيق Meta Business واضبط WhatsApp Cloud API. ضع القيم `WHATSAPP_CLOUD_TOKEN` و`WHATSAPP_PHONE_NUMBER_ID` و`WHATSAPP_META_APP_SECRET` و`WHATSAPP_VERIFY_TOKEN` في أسرار الخادم فقط.
 3. اضبط Webhook العام على `https://<HR_HOST>/api/whatsapp-reports/webhook` واشترك في حقل `messages`. رمز التحقق هو `WHATSAPP_VERIFY_TOKEN`.
 4. تحقق من أن مفاتيح ERPNext المستخدمة للفرع تسمح بالقراءة فقط، ثم اضبط `WHATSAPP_ERP_READ_ONLY_CONFIRMED=true`. التطبيق يستعمل دوال التقارير الحالية وطلبات GET فقط؛ تحديد صلاحية المفتاح يتم من ERPNext.
+   إذا اختار المالك صراحة تجربة قصيرة بالمفتاح الحالي ذي الصلاحيات الواسعة، اترك تأكيد القراءة فقط `false` واضبط `WHATSAPP_ALLOW_ELEVATED_ERP_PILOT=true`. هذا لا يغير دور الحساب في ERPNext، ومسار البوت الحالي لا ينفذ إلا طلبات قراءة.
 5. افتح صفحة الخدمة، افحص الاتصال بـMeta، أضف رقمك بصيغة `+218...` وفرع السبعة، وعاين التقرير قبل تفعيل البوت. شغّل البوت وأرسل الأمر من الرقم المصرح له.
 
 بعد موافقة مالك الرقم التجريبي على المخاطر، يمكن اختيار ربط QR غير الرسمي من لوحة HR. اضبط `WHATSAPP_QR_ALLOWED=true` و`WHATSAPP_SESSION_KEY` بقيمة Base64 لمفتاح عشوائي من 32 بايت على خادم دائم يعمل بنسخة واحدة، ثم اضغط «ربط واتساب عبر QR» وامسح الرمز من واتساب الرقم التجريبي في «الأجهزة المرتبطة». تُشفّر جلسة Baileys قبل حفظها في Supabase. لا تضع المفتاح في GitHub أو السجلات.

@@ -24,6 +24,9 @@ async function withFallback<T>(live: () => Promise<T>, drive: () => Promise<{ pa
 }
 
 export async function buildBranchManagerReport(branch: string) {
+  if (process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED !== "true" &&
+      process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT !== "true")
+    throw new Error("إذن استخدام اتصال ERP للتجربة غير مفعّل.");
   const to = tripoliDate();
   const from = `${to.slice(0, 7)}-01`;
   const filters = { branch, from, to, group: "Item Group", measure: "Value" };

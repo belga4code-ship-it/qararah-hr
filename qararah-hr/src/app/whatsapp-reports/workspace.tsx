@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 
 type Data = { settings: { enabled: boolean; phone_number: string | null; provider: "cloud" | "qr"; updated_at: string } | null;
-  configured: boolean; qrAllowed: boolean; users: { id: string; phone: string; name: string; branch_id: string; enabled: boolean }[];
+  configured: boolean; qrAllowed: boolean; erpAccessMode: "read_only" | "elevated_pilot" | "blocked";
+  users: { id: string; phone: string; name: string; branch_id: string; enabled: boolean }[];
   commands: { phrase: string; branch_id: string; format: string; enabled: boolean }[];
   logs: { sender: string; user_name: string | null; command_text: string; source: string | null;
     status: string; send_status: string; error: string | null; requested_at: string }[] };
@@ -73,6 +74,7 @@ export default function WhatsAppReportsWorkspace() {
       <p>طريقة الربط: {data?.settings?.provider === "qr" ? "QR تجريبي غير رسمي" : "WhatsApp Business Cloud API الرسمي"}.</p>
       <p>حالة البوت: {data?.settings?.enabled ? "مفعّل" : "متوقف"} · حالة الاتصال: {data?.settings?.provider === "qr" ? (qr?.status || "غير متصل") : connectionStatus}</p>
       <p>رقم البوت المطلوب ربطه: {data?.settings?.phone_number || "غير محدد"} · آخر تغيير: {data?.settings?.updated_at || "—"}</p>
+      {data?.erpAccessMode === "elevated_pilot" && <p role="alert">تنبيه: تجربة محدودة تستخدم مفتاح ERP ذي صلاحيات واسعة. لا تمنح البوت أوامر تعديل.</p>}
       {data?.settings?.provider === "cloud" && <p>رابط Webhook: <code>/api/whatsapp-reports/webhook</code>. يتم التحقق من توقيع Meta قبل استقبال الطلبات.</p>}
       <button disabled={busy || (data?.settings?.provider === "qr" ? qr?.status !== "connected" : !data?.configured)} onClick={() => void act({ action: "settings", enabled: !data?.settings?.enabled })}>
         {data?.settings?.enabled ? "إيقاف البوت" : "تشغيل البوت"}</button>
