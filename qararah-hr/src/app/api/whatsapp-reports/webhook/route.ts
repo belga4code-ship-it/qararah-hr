@@ -1,6 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
-import { canRunCommand } from "@/lib/whatsapp-report-policy";
+import { canRunCommand, isHelpCommand } from "@/lib/whatsapp-report-policy";
 
 export const maxDuration = 180;
 
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     const sender = normalizePhone(message.from);
     const phrase = normalizeCommand(message.text.body);
     const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-    if (!commands?.some(item => normalizeCommand(item.phrase) === phrase)) continue;
+    if (!isHelpCommand(phrase) && !commands?.some(item => normalizeCommand(item.phrase) === phrase)) continue;
     const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
       message_id: message.id, sender: sender || "invalid", command_text: phrase.slice(0, 500), status: "received",
     }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();

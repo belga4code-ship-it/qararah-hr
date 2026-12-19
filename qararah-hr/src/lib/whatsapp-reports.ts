@@ -6,7 +6,7 @@ import { fetchSalesReport } from "@/lib/erpnext-sales";
 import { fetchDebts } from "@/lib/erpnext-debts";
 import { fetchPayables } from "@/lib/erpnext-payables";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive } from "@/lib/qararah-drive-fallback";
-import { canRunCommand, normalizeCommand, normalizePhone } from "@/lib/whatsapp-report-policy";
+import { allowedReportCommands, canRunCommand, isHelpCommand, normalizeCommand, normalizePhone } from "@/lib/whatsapp-report-policy";
 
 export { normalizePhone, normalizeCommand } from "@/lib/whatsapp-report-policy";
 
@@ -35,10 +35,11 @@ export async function buildBranchManagerReport(branch: string) {
     .reduce((sum, row) => sum + (Number(row.total) || 0), 0);
   if (!Number.isFinite(total)) throw new Error("قيمة المبيعات غير صالحة.");
   const money = (value: number) => new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 }).format(value);
-  const lines = [`تقرير مدير فرع ${sales.data.branchName}`, `الفترة: ${from} إلى ${to}`,
-    `المبيعات حسب مجموعات الأصناف: ${money(total)} بعملة الشركة.`,
-    `مصدر المبيعات: ${sales.source}، آخر تحديث: ${sales.savedAt}.`];
+  const lines = [`📊 تقرير فرع ${sales.data.branchName}`, `الفترة: ${from} إلى ${to}`,
+    `المبيعات: ${money(total)} بعملة الشركة`];
   const sources = [sales.source];
+  const freshness = [`المبيعات: ${sales.source} (${sales.savedAt})`];
+  const unavailable: string[] = [];
   const sections = await Promise.allSettled([
     withFallback(() => fetchDebts(branch, to), () => debtsFromDrive(branch, to)),
     withFallback(() => fetchPayables(branch, to), () => payablesFromDrive(branch, to)),
@@ -47,20 +48,24 @@ export async function buildBranchManagerReport(branch: string) {
   if (debts.status === "fulfilled") {
     const sums = new Map<string, number>();
     for (const row of debts.value.data.rows) sums.set(row.currency, (sums.get(row.currency) || 0) + row.balance);
-    for (const [currency, amount] of sums) lines.push(`الذمم المدينة: ${money(amount)} ${currency}.`);
-    lines.push(`مصدر الذمم المدينة: ${debts.value.source}، آخر تحديث: ${debts.value.savedAt}.`);
+    for (const [currency, amount] of sums) lines.push(`الذمم المدينة: ${money(amount)} ${currency}`);
+    if (!sums.size) lines.push("الذمم المدينة: لا توجد أرصدة ظاهرة");
+    freshness.push(`الذمم المدينة: ${debts.value.source} (${debts.value.savedAt})`);
     sources.push(debts.value.source);
-  } else lines.push("الذمم المدينة: غير متاحة حاليًا.");
+  } else unavailable.push("الذمم المدينة");
   const payables = sections[1];
   if (payables.status === "fulfilled") {
     const sums = new Map<string, number>();
     for (const row of payables.value.data.rows) if (row.balance > 0)
       sums.set(row.currency, (sums.get(row.currency) || 0) + row.balance);
-    for (const [currency, amount] of sums) lines.push(`الذمم الدائنة: ${money(amount)} ${currency}.`);
-    lines.push(`مصدر الذمم الدائنة: ${payables.value.source}، آخر تحديث: ${payables.value.savedAt}.`);
+    for (const [currency, amount] of sums) lines.push(`الذمم الدائنة: ${money(amount)} ${currency}`);
+    if (!sums.size) lines.push("الذمم الدائنة: لا توجد أرصدة ظاهرة");
+    freshness.push(`الذمم الدائنة: ${payables.value.source} (${payables.value.savedAt})`);
     sources.push(payables.value.source);
-  } else lines.push("الذمم الدائنة: غير متاحة حاليًا.");
-  lines.push("هذا ملخص نصي أولي؛ التفاصيل الكاملة متاحة في تقرير المدير داخل HR.");
+  } else unavailable.push("الذمم الدائنة");
+  if (unavailable.length) lines.push(`غير متاح حاليًا: ${unavailable.join("، ")}`);
+  lines.push("", `مصدر البيانات وآخر تحديث:\n${freshness.join("\n")}`,
+    "ملخص نصي؛ التفاصيل الكاملة في تقرير المدير داخل HR.");
   return { text: lines.join("\n"), source: [...new Set(sources)].join(" + ") };
 }
 
@@ -75,6 +80,12 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
   const { data: commands, error: commandError } = await db.from("whatsapp_report_commands")
     .select("phrase,report_key,branch_id,enabled").eq("enabled", true);
   if (commandError) throw commandError;
+  if (isHelpCommand(commandText)) {
+    const available = allowedReportCommands(user, commands || []);
+    const text = available.length ? `الأوامر المتاحة لك:\n${available.map((item, index) => `${index + 1}. ${item}`).join("\n")}\n\nانسخ الأمر وأرسله كما هو.`
+      : "لا توجد تقارير مفعّلة لهذا الرقم حاليًا.";
+    return { status: "success" as const, userName: user.name, reportKey: "help", branch: null, source: null, text };
+  }
   const command = commands?.find(row => normalizeCommand(row.phrase) === commandText);
   if (!command) return { status: "ignored" as const, userName: user.name, reportKey: null, branch: null, source: null, text: "" };
   if (!canRunCommand(user, command))

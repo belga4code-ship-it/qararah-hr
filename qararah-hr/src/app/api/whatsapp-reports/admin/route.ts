@@ -78,7 +78,8 @@ export async function POST(request: Request) {
       return Response.json({ error: "بيانات المستخدم غير صالحة. أدخل الرقم بصيغة دولية." }, { status: 400 });
     const { error } = await db.from("whatsapp_report_users").upsert({ phone, name, branch_id: branch,
       employee_id: input.employee_id || null, enabled: input.enabled !== false,
-      allowed_commands: Array.isArray(input.allowed_commands) ? input.allowed_commands : ["تقرير مدير فرع السبعة"] }, { onConflict: "phone" });
+      allowed_commands: Array.isArray(input.allowed_commands) ? input.allowed_commands :
+        branch === "sabaa" || branch === "holding" ? ["تقرير مدير فرع السبعة", "تقرير السبعة"] : [] }, { onConflict: "phone" });
     return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
   }
   if (input.action === "command") {
@@ -93,12 +94,28 @@ export async function POST(request: Request) {
   if (input.action === "preview" || input.action === "send_test") {
     const sender = normalizePhone(String(input.phone || ""));
     if (!sender) return Response.json({ error: "رقم غير صالح." }, { status: 400 });
+    let evaluated: Awaited<ReturnType<typeof evaluateReportRequest>> | null = null;
     try {
-      const result = await evaluateReportRequest(sender, String(input.phrase || ""));
+      const result = evaluated = await evaluateReportRequest(sender, String(input.phrase || ""));
       if (result.status !== "success") return Response.json({ error: result.status === "denied" ? "الرقم أو الأمر غير مصرح له." : "الأمر غير معروف." }, { status: 403 });
-      if (input.action === "send_test") await sendWhatsAppText(sender, result.text);
+      if (input.action === "send_test") {
+        const { data: settings } = await db.from("whatsapp_report_settings").select("provider").eq("id", true).single();
+        if (settings?.provider === "qr") {
+          const { sendQrText } = await import("@/lib/whatsapp-qr-runtime");
+          await sendQrText(sender, result.text);
+        } else await sendWhatsAppText(sender, result.text);
+        await db.from("whatsapp_report_logs").insert({ sender, user_name: result.userName,
+          command_text: String(input.phrase || "").slice(0, 500), report_key: result.reportKey,
+          branch_id: result.branch, source: result.source, status: "success", send_status: "sent" });
+      }
       return Response.json({ text: result.text, source: result.source, sent: input.action === "send_test" });
-    } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "تعذر إنشاء التقرير." }, { status: 502 }); }
+    } catch (error) {
+      if (input.action === "send_test") await db.from("whatsapp_report_logs").insert({ sender,
+        user_name: evaluated?.userName, command_text: String(input.phrase || "").slice(0, 500),
+        report_key: evaluated?.reportKey, branch_id: evaluated?.branch, source: evaluated?.source,
+        status: "failed", send_status: "failed", error: error instanceof Error ? error.message.slice(0, 300) : "خطأ غير معروف" });
+      return Response.json({ error: error instanceof Error ? error.message : "تعذر إنشاء التقرير." }, { status: 502 });
+    }
   }
   return Response.json({ error: "إجراء غير معروف." }, { status: 400 });
 }

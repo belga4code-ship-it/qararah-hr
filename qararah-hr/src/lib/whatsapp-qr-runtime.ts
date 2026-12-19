@@ -4,7 +4,7 @@ import pino from "pino";
 import makeWASocket, { DisconnectReason, type WASocket, type WAMessage } from "@whiskeysockets/baileys";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/whatsapp-reports";
-import { canRunCommand } from "@/lib/whatsapp-report-policy";
+import { canRunCommand, isHelpCommand } from "@/lib/whatsapp-report-policy";
 import { clearQrAuthState, readQrAuthState } from "@/lib/whatsapp-qr-auth";
 
 type QrRuntime = { socket: WASocket | null; status: "disconnected" | "connecting" | "qr" | "connected";
@@ -15,6 +15,13 @@ const runtime = holder.__qararahQrRuntime ??= { socket: null, status: "disconnec
 
 export function qrStatus() {
   return { status: runtime.status, qrImage: runtime.qrImage, lastConnectedAt: runtime.lastConnectedAt, error: runtime.error };
+}
+
+export async function sendQrText(phone: string, body: string) {
+  if (!runtime.socket || runtime.status !== "connected") throw new Error("اتصال QR غير متاح لإرسال رسالة الاختبار.");
+  const normalized = normalizePhone(phone);
+  if (!normalized) throw new Error("رقم المستلم غير صالح.");
+  await runtime.socket.sendMessage(`${normalized.slice(1)}@s.whatsapp.net`, { text: body });
 }
 
 async function senderJid(socket: WASocket, message: WAMessage) {
@@ -35,7 +42,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
   const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-  if (!commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
+  if (!isHelpCommand(phrase) && !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
   const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",
   }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();

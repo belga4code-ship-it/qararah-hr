@@ -20,9 +20,10 @@ export default function WhatsAppReportsWorkspace() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [branch, setBranch] = useState("sabaa");
-  const [phrase, setPhrase] = useState("تقرير مدير فرع السبعة");
+  const [phrase, setPhrase] = useState("تقرير السبعة");
   const [newCommand, setNewCommand] = useState("");
   const [preview, setPreview] = useState("");
+  const [testResult, setTestResult] = useState("");
   const [connectionStatus, setConnectionStatus] = useState("لم يُفحص الاتصال بعد");
   const [qr, setQr] = useState<{ status: string; qrImage: string | null; lastConnectedAt: string | null; error: string | null } | null>(null);
   const load = useCallback(async () => {
@@ -30,6 +31,7 @@ export default function WhatsAppReportsWorkspace() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error);
     setData(result);
+    setPhone(current => current || result.users?.find((user: { enabled: boolean }) => user.enabled)?.phone || "");
   }, []);
   useEffect(() => {
     const timer = window.setTimeout(() => { void load().catch(e => setError(e.message)); }, 0);
@@ -56,19 +58,26 @@ export default function WhatsAppReportsWorkspace() {
   }
   async function act(input: Record<string, unknown>) {
     setBusy(true); setError("");
+    if (input.action === "preview" || input.action === "send_test") setTestResult("وصل طلب الاختبار · جاري استخراج التقرير...");
     try {
       const response = await fetch("/api/whatsapp-reports/admin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       if (typeof result.text === "string") setPreview(result.text);
+      if (input.action === "preview") setTestResult("✓ وصل الطلب · ✓ استُخرج التقرير · معاينة فقط، لم يُرسل الرد");
+      if (input.action === "send_test") setTestResult("✓ وصل الطلب · ✓ استُخرج التقرير · ✓ أُرسل الرد عبر واتساب");
       if (input.action === "connection_test") setConnectionStatus(`متصل بـMeta · ${result.phone || "رقم غير معروض"}`);
       await load();
-    } catch (e) { if (input.action === "connection_test") setConnectionStatus("فشل الاتصال"); setError(e instanceof Error ? e.message : "تعذر تنفيذ الطلب."); }
+    } catch (e) {
+      if (input.action === "connection_test") setConnectionStatus("فشل الاتصال");
+      if (input.action === "preview" || input.action === "send_test") setTestResult("وصل الطلب · لم تكتمل العملية");
+      setError(e instanceof Error ? e.message : "تعذر تنفيذ الطلب.");
+    }
     finally { setBusy(false); }
   }
   return <main className="page-content" dir="rtl" style={{ maxWidth: 1100, margin: "auto" }}>
     <h1>قرارة للتقارير الإدارية</h1>
-    <p>نموذج أولي: أمر «تقرير مدير فرع السبعة» يرسل ملخصًا نصيًا من بيانات ERPNext أو آخر نسخة معتمدة في Google Drive.</p>
+    <p>أرسل «مساعدة» لعرض أوامرك، أو «تقرير السبعة» لاستلام الملخص. يعمل أيضًا الأمر «تقرير مدير فرع السبعة».</p>
     {error && <p role="alert" style={{ color: "#a32b20" }}>{error}</p>}
     <section className="card" style={{ padding: 20, marginBottom: 18 }}><h2>إعدادات الاتصال</h2>
       <p>طريقة الربط: {data?.settings?.provider === "qr" ? "QR تجريبي غير رسمي" : "WhatsApp Business Cloud API الرسمي"}.</p>
@@ -100,6 +109,7 @@ export default function WhatsAppReportsWorkspace() {
       <ul>{data?.users.map(u => <li key={u.id}>{u.name} · {u.phone} · {branches.find(b => b.id === u.branch_id)?.label} · {u.enabled ? "مفعّل" : "متوقف"}</li>)}</ul>
     </section>
     <section className="card" style={{ padding: 20, marginBottom: 18 }}><h2>الأوامر والتقارير</h2>
+      <p>«مساعدة» تعرض للمستخدم المصرح له الأوامر المتاحة له فقط.</p>
       {data?.commands.map(c => <p key={c.phrase}>{c.phrase} ← تقرير مدير الفرع ({branches.find(b => b.id === c.branch_id)?.label}) · {c.format} · {c.enabled ? "مفعّل" : "متوقف"}</p>)}
       <form onSubmit={e => { e.preventDefault(); void act({ action: "command", phrase: newCommand, branch_id: branch }); }}>
         <input aria-label="أمر جديد" placeholder="أمر نصي جديد" value={newCommand} onChange={e => setNewCommand(e.target.value)} required />
@@ -110,12 +120,13 @@ export default function WhatsAppReportsWorkspace() {
       <input aria-label="رقم المستخدم للاختبار" placeholder="رقم مصرح له بصيغة +218..." value={phone} onChange={e => setPhone(e.target.value)} dir="ltr" />
       <input aria-label="الأمر" value={phrase} onChange={e => setPhrase(e.target.value)} />
       <button disabled={busy} onClick={() => void act({ action: "preview", phone, phrase })}>معاينة التقرير الحقيقي</button>
-      <button disabled={busy || !data?.configured} onClick={() => void act({ action: "send_test", phone, phrase })}>إرسال رسالة اختبار</button>
+      <button disabled={busy || (data?.settings?.provider === "qr" ? qr?.status !== "connected" : !data?.configured)} onClick={() => void act({ action: "send_test", phone, phrase })}>إرسال تجربة إلى الرقم المحدد</button>
+      {testResult && <p role="status">{testResult}</p>}
       {preview && <pre style={{ whiteSpace: "pre-wrap", direction: "rtl" }}>{preview}</pre>}
     </section>
     <section className="card" style={{ padding: 20 }}><h2>سجل الرسائل والعمليات</h2>
       <div style={{ overflowX: "auto" }}><table><thead><tr><th>التاريخ</th><th>المرسل</th><th>المستخدم</th><th>الأمر</th><th>المصدر</th><th>النتيجة</th><th>الإرسال</th><th>الخطأ</th></tr></thead>
-        <tbody>{data?.logs.map((row, i) => <tr key={i}><td>{row.requested_at}</td><td>{row.sender}</td><td>{row.user_name || "—"}</td><td>{row.command_text}</td><td>{row.source || "—"}</td><td>{row.status}</td><td>{row.send_status}</td><td>{row.error || "—"}</td></tr>)}</tbody></table></div>
+        <tbody>{data?.logs.map((row, i) => <tr key={i}><td>{row.requested_at}</td><td>{row.sender}</td><td>{row.user_name || "—"}</td><td>{row.command_text}</td><td>{row.source || "—"}</td><td>{({ received: "وصل الطلب", success: "استُخرج التقرير", denied: "مرفوض", ignored: "أمر غير معروف", failed: "فشل الاستخراج" } as Record<string, string>)[row.status] || row.status}</td><td>{row.send_status === "sent" ? "أُرسل الرد" : row.send_status === "failed" ? "فشل الإرسال" : "لم يُرسل"}</td><td>{row.error || "—"}</td></tr>)}</tbody></table></div>
     </section>
   </main>;
 }
