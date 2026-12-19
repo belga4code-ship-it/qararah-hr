@@ -56,6 +56,7 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
   } catch { activityAvailable = false; }
   const rows = new Map<string, DebtRow>();
   const customerCredits: CustomerCredit[] = [];
+  const customerCodeByCreditId = new Map<string, string>();
   const ledgerByCustomer = new Map<string, { sales: number; balance: number; currency: string }>();
   const days = (value: unknown) => {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -74,6 +75,7 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
     if (balance < 0) {
       customerCredits.push({ id, name: String(row.customer_name || row.party_name || row.party),
         group: String(row.customer_group || "غير محدد"), currency, balance: -balance });
+      customerCodeByCreditId.set(id, String(row.party));
       continue;
     }
     const lastPayment = typeof row.latest_payment_date === "string" ? row.latest_payment_date : null;
@@ -84,6 +86,7 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
       daysSincePayment: days(lastPayment), overdue: agingAvailable ? 0 : null, age: null, aging: [] });
   }
   const customers: DirectoryCustomer[] = [];
+  const customerGroups = new Map<string, string>();
   let phoneOffset = 0;
   while (true) {
     const url = new URL("/api/resource/Customer", base);
@@ -100,7 +103,9 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
     for (const customer of body.data) {
       const code = String(customer.name);
       const debt = ledgerByCustomer.get(code);
-      customers.push({ code, name: String(customer.customer_name || code), group: String(customer.customer_group || "غير محدد"),
+      const customerGroup = String(customer.customer_group || "").trim();
+      if (customerGroup) customerGroups.set(code, customerGroup);
+      customers.push({ code, name: String(customer.customer_name || code), group: customerGroup || "غير محدد",
         phone: customer.mobile_no ? String(customer.mobile_no) : null, enabled: !Number(customer.disabled),
         active: activeCodes.has(code), sales: debt?.sales ?? 0, balance: debt?.balance ?? 0, currency: debt?.currency ?? "" });
     }
@@ -108,7 +113,12 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
     phoneOffset += 500;
   }
   const phones = new Map(customers.map(customer => [customer.code, customer.phone]));
-  for (const row of rows.values()) row.phone = phones.get(row.customerCode) ?? null;
+  for (const row of rows.values()) {
+    row.phone = phones.get(row.customerCode) ?? null;
+    row.group = customerGroups.get(row.customerCode) || row.group;
+  }
+  for (const credit of customerCredits)
+    credit.group = customerGroups.get(customerCodeByCreditId.get(credit.id) || "") || credit.group;
   for (const row of aging) {
     const id = String(row.party) + "|" + String(row.currency || "");
     const target = rows.get(id);
