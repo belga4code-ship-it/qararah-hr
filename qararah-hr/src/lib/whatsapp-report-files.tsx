@@ -1,0 +1,146 @@
+/* eslint-disable jsx-a11y/alt-text -- React PDF Image has no alt prop. */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import ExcelJS from "exceljs";
+import { Document, Font, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import type { ReportCell, ReportExport } from "./whatsapp-report-export";
+import { reportFileBase } from "./whatsapp-report-export";
+
+const fontDirectory = path.join(process.cwd(), "public", "fonts");
+Font.register({ family: "Amiri", fonts: [
+  { src: path.join(fontDirectory, "Amiri-Regular.ttf"), fontWeight: 400 },
+  { src: path.join(fontDirectory, "Amiri-Bold.ttf"), fontWeight: 700 },
+] });
+Font.registerHyphenationCallback(word => [word]);
+const logo = { data: readFileSync(path.join(process.cwd(), "public", "qararah-mark.jpeg")), format: "jpg" as const };
+const number = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 });
+const display = (cell: ReportCell) => typeof cell === "number" ? number.format(cell) : cell ?? "—";
+const arabicDates = (value: string) => value.replace(/\d{4}-\d{2}-\d{2}/g, date =>
+  new Intl.DateTimeFormat("ar-LY", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "UTC" })
+    .format(new Date(`${date}T00:00:00Z`)));
+const arabicTime = (value: string) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? arabicDates(value) :
+    new Intl.DateTimeFormat("ar-LY", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Tripoli" }).format(date);
+};
+
+const styles = StyleSheet.create({
+  page: { padding: 30, paddingBottom: 44, fontFamily: "Amiri", fontSize: 10, color: "#173f4c" },
+  header: { flexDirection: "row-reverse", alignItems: "center", gap: 12, borderBottomWidth: 2,
+    borderBottomColor: "#176e65", paddingBottom: 10, marginBottom: 12 },
+  logo: { width: 43, height: 43 },
+  brand: { textAlign: "right", color: "#176e65", fontSize: 9 },
+  title: { textAlign: "right", fontSize: 20, fontWeight: 700 },
+  metadata: { textAlign: "right", marginBottom: 4, color: "#526777" },
+  summary: { marginTop: 12, marginBottom: 10, padding: 10, backgroundColor: "#edf6f4", borderRadius: 5 },
+  summaryLine: { textAlign: "right", fontSize: 11, marginBottom: 2 },
+  section: { textAlign: "right", color: "#176e65", fontWeight: 700, fontSize: 13, marginBottom: 5 },
+  row: { flexDirection: "row-reverse", borderBottomWidth: .5, borderBottomColor: "#d9e7e4" },
+  tableHead: { backgroundColor: "#dbeee9", borderBottomColor: "#176e65", borderBottomWidth: 1 },
+  cell: { paddingVertical: 5, paddingHorizontal: 4, textAlign: "right", fontSize: 8 },
+  headCell: { fontWeight: 700, color: "#164b49" },
+  note: { textAlign: "right", color: "#8c4e16", fontSize: 9, marginTop: 5 },
+  footer: { position: "absolute", bottom: 14, left: 30, right: 30, textAlign: "center",
+    borderTopWidth: .5, borderTopColor: "#d9e7e4", paddingTop: 5, color: "#526777", fontSize: 8 },
+});
+
+function PdfReport({ report }: { report: ReportExport }) {
+  const visibleRows = report.rows.slice(0, 50);
+  const widths = report.columns.map((_, index) => index === 0 && report.columns.length > 1 ? 28 :
+    (report.columns.length > 1 ? 72 / (report.columns.length - 1) : 100));
+  return <Document title={`${report.title} — قرارة`} author="قرارة HR" language="ar">
+    <Page size="A4" orientation="landscape" style={styles.page} wrap>
+      <View style={styles.header}><Image src={logo} style={styles.logo} />
+        <View style={{ flex: 1 }}><Text style={styles.brand}>قرارة · التقارير الإدارية</Text>
+          <Text style={styles.title}>{report.title}</Text></View></View>
+      <Text style={styles.metadata}>الفرع: {report.branch} · الفترة: {arabicDates(report.period)}</Text>
+      <Text style={styles.metadata}>المصدر: {report.source} · آخر تحديث/إعداد: {arabicTime(report.updatedAt)}</Text>
+      <View style={styles.summary}>{report.summary.map((line, index) =>
+        <Text key={index} style={styles.summaryLine}>{line}</Text>)}</View>
+      <Text style={styles.section}>التفاصيل</Text>
+      <View style={[styles.row, styles.tableHead]} fixed>{report.columns.map((column, index) =>
+        <Text key={index} style={[styles.cell, styles.headCell, { width: `${widths[index]}%` }]}>{column}</Text>)}</View>
+      {visibleRows.map((row, rowIndex) => <View key={rowIndex} style={styles.row} wrap={false}>
+        {report.columns.map((_, index) => <Text key={index} style={[styles.cell, { width: `${widths[index]}%` }]}>
+          {String(display(row[index] ?? null))}</Text>)}</View>)}
+      {!visibleRows.length && <Text style={styles.note}>لا توجد صفوف تفصيلية لهذا التقرير.</Text>}
+      {report.rows.length > visibleRows.length && <Text style={styles.note}>
+        يُعرض أول {visibleRows.length} صف في PDF؛ جميع الصفوف ({report.rows.length}) داخل ملف Excel المرفق.</Text>}
+      {report.notes?.map((note, index) => <Text key={index} style={styles.note}>{note}</Text>)}
+      <Text fixed style={styles.footer} render={({ pageNumber, totalPages }) =>
+        `قرارة HR · صفحة ${pageNumber} من ${totalPages} · التقرير مخصص للمستخدم المصرح له`} />
+    </Page>
+  </Document>;
+}
+
+function excelReport(report: ReportExport) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Qararah HR";
+  workbook.created = new Date();
+  const sheet = workbook.addWorksheet("التقرير", { views: [{ state: "frozen", ySplit: 1, rightToLeft: true }] });
+  const width = Math.max(2, report.columns.length);
+  sheet.mergeCells(1, 1, 1, width);
+  sheet.getCell(1, 1).value = report.title;
+  sheet.getCell(1, 1).font = { name: "Arial", size: 17, bold: true, color: { argb: "FFFFFFFF" } };
+  sheet.getCell(1, 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF176E65" } };
+  sheet.getCell(1, 1).alignment = { horizontal: "right", vertical: "middle" };
+  sheet.getRow(1).height = 30;
+  const metadata = [`الفرع: ${report.branch}`, `الفترة: ${report.period}`,
+    `المصدر: ${report.source}`, `آخر تحديث/إعداد: ${report.updatedAt}`];
+  for (const line of metadata) {
+    const row = sheet.addRow([line]);
+    sheet.mergeCells(row.number, 1, row.number, width);
+    row.getCell(1).alignment = { horizontal: "right" };
+    row.getCell(1).font = { name: "Arial", size: 11, color: { argb: "FF526777" } };
+  }
+  sheet.addRow([]);
+  for (const line of report.summary) {
+    const row = sheet.addRow([line]);
+    sheet.mergeCells(row.number, 1, row.number, width);
+    row.getCell(1).alignment = { horizontal: "right" };
+    row.getCell(1).font = { name: "Arial", size: 11, bold: true, color: { argb: "FF173F4C" } };
+  }
+  sheet.addRow([]);
+  const header = sheet.addRow(report.columns);
+  header.height = 25;
+  header.eachCell(cell => {
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDDEFEA" } };
+    cell.font = { name: "Arial", size: 11, bold: true, color: { argb: "FF164B49" } };
+    cell.alignment = { horizontal: "right", vertical: "middle" };
+  });
+  for (const values of report.rows) {
+    const row = sheet.addRow(values.map(value => value ?? ""));
+    row.eachCell(cell => {
+      cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
+      cell.font = { name: "Arial", size: 10 };
+      if (typeof cell.value === "number") cell.numFmt = "#,##0.00;[Red](#,##0.00)";
+    });
+    if (row.number % 2 === 0) row.eachCell(cell => {
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF6FAF9" } };
+    });
+  }
+  if (report.columns.length) sheet.autoFilter = { from: { row: header.number, column: 1 },
+    to: { row: header.number + Math.max(report.rows.length, 1), column: report.columns.length } };
+  sheet.views = [{ state: "frozen", ySplit: header.number, rightToLeft: true }];
+  report.columns.forEach((column, index) => { sheet.getColumn(index + 1).width =
+    Math.max(17, Math.min(42, column.length + (index === 0 ? 14 : 8))); });
+  for (const note of report.notes || []) {
+    const row = sheet.addRow([note]);
+    sheet.mergeCells(row.number, 1, row.number, width);
+    row.getCell(1).font = { name: "Arial", italic: true, color: { argb: "FF8C4E16" } };
+  }
+  return workbook;
+}
+
+export async function createReportFiles(report: ReportExport) {
+  if (!report.columns.length || report.rows.some(row => row.length !== report.columns.length))
+    throw new Error("بنية التقرير لا تسمح بإنشاء الملفات.");
+  const [pdf, workbook] = await Promise.all([renderToBuffer(<PdfReport report={report} />),
+    Promise.resolve(excelReport(report))]);
+  const excel = Buffer.from(await workbook.xlsx.writeBuffer());
+  if (!pdf.length || !excel.length) throw new Error("تعذر إنشاء ملفات التقرير.");
+  const base = reportFileBase(report);
+  return { pdf: { fileName: `${base}.pdf`, mimeType: "application/pdf", bytes: pdf },
+    excel: { fileName: `${base}.xlsx`,
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes: excel } };
+}

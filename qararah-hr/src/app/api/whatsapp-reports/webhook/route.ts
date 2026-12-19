@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
+import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppReport, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isNumericReportCommand, resolveReportCommand } from "@/lib/whatsapp-report-policy";
 
 export const maxDuration = 300;
@@ -31,11 +31,13 @@ export async function POST(request: Request) {
       message_id: message.id, sender: sender || "invalid", command_text: phrase.slice(0, 500), status: "received",
     }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
     if (logError || !logged || logged.status !== "received") continue;
+    let sendingReport = false;
     try {
       const result = await evaluateReportRequest(sender, phrase);
       let sendStatus = "not_sent";
       if (result.status === "success") {
-        await sendWhatsAppText(sender, result.text);
+        sendingReport = "document" in result;
+        await sendWhatsAppReport(sender, result.text, "document" in result ? result.document : undefined);
         sendStatus = "sent";
       }
       await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey,
@@ -49,7 +51,9 @@ export async function POST(request: Request) {
       const command = resolveReportCommand(user, phrase, commands || []);
       if (canRunCommand(user, command || null)) {
         try {
-          await sendWhatsAppText(sender, "التقرير غير متاح حاليًا لأن بيانات الفرع المطلوبة غير متوفرة أو تعذر الاتصال بالمصدر. حاول لاحقًا.");
+          await sendWhatsAppText(sender, sendingReport ?
+            "تعذر إكمال إرسال ملفات التقرير. حاول لاحقًا أو تواصل مع الإدارة." :
+            "التقرير غير متاح حاليًا لأن بيانات الفرع المطلوبة غير متوفرة أو تعذر الاتصال بالمصدر. حاول لاحقًا.");
           sendStatus = "sent";
         } catch { /* Keep the original error in the audit log. */ }
       }

@@ -1,0 +1,21 @@
+export type ReportCell = string | number | null;
+export type ReportExport = {
+  key: string;
+  branchId: string;
+  title: string;
+  branch: string;
+  period: string;
+  source: string;
+  updatedAt: string;
+  summary: string[];
+  columns: string[];
+  rows: ReportCell[][];
+  notes?: string[];
+};
+
+export function reportFileBase(report: ReportExport) {
+  const branch = report.branchId.replace(/[^a-z0-9_]/g, "");
+  const key = report.key.replace(/[^a-z0-9_]/g, "");
+  const date = /^\d{4}-\d{2}-\d{2}/.exec(report.updatedAt)?.[0] || "report";
+  return `qararah-${key}-${branch}-${date}`;
+}

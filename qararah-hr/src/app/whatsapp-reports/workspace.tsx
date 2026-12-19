@@ -68,7 +68,7 @@ export default function WhatsAppReportsWorkspace() {
       if (!response.ok) throw new Error(result.error);
       if (typeof result.text === "string") setPreview(result.text);
       if (input.action === "preview") setTestResult("✓ وصل الطلب · ✓ استُخرج التقرير · معاينة فقط، لم يُرسل الرد");
-      if (input.action === "send_test") setTestResult("✓ استُخرج التقرير · ✓ قُبل الإرسال من واتساب؛ تحقق من وصول الرسالة على الهاتف");
+      if (input.action === "send_test") setTestResult("✓ استُخرج التقرير · ✓ قُبل إرسال الملخص وملفي PDF وExcel؛ تحقق من وصولها على الهاتف");
       if (input.action === "connection_test") setConnectionStatus(`متصل بـMeta · ${result.phone || "رقم غير معروض"}`);
       await load();
     } catch (e) {
@@ -76,6 +76,26 @@ export default function WhatsAppReportsWorkspace() {
       if (input.action === "preview" || input.action === "send_test") setTestResult("وصل الطلب · لم تكتمل العملية");
       setError(e instanceof Error ? e.message : "تعذر تنفيذ الطلب.");
     }
+    finally { setBusy(false); }
+  }
+  async function download(format: "pdf" | "excel") {
+    setBusy(true); setError("");
+    try {
+      const response = await fetch("/api/whatsapp-reports/admin", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "download_file", phone: testPhone, phrase, format }) });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || "تعذر إنشاء الملف.");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = format === "pdf" ? "qararah-report.pdf" : "qararah-report.xlsx";
+      document.body.appendChild(link); link.click(); link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنزيل الملف."); }
     finally { setBusy(false); }
   }
   return <main className="page-content" dir="rtl" style={{ maxWidth: 1100, margin: "auto" }}>
@@ -141,6 +161,8 @@ export default function WhatsAppReportsWorkspace() {
       </select>
       <input aria-label="الأمر" placeholder="أو اكتب رقم الأمر، مثل 6 السبعة أو 7" value={phrase} onChange={e => setPhrase(e.target.value)} />
       <button disabled={busy || !testPhone || !phrase.trim()} onClick={() => void act({ action: "preview", phone: testPhone, phrase })}>معاينة التقرير الحقيقي</button>
+      <button disabled={busy || !testPhone || !phrase.trim()} onClick={() => void download("pdf")}>تنزيل PDF للمعاينة</button>
+      <button disabled={busy || !testPhone || !phrase.trim()} onClick={() => void download("excel")}>تنزيل Excel للمعاينة</button>
       <button disabled={busy || !testPhone || !phrase.trim() || !data?.settings?.enabled || (data?.settings?.provider === "qr" ? qr?.status !== "connected" : !data?.configured)} onClick={() => void act({ action: "send_test", phone: testPhone, phrase })}>إرسال تجربة إلى الرقم المحدد</button>
       {!data?.settings?.enabled && <p>البوت متوقف حاليًا؛ المعاينة متاحة، والإرسال يحتاج تشغيل البوت.</p>}
       {testResult && <p role="status">{testResult}</p>}

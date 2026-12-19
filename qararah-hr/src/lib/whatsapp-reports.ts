@@ -11,6 +11,7 @@ import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
 import { reportBranches, canRunCommand, helpMenu, isHelpCommand, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
 import { dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
+import type { ReportExport, ReportCell } from "@/lib/whatsapp-report-export";
 
 export { normalizePhone, normalizeCommand } from "@/lib/whatsapp-report-policy";
 
@@ -44,9 +45,13 @@ export async function buildSalesTodayReport(branch: string) {
   assertErpAccess();
   const today = tripoliDate();
   const sales = await salesPeriod(branch, today, today);
+  const document: ReportExport = { key: "sales_today", branchId: branch, title: "مبيعات اليوم",
+    branch: sales.data.branchName, period: today, source: sales.source, updatedAt: sales.savedAt,
+    summary: [`إجمالي المبيعات: ${money(sales.total)} بعملة الشركة`],
+    columns: ["البيان", "القيمة بعملة الشركة"], rows: [["إجمالي المبيعات", sales.total]] };
   return { text: [`🛒 مبيعات اليوم — ${sales.data.branchName}`, `التاريخ: ${today}`,
     `الإجمالي: ${money(sales.total)} بعملة الشركة`, `المصدر: ${sales.source} · آخر تحديث: ${sales.savedAt}`].join("\n"),
-    source: sales.source };
+    source: sales.source, document };
 }
 
 export async function buildSalesMonthReport(branch: string) {
@@ -57,16 +62,26 @@ export async function buildSalesMonthReport(branch: string) {
   const previousDates = previousMonthToDate(today);
   const lines = [`📈 مبيعات الشهر — ${current.data.branchName}`, `الفترة: ${from} إلى ${today}`,
     `الإجمالي: ${money(current.total)} بعملة الشركة`, `المصدر: ${current.source} · آخر تحديث: ${current.savedAt}`];
+  const document: ReportExport = { key: "sales_month", branchId: branch, title: "مبيعات الشهر ومقارنتها",
+    branch: current.data.branchName, period: `${from} — ${today}`, source: current.source,
+    updatedAt: current.savedAt, summary: [`مبيعات الفترة الحالية: ${money(current.total)} بعملة الشركة`],
+    columns: ["الفترة", "من", "إلى", "المبيعات بعملة الشركة", "المصدر"],
+    rows: [["الشهر الحالي", from, today, current.total, current.source]] };
   try {
     const previous = await salesPeriod(branch, previousDates.from, previousDates.to);
     lines.push(`الشهر السابق حتى اليوم المناظر (${previousDates.from} إلى ${previousDates.to}): ${money(previous.total)}`);
     lines.push(previous.total ? `التغير: ${money((current.total - previous.total) / Math.abs(previous.total) * 100)}٪` :
       "التغير: لا توجد قيمة أساس لحساب النسبة.");
     lines.push(`مصدر المقارنة: ${previous.source} · آخر تحديث: ${previous.savedAt}`);
-    return { text: lines.join("\n"), source: [...new Set([current.source, previous.source])].join(" + ") };
+    document.rows.push(["الشهر السابق حتى اليوم المناظر", previousDates.from, previousDates.to, previous.total, previous.source]);
+    document.summary.push(previous.total ? `التغير: ${money((current.total - previous.total) / Math.abs(previous.total) * 100)}٪` :
+      "لا توجد قيمة أساس لحساب نسبة التغير.");
+    document.source = [...new Set([current.source, previous.source])].join(" + ");
+    return { text: lines.join("\n"), source: document.source, document };
   } catch {
     lines.push("مقارنة الشهر السابق غير متاحة لعدم اكتمال بيانات نفس الفترة.");
-    return { text: lines.join("\n"), source: current.source };
+    document.notes = ["مقارنة الشهر السابق غير متاحة لعدم اكتمال بيانات نفس الفترة."];
+    return { text: lines.join("\n"), source: current.source, document };
   }
 }
 
@@ -97,7 +112,14 @@ export async function buildStagnantStockReport(branch: string) {
   if (!count) lines.push("لا توجد أصناف يمكن تأكيد ركودها بهذه البيانات.");
   const source = input.source.kind === "drive" ? "Google Drive" : "ERPNext";
   lines.push(`المصدر: ${source} · آخر تحديث: ${input.source.fetchedAt}`);
-  return { text: lines.join("\n"), source };
+  const rows: ReportCell[][] = [...groups.values()].flatMap(items => items.map(item =>
+    [item.name, item.code, item.qty, item.unit, item.availableSince]));
+  const document: ReportExport = { key: "stagnant_stock", branchId: branch,
+    title: "الأصناف دون بيع خلال ستة أشهر", branch: input.name, period: `${from} — ${today}`,
+    source, updatedAt: input.source.fetchedAt, summary: [`الأصناف المؤكدة ذات رصيد متوفر: ${count}`],
+    columns: ["الصنف", "الرمز", "الكمية المتوفرة", "الوحدة", "متوفر منذ"], rows,
+    notes: ["الترتيب من الأكبر إلى الأقل داخل كل وحدة قياس. استُبعدت الأصناف حديثة التوفر والبيانات غير المؤكدة."] };
+  return { text: lines.join("\n"), source, document };
 }
 
 export async function buildBranchComparisonReport() {
@@ -109,15 +131,24 @@ export async function buildBranchComparisonReport() {
   const lines = [`📊 مقارنة مبيعات الفروع`, `الفترة نفسها لكل الفروع: ${from} إلى ${today}`];
   const sources = new Set<string>();
   const unavailable: string[] = [];
+  const rows: ReportCell[][] = [];
   results.forEach((result, index) => {
     if (result.status === "rejected") { unavailable.push(branches[index].name); return; }
     sources.add(result.value.source);
+    rows.push([branches[index].name, result.value.total, result.value.source, result.value.savedAt]);
     lines.push(`• ${branches[index].name}: ${money(result.value.total)} بعملة الشركة · ${result.value.source} (${result.value.savedAt})`);
   });
   if (!sources.size) throw new Error("لم تتوفر بيانات مبيعات أي فرع للمقارنة.");
   if (unavailable.length) lines.push(`مقارنة جزئية؛ بيانات غير متاحة: ${unavailable.join("، ")}`);
   lines.push("كل مبلغ بعملة شركته؛ لا يُجمع أو يُرتّب عبر العملات المختلفة.");
-  return { text: lines.join("\n"), source: [...sources].join(" + ") };
+  const source = [...sources].join(" + ");
+  const document: ReportExport = { key: "branch_comparison", branchId: "holding",
+    title: "مقارنة مبيعات الفروع", branch: "الإدارة العامة", period: `${from} — ${today}`,
+    source, updatedAt: new Date().toISOString(), summary: [`الفروع المتاحة: ${rows.length} من ${branches.length}`],
+    columns: ["الفرع", "المبيعات بعملة الشركة", "المصدر", "آخر تحديث"], rows,
+    notes: ["كل مبلغ بعملة شركته؛ لا يُجمع أو يُرتّب عبر العملات المختلفة.",
+      ...(unavailable.length ? [`بيانات غير متاحة: ${unavailable.join("، ")}`] : [])] };
+  return { text: lines.join("\n"), source, document };
 }
 
 export async function buildStockReport(branch: string) {
@@ -139,7 +170,17 @@ export async function buildStockReport(branch: string) {
     for (const row of top) lines.push(`• ${String(row.item_name || row.item_code)}: ${money(Number(row.bal_qty ?? row.actual_qty))} ${String(row.stock_uom || "")}${valued.length === rows.length ? ` · ${money(stockValue(row)!)}` : ""}`);
   }
   lines.push(`المصدر: ${stock.source} · آخر تحديث: ${stock.savedAt}`);
-  return { text: lines.join("\n"), source: stock.source };
+  const sorted = [...rows].sort((a, b) => (stockValue(b) || 0) - (stockValue(a) || 0));
+  const document: ReportExport = { key: "stock", branchId: branch, title: "رصيد المخزون",
+    branch: stock.data.branch, period: `حتى ${to}`, source: stock.source, updatedAt: stock.savedAt,
+    summary: [`أصناف برصيد موجب: ${items.size}`, `المخازن: ${warehouses.size}`,
+      ...(valued.length === rows.length && rows.length ?
+        [`قيمة الأرصدة الموجبة: ${money(valued.reduce((sum, row) => sum + stockValue(row)!, 0))} بعملة الشركة`] : [])],
+    columns: ["الصنف", "الرمز", "المخزن", "الكمية", "الوحدة", "القيمة بعملة الشركة"],
+    rows: sorted.map(row => [String(row.item_name || row.item_code), String(row.item_code),
+      String(row.warehouse || ""), Number(row.bal_qty ?? row.actual_qty), String(row.stock_uom || ""), stockValue(row)]),
+    notes: ["القيم تشمل الأرصدة الموجبة فقط؛ تفاصيل المخزون الكامل متاحة داخل HR."] };
+  return { text: lines.join("\n"), source: stock.source, document };
 }
 
 export async function buildReceivablesReport(branch: string) {
@@ -155,7 +196,15 @@ export async function buildReceivablesReport(branch: string) {
     group.top.forEach((row, index) => lines.push(`${index + 1}. ${row.name} — ${money(row.balance)} ${currency}`));
   }
   lines.push(`\nالمصدر: ${debts.source} · آخر تحديث: ${debts.savedAt}`);
-  return { text: lines.join("\n"), source: debts.source };
+  const document: ReportExport = { key: "receivables", branchId: branch,
+    title: "مديونية العملاء", branch: debts.data.branch, period: `حتى ${to}`,
+    source: debts.source, updatedAt: debts.savedAt,
+    summary: [...byCurrency].map(([currency, group]) => `${currency}: ${money(group.total)} · ${group.count} مدين`),
+    columns: ["العميل", "رمز العميل", "الرصيد", "العملة", "آخر سداد"],
+    rows: [...byCurrency].flatMap(([, group]) => group.top.map(row =>
+      [row.name, row.customerCode, row.balance, row.currency, row.lastPayment])),
+    notes: ["يضم الجدول أعلى 20 مدينًا لكل عملة؛ لا تُجمع العملات في إجمالي واحد."] };
+  return { text: lines.join("\n"), source: debts.source, document };
 }
 
 export async function buildBranchManagerReport(branch: string) {
@@ -169,6 +218,7 @@ export async function buildBranchManagerReport(branch: string) {
   const sources = [sales.source];
   const freshness = [`المبيعات: ${sales.source} (${sales.savedAt})`];
   const unavailable: string[] = [];
+  const reportRows: ReportCell[][] = [["المبيعات", total, "عملة الشركة", sales.source, sales.savedAt]];
   const sections = await Promise.allSettled([
     withFallback(() => fetchDebts(branch, to), () => debtsFromDrive(branch, to)),
     withFallback(() => fetchPayables(branch, to), () => payablesFromDrive(branch, to)),
@@ -177,7 +227,10 @@ export async function buildBranchManagerReport(branch: string) {
   if (debts.status === "fulfilled") {
     const sums = new Map<string, number>();
     for (const row of debts.value.data.rows) sums.set(row.currency, (sums.get(row.currency) || 0) + row.balance);
-    for (const [currency, amount] of sums) lines.push(`الذمم المدينة: ${money(amount)} ${currency}`);
+    for (const [currency, amount] of sums) {
+      lines.push(`الذمم المدينة: ${money(amount)} ${currency}`);
+      reportRows.push(["الذمم المدينة", amount, currency, debts.value.source, debts.value.savedAt]);
+    }
     if (!sums.size) lines.push("الذمم المدينة: لا توجد أرصدة ظاهرة");
     freshness.push(`الذمم المدينة: ${debts.value.source} (${debts.value.savedAt})`);
     sources.push(debts.value.source);
@@ -187,7 +240,10 @@ export async function buildBranchManagerReport(branch: string) {
     const sums = new Map<string, number>();
     for (const row of payables.value.data.rows) if (row.balance > 0)
       sums.set(row.currency, (sums.get(row.currency) || 0) + row.balance);
-    for (const [currency, amount] of sums) lines.push(`الذمم الدائنة: ${money(amount)} ${currency}`);
+    for (const [currency, amount] of sums) {
+      lines.push(`الذمم الدائنة: ${money(amount)} ${currency}`);
+      reportRows.push(["الذمم الدائنة", amount, currency, payables.value.source, payables.value.savedAt]);
+    }
     if (!sums.size) lines.push("الذمم الدائنة: لا توجد أرصدة ظاهرة");
     freshness.push(`الذمم الدائنة: ${payables.value.source} (${payables.value.savedAt})`);
     sources.push(payables.value.source);
@@ -195,7 +251,13 @@ export async function buildBranchManagerReport(branch: string) {
   if (unavailable.length) lines.push(`غير متاح حاليًا: ${unavailable.join("، ")}`);
   lines.push("", `مصدر البيانات وآخر تحديث:\n${freshness.join("\n")}`,
     "ملخص نصي؛ التفاصيل الكاملة في تقرير المدير داخل HR.");
-  return { text: lines.join("\n"), source: [...new Set(sources)].join(" + ") };
+  const source = [...new Set(sources)].join(" + ");
+  const document: ReportExport = { key: "branch_manager", branchId: branch,
+    title: "تقرير مدير الفرع", branch: sales.data.branchName, period: `${from} — ${to}`,
+    source, updatedAt: new Date().toISOString(), summary: [`المبيعات: ${money(total)} بعملة الشركة`],
+    columns: ["المؤشر", "القيمة", "العملة", "المصدر", "آخر تحديث"], rows: reportRows,
+    notes: unavailable.length ? [`بيانات غير متاحة: ${unavailable.join("، ")}`] : [] };
+  return { text: lines.join("\n"), source, document };
 }
 
 export async function evaluateReportRequest(sender: string, phrase: string) {
@@ -226,7 +288,7 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     command.report_key === "branch_comparison" ? await buildBranchComparisonReport() : null;
   if (!result) throw new Error("نوع التقرير غير مدعوم.");
   return { status: "success" as const, userName: user.name, reportKey: command.report_key,
-    branch: command.branch_id, source: result.source, text: result.text };
+    branch: command.branch_id, source: result.source, text: result.text, document: result.document };
 }
 
 export async function sendWhatsAppText(to: string, body: string) {
@@ -239,4 +301,32 @@ export async function sendWhatsAppText(to: string, body: string) {
     cache: "no-store", signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) throw new Error(`تعذر إرسال واتساب (HTTP ${response.status}).`);
+}
+
+export async function sendWhatsAppReport(to: string, body: string, report?: ReportExport) {
+  const files = report ? await import("@/lib/whatsapp-report-files").then(module => module.createReportFiles(report)) : null;
+  await sendWhatsAppText(to, body);
+  if (!files) return;
+  const token = process.env.WHATSAPP_CLOUD_TOKEN;
+  const id = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  if (!token || !id) throw new Error("بيانات WhatsApp Cloud API غير مكتملة.");
+  for (const file of [files.pdf, files.excel]) {
+    const form = new FormData();
+    form.set("messaging_product", "whatsapp");
+    form.set("file", new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }), file.fileName);
+    const uploaded = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(id)}/media`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form,
+      cache: "no-store", signal: AbortSignal.timeout(30000),
+    });
+    const media = await uploaded.json().catch(() => null);
+    if (!uploaded.ok || typeof media?.id !== "string")
+      throw new Error(`تعذر رفع ملف التقرير إلى واتساب (HTTP ${uploaded.status}).`);
+    const sent = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(id)}/messages`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", to: to.replace(/^\+/, ""), type: "document",
+        document: { id: media.id, filename: file.fileName } }),
+      cache: "no-store", signal: AbortSignal.timeout(30000),
+    });
+    if (!sent.ok) throw new Error(`تعذر إرسال ملف التقرير عبر واتساب (HTTP ${sent.status}).`);
+  }
 }

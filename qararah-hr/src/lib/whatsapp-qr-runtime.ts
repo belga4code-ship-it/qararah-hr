@@ -6,6 +6,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isNumericReportCommand, resolveReportCommand } from "@/lib/whatsapp-report-policy";
 import { clearQrAuthState, readQrAuthState } from "@/lib/whatsapp-qr-auth";
+import { createReportFiles } from "@/lib/whatsapp-report-files";
+import type { ReportExport } from "@/lib/whatsapp-report-export";
 
 type QrRuntime = { socket: WASocket | null; status: "disconnected" | "connecting" | "qr" | "connected";
   qrImage: string | null; lastConnectedAt: string | null; error: string | null; starting: Promise<void> | null };
@@ -22,6 +24,23 @@ export async function sendQrText(phone: string, body: string) {
   const normalized = normalizePhone(phone);
   if (!normalized) throw new Error("رقم المستلم غير صالح.");
   await runtime.socket.sendMessage(`${normalized.slice(1)}@s.whatsapp.net`, { text: body });
+}
+
+async function sendQrReportToJid(socket: WASocket, jid: string, text: string, report?: ReportExport) {
+  const files = report ? await createReportFiles(report) : null;
+  await socket.sendMessage(jid, { text });
+  if (!files) return;
+  await socket.sendMessage(jid, { document: files.pdf.bytes, mimetype: files.pdf.mimeType,
+    fileName: files.pdf.fileName });
+  await socket.sendMessage(jid, { document: files.excel.bytes, mimetype: files.excel.mimeType,
+    fileName: files.excel.fileName });
+}
+
+export async function sendQrReport(phone: string, text: string, report?: ReportExport) {
+  if (!runtime.socket || runtime.status !== "connected") throw new Error("اتصال QR غير متاح لإرسال التقرير.");
+  const normalized = normalizePhone(phone);
+  if (!normalized) throw new Error("رقم المستلم غير صالح.");
+  await sendQrReportToJid(runtime.socket, `${normalized.slice(1)}@s.whatsapp.net`, text, report);
 }
 
 async function senderJid(socket: WASocket, message: WAMessage) {
@@ -47,11 +66,14 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",
   }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
   if (logError || !logged || logged.status !== "received") return;
+  let sendStarted = false;
   try {
     const result = await evaluateReportRequest(found.phone, phrase);
     let sendStatus = "not_sent";
     if (result.status === "success") {
-      await socket.sendMessage(found.jid, { text: result.text });
+      sendStarted = "document" in result;
+      await sendQrReportToJid(socket, found.jid, result.text,
+        "document" in result ? result.document : undefined);
       sendStatus = "sent";
     }
     await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey,
@@ -65,7 +87,9 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
     const command = resolveReportCommand(user, phrase, commands || []);
     if (canRunCommand(user, command || null)) {
       try {
-        await socket.sendMessage(found.jid, { text: "التقرير غير متاح حاليًا لأن بيانات الفرع المطلوبة غير متوفرة. حاول لاحقًا." });
+        await socket.sendMessage(found.jid, { text: sendStarted ?
+          "تعذر إكمال إرسال ملفات التقرير. حاول لاحقًا أو تواصل مع الإدارة." :
+          "التقرير غير متاح حاليًا لأن بيانات الفرع المطلوبة غير متوفرة. حاول لاحقًا." });
         sendStatus = "sent";
       } catch { /* Keep failure in the audit log. */ }
     }

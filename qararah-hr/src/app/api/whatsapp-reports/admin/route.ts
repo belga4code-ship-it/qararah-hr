@@ -1,6 +1,6 @@
 import { qararahReportUser } from "@/lib/qararah-report-access";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { evaluateReportRequest, normalizePhone, sendWhatsAppText } from "@/lib/whatsapp-reports";
+import { evaluateReportRequest, normalizePhone, sendWhatsAppReport } from "@/lib/whatsapp-reports";
 import { reportTypes } from "@/lib/whatsapp-report-policy";
 
 async function authorized() { return Boolean(await qararahReportUser()); }
@@ -119,6 +119,26 @@ export async function POST(request: Request) {
       report_key: reportKey, enabled: input.enabled !== false, format: "text" }, { onConflict: "phrase" });
     return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
   }
+  if (input.action === "download_file") {
+    const sender = normalizePhone(String(input.phone || ""));
+    const format = String(input.format || "");
+    if (!sender || !["pdf", "excel"].includes(format))
+      return Response.json({ error: "طلب الملف غير صالح." }, { status: 400 });
+    try {
+      const result = await evaluateReportRequest(sender, String(input.phrase || ""));
+      if (result.status !== "success" || !("document" in result) || !result.document)
+        return Response.json({ error: "التقرير غير متاح لهذا الرقم أو الأمر." }, { status: 403 });
+      const { createReportFiles } = await import("@/lib/whatsapp-report-files");
+      const files = await createReportFiles(result.document);
+      const file = format === "pdf" ? files.pdf : files.excel;
+      return new Response(new Uint8Array(file.bytes), { headers: {
+        "Content-Type": file.mimeType, "Content-Disposition": `attachment; filename="${file.fileName}"`,
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+      } });
+    } catch (error) {
+      return Response.json({ error: error instanceof Error ? error.message : "تعذر إنشاء الملف." }, { status: 502 });
+    }
+  }
   if (input.action === "preview" || input.action === "send_test") {
     const sender = normalizePhone(String(input.phone || ""));
     if (!sender) return Response.json({ error: "رقم غير صالح." }, { status: 400 });
@@ -130,9 +150,10 @@ export async function POST(request: Request) {
         const { data: settings } = await db.from("whatsapp_report_settings").select("provider,enabled").eq("id", true).single();
         if (!settings?.enabled) return Response.json({ error: "البوت متوقف؛ شغّله قبل إرسال رسالة اختبار." }, { status: 409 });
         if (settings?.provider === "qr") {
-          const { sendQrText } = await import("@/lib/whatsapp-qr-runtime");
-          await sendQrText(sender, result.text);
-        } else await sendWhatsAppText(sender, result.text);
+          const { sendQrReport } = await import("@/lib/whatsapp-qr-runtime");
+          await sendQrReport(sender, result.text, "document" in result ? result.document : undefined);
+        } else await sendWhatsAppReport(sender, result.text,
+          "document" in result ? result.document : undefined);
         await db.from("whatsapp_report_logs").insert({ sender, user_name: result.userName,
           command_text: String(input.phrase || "").slice(0, 500), report_key: result.reportKey,
           branch_id: result.branch, source: result.source, status: "success", send_status: "sent" });
