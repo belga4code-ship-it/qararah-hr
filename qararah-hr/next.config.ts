@@ -16,6 +16,7 @@ function getBuildCommit() {
 
 const nextConfig: NextConfig = {
   env: { QARARAH_BUILD_COMMIT: getBuildCommit() },
+  serverExternalPackages: ["@whiskeysockets/baileys"],
   /* config options here */
   experimental: {
     agentUpgrade: "security",

@@ -11,6 +11,7 @@ import { canViewQararahReports } from "@/lib/qararah-report-access";
 const catalogAdminUrl = "https://qararah-catalog.onrender.com/catalog-admin?utm_source=chatgpt.com";
 
 const navigation = [
+  { label: "قرارة للتقارير الإدارية", href: "/whatsapp-reports", icon: "▣", breadcrumb: "قرارة للتقارير الإدارية" },
   { label: "مزامنة الفروع", href: "/qararah365/sync", icon: "↻", breadcrumb: "مزامنة الفروع" },
   { label: "تقرير المدير", href: "/qararah365/management", icon: "▤", breadcrumb: "تقرير المدير" },
   { label: "تحليل الربحية", href: "/qararah365/profit", icon: "◈", breadcrumb: "تحليل الربحية" },
@@ -68,6 +69,7 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
   const isQararahReportViewer = email.toLowerCase() === "belga@qararah.test" && await canViewQararahReports();
   const isBasicEmployee = hasRole("employee") && !hasRole("admin", "hr", "branch_manager", "accountant", "auditor", "yard_supervisor");
   const canSee = (href: string) => {
+    if (href === "/whatsapp-reports") return isQararahReportViewer;
     if (href === catalogAdminUrl) return true;
     if (href.startsWith("/qararah365")) return isQararahReportViewer;
     if (href === "/") return true;
