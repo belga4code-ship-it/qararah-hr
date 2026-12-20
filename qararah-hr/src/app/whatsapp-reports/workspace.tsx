@@ -135,7 +135,7 @@ export default function WhatsAppReportsWorkspace() {
   }
   const providerQr = data?.settings?.provider === "qr";
   const connected = providerQr ? qr?.status === "connected" : connectionStatus.startsWith("متصل");
-  const needsQr = providerQr && qr?.status !== "connected" && !data?.settings?.enabled;
+  const needsQr = providerQr && qr?.status !== "connected";
   const availableCommands = data?.commands.filter(command => command.enabled &&
     data.users.find(user => user.phone === testPhone)?.allowed_commands.includes(command.phrase)) || [];
   return <main className={styles.page} dir="rtl">
@@ -165,8 +165,8 @@ export default function WhatsAppReportsWorkspace() {
 
     {needsQr && <div className={styles.setupBanner} role="status">
       <span className={styles.setupNumber}>1</span>
-      <div><strong>اربط جهاز واتساب قبل تشغيل البوت</strong>
-        <p>اضغط «تشغيل البوت» أو «عرض رمز QR»، ثم من واتساب رقم البوت افتح الأجهزة المرتبطة وامسح الرمز. بعد ظهور «متصل» اضغط «تشغيل البوت» مرة ثانية.</p></div>
+      <div><strong>واتساب غير متصل — اربط جهازًا قبل استقبال التقارير</strong>
+        <p>اضغط «عرض رمز QR»، ثم من واتساب رقم البوت افتح الأجهزة المرتبطة وامسح الرمز. بعد ظهور «متصل» اضغط «تشغيل البوت».</p></div>
       <button type="button" className={styles.secondaryButton} disabled={busy || !data?.qrAllowed}
         onClick={() => void qrAction("start")}>عرض رمز QR</button>
     </div>}
