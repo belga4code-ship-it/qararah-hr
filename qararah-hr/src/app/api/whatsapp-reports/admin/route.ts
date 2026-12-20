@@ -89,6 +89,16 @@ export async function POST(request: Request) {
       allowed_commands: allowed }, { onConflict: "phone" });
     return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
   }
+  if (input.action === "user_status") {
+    const phone = normalizePhone(String(input.phone || ""));
+    if (!phone || typeof input.enabled !== "boolean")
+      return Response.json({ error: "بيانات المستخدم غير صالحة." }, { status: 400 });
+    const { data: user, error } = await db.from("whatsapp_report_users")
+      .update({ enabled: input.enabled }).eq("phone", phone).select("id").maybeSingle();
+    if (error) return Response.json({ error: error.message }, { status: 500 });
+    if (!user) return Response.json({ error: "المستخدم غير موجود." }, { status: 404 });
+    return Response.json({ ok: true });
+  }
   if (input.action === "permissions") {
     const phone = normalizePhone(String(input.phone || ""));
     const key = String(input.report_key || "");

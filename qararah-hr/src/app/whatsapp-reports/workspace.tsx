@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import { reportTypes } from "@/lib/whatsapp-report-policy";
+import styles from "./workspace.module.css";
 
 type Data = { settings: { enabled: boolean; phone_number: string | null; provider: "cloud" | "qr"; updated_at: string } | null;
   configured: boolean; qrAllowed: boolean; erpAccessMode: "read_only" | "elevated_pilot" | "blocked";
@@ -13,16 +14,29 @@ const branches = [{ id: "sabaa", label: "السبعة" }, { id: "enbaak", label:
   { id: "gr", label: "الحامية GR" }, { id: "tameer", label: "التعمير" },
   { id: "ain_zara", label: "عين زارا" }, { id: "wadi_al_rabee", label: "وادي الربيع" },
   { id: "holding", label: "قرارة القابضة" }];
+type Tab = "connection" | "users" | "commands" | "test" | "logs";
+const tabs: { id: Tab; label: string }[] = [
+  { id: "connection", label: "الاتصال" }, { id: "users", label: "المستخدمون والصلاحيات" },
+  { id: "commands", label: "الأوامر" }, { id: "test", label: "الاختبار" }, { id: "logs", label: "السجل" },
+];
+const dateLabel = (value: string | null | undefined) => value ?
+  new Intl.DateTimeFormat("ar-LY", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Tripoli" }).format(new Date(value)) : "—";
+const branchLabel = (id: string) => branches.find(item => item.id === id)?.label || id;
+const connectionLabel = (value: string | undefined) => ({ connected: "متصل", connecting: "جاري الاتصال",
+  qr: "بانتظار مسح QR", disconnected: "غير متصل" } as Record<string, string>)[value || ""] || "جارٍ الفحص";
 
 export default function WhatsAppReportsWorkspace() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<Tab>("connection");
+  const [notice, setNotice] = useState("");
   const [name, setName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [testPhone, setTestPhone] = useState("");
   const [selectedReports, setSelectedReports] = useState<string[]>(reportTypes.map(report => report.key));
   const [branch, setBranch] = useState("sabaa");
+  const [commandBranch, setCommandBranch] = useState("sabaa");
   const [phrase, setPhrase] = useState("");
   const [newCommand, setNewCommand] = useState("");
   const [newCommandReport, setNewCommandReport] = useState<string>("branch_manager");
@@ -49,18 +63,20 @@ export default function WhatsAppReportsWorkspace() {
     return () => { window.clearTimeout(timer); window.clearInterval(interval); };
   }, [data?.settings?.provider]);
   async function qrAction(action: "start" | "disconnect" | "logout") {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNotice("");
     try {
       const response = await fetch("/api/whatsapp-reports/qr", { method: "POST",
         headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       setQr(result); await load();
+      setNotice(action === "start" ? "بدأ ربط واتساب. امسح رمز QR إذا ظهر." :
+        action === "disconnect" ? "فُصل الاتصال." : "أُلغيت جلسة واتساب.");
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر ربط واتساب."); }
     finally { setBusy(false); }
   }
   async function act(input: Record<string, unknown>) {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNotice("");
     if (input.action === "preview" || input.action === "send_test") setTestResult("وصل طلب الاختبار · جاري استخراج التقرير...");
     try {
       const response = await fetch("/api/whatsapp-reports/admin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
@@ -70,6 +86,11 @@ export default function WhatsAppReportsWorkspace() {
       if (input.action === "preview") setTestResult("✓ وصل الطلب · ✓ استُخرج التقرير · معاينة فقط، لم يُرسل الرد");
       if (input.action === "send_test") setTestResult("✓ استُخرج التقرير · ✓ قُبل إرسال الملخص وملفي PDF وExcel؛ تحقق من وصولها على الهاتف");
       if (input.action === "connection_test") setConnectionStatus(`متصل بـMeta · ${result.phone || "رقم غير معروض"}`);
+      if (input.action === "settings") setNotice(input.enabled ? "البوت يعمل الآن." : "أُوقف البوت.");
+      if (input.action === "user") setNotice("حُفظ الرقم وصلاحياته.");
+      if (input.action === "user_status") setNotice(input.enabled ? "فُعّل رقم المستخدم." : "أُوقف رقم المستخدم.");
+      if (input.action === "permissions") setNotice("حُدّثت صلاحيات المستخدم.");
+      if (input.action === "command") setNotice("حُفظ الأمر الجديد.");
       await load();
     } catch (e) {
       if (input.action === "connection_test") setConnectionStatus("فشل الاتصال");
@@ -79,7 +100,7 @@ export default function WhatsAppReportsWorkspace() {
     finally { setBusy(false); }
   }
   async function download(format: "pdf" | "excel") {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNotice("");
     try {
       const response = await fetch("/api/whatsapp-reports/admin", { method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -95,82 +116,198 @@ export default function WhatsAppReportsWorkspace() {
       link.download = format === "pdf" ? "qararah-report.pdf" : "qararah-report.xlsx";
       document.body.appendChild(link); link.click(); link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(`نُزّل ملف ${format === "pdf" ? "PDF" : "Excel"} للمعاينة.`);
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنزيل الملف."); }
     finally { setBusy(false); }
   }
-  return <main className="page-content" dir="rtl" style={{ maxWidth: 1100, margin: "auto" }}>
-    <h1>قرارة للتقارير الإدارية</h1>
-    <p>أرسل «مساعدة» لعرض أوامرك. الأرقام 1–3 للتقارير الحالية، 4 لمبيعات اليوم، 5 لمبيعات الشهر، 6 للأصناف الراكدة، و7 لمقارنة الفروع للإدارة العامة. أضف اسم الفرع إذا كانت لديك صلاحية فروع متعددة، مثل «6 السبعة».</p>
-    {error && <p role="alert" style={{ color: "#a32b20" }}>{error}</p>}
-    <section className="card" style={{ padding: 20, marginBottom: 18 }}><h2>إعدادات الاتصال</h2>
-      <p>طريقة الربط: {data?.settings?.provider === "qr" ? "QR تجريبي غير رسمي" : "WhatsApp Business Cloud API الرسمي"}.</p>
-      <p>حالة البوت: {data?.settings?.enabled ? "مفعّل" : "متوقف"} · حالة الاتصال: {data?.settings?.provider === "qr" ? (qr?.status || "غير متصل") : connectionStatus}</p>
-      <p>رقم البوت المطلوب ربطه: {data?.settings?.phone_number || "غير محدد"} · آخر تغيير: {data?.settings?.updated_at || "—"}</p>
-      {data?.erpAccessMode === "elevated_pilot" && <p role="alert">تنبيه: تجربة محدودة تستخدم مفتاح ERP ذي صلاحيات واسعة. لا تمنح البوت أوامر تعديل.</p>}
-      {data?.settings?.provider === "cloud" && <p>رابط Webhook: <code>/api/whatsapp-reports/webhook</code>. يتم التحقق من توقيع Meta قبل استقبال الطلبات.</p>}
-      <button disabled={busy || (data?.settings?.provider === "qr" ? qr?.status !== "connected" : !data?.configured)} onClick={() => void act({ action: "settings", enabled: !data?.settings?.enabled })}>
-        {data?.settings?.enabled ? "إيقاف البوت" : "تشغيل البوت"}</button>
-      {data?.settings?.provider === "cloud" && <button disabled={busy || !data?.configured} onClick={() => void act({ action: "connection_test" })}>فحص الاتصال بـMeta</button>}
-      <div><button disabled={busy || !data?.qrAllowed} onClick={() => void qrAction("start")}>ربط واتساب عبر QR</button>
-        <button disabled={busy || qr?.status === "disconnected"} onClick={() => void qrAction("disconnect")}>فصل الاتصال</button>
-        <button disabled={busy || qr?.status === "disconnected"} onClick={() => void qrAction("logout")}>تسجيل خروج وإلغاء الجلسة</button></div>
-      {!data?.qrAllowed && <p>يلزم ضبط مفتاح تشفير الجلسة وتفعيل خيار QR على الخادم أولًا.</p>}
-      {qr?.qrImage && <div><p>امسح هذا الرمز من واتساب رقم البوت ← الأجهزة المرتبطة:</p>
-        <Image src={qr.qrImage} alt="رمز ربط واتساب التجريبي" width={300} height={300} unoptimized /></div>}
-      {qr?.lastConnectedAt && <p>آخر اتصال ناجح: {qr.lastConnectedAt}</p>}
-      {qr?.error && <p role="alert">خطأ الاتصال: {qr.error}</p>}
-      <p>ربط QR غير رسمي؛ قد تنقطع الجلسة أو يقيّد واتساب الرقم. استخدم رقم التجربة فقط.</p>
-    </section>
-    <section className="card" style={{ padding: 20, marginBottom: 18 }}><h2>المستخدمون والصلاحيات</h2>
-      <form onSubmit={e => { e.preventDefault(); void act({ action: "user", name, phone: newPhone, branch_id: branch, report_keys: selectedReports }); }}
-        style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <input aria-label="الاسم" placeholder="الاسم" value={name} onChange={e => setName(e.target.value)} required />
-        <input aria-label="رقم الهاتف" placeholder="+218..." value={newPhone} onChange={e => setNewPhone(e.target.value)} required dir="ltr" />
-        <select aria-label="الفرع" value={branch} onChange={e => setBranch(e.target.value)}>{branches.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</select>
-        {reportTypes.map(report => <label key={report.key}><input type="checkbox" checked={selectedReports.includes(report.key)}
-          onChange={e => setSelectedReports(current => e.target.checked ? [...current, report.key] : current.filter(key => key !== report.key))} />{report.label}</label>)}
-        <button disabled={busy}>حفظ الرقم المصرح له</button>
-      </form>
-      <ul>{data?.users.map(u => <li key={u.id}>{u.name} · {u.phone} · {branches.find(b => b.id === u.branch_id)?.label} · {u.enabled ? "مفعّل" : "متوقف"}
-        <div>{reportTypes.map(report => <label key={report.key} style={{ marginInlineEnd: 14 }}>
-          <input type="checkbox" disabled={busy} checked={data.commands.some(command => command.report_key === report.key &&
-            (u.branch_id === "holding" || u.branch_id === command.branch_id) && u.allowed_commands.includes(command.phrase))}
-            onChange={e => void act({ action: "permissions", phone: u.phone, report_key: report.key, enabled: e.target.checked })} />
-          {report.label}</label>)}</div></li>)}</ul>
-    </section>
-    <section className="card" style={{ padding: 20, marginBottom: 18 }}><h2>الأوامر والتقارير</h2>
-      <p>«مساعدة» تعرض للمستخدم المصرح له الأوامر المتاحة له فقط.</p>
-      <details><summary>عرض جميع الأوامر المسجلة ({data?.commands.length || 0})</summary>
-        {data?.commands.map(c => <p key={c.phrase}>{c.phrase} ← {reportTypes.find(report => report.key === c.report_key)?.label || c.report_key} ({branches.find(b => b.id === c.branch_id)?.label}) · {c.format} · {c.enabled ? "مفعّل" : "متوقف"}</p>)}
-      </details>
-      <form onSubmit={e => { e.preventDefault(); void act({ action: "command", phrase: newCommand, branch_id: branch, report_key: newCommandReport }); }}>
-        <input aria-label="أمر جديد" placeholder="أمر نصي جديد" value={newCommand} onChange={e => setNewCommand(e.target.value)} required />
-        <select aria-label="نوع التقرير للأمر" value={newCommandReport} onChange={e => setNewCommandReport(e.target.value)}>{reportTypes.map(report => <option key={report.key} value={report.key}>{report.label}</option>)}</select>
-        <button disabled={busy}>إضافة أمر لتقرير الفرع المحدد أعلاه</button>
-      </form>
-    </section>
-    <section className="card" style={{ padding: 20, marginBottom: 18 }}><h2>صفحة الاختبار</h2>
-      <select aria-label="المستخدم المصرح له للاختبار" value={testPhone} onChange={e => setTestPhone(e.target.value)}>
-        <option value="">اختر مستخدمًا مصرحًا له</option>{data?.users.filter(user => user.enabled).map(user =>
-          <option key={user.id} value={user.phone}>{user.name} · {user.phone}</option>)}</select>
-      <select aria-label="اختر أمرًا جاهزًا" value={data?.commands.some(command => command.phrase === phrase) ? phrase : ""}
-        onChange={e => setPhrase(e.target.value)}>
-        <option value="">اختر تقريرًا جاهزًا</option>
-        {data?.commands.filter(command => command.enabled && data.users.find(user => user.phone === testPhone)?.allowed_commands.includes(command.phrase))
-          .map(command => <option key={command.phrase} value={command.phrase}>{command.phrase}</option>)}
-      </select>
-      <input aria-label="الأمر" placeholder="أو اكتب رقم الأمر، مثل 6 السبعة أو 7" value={phrase} onChange={e => setPhrase(e.target.value)} />
-      <button disabled={busy || !testPhone || !phrase.trim()} onClick={() => void act({ action: "preview", phone: testPhone, phrase })}>معاينة التقرير الحقيقي</button>
-      <button disabled={busy || !testPhone || !phrase.trim()} onClick={() => void download("pdf")}>تنزيل PDF للمعاينة</button>
-      <button disabled={busy || !testPhone || !phrase.trim()} onClick={() => void download("excel")}>تنزيل Excel للمعاينة</button>
-      <button disabled={busy || !testPhone || !phrase.trim() || !data?.settings?.enabled || (data?.settings?.provider === "qr" ? qr?.status !== "connected" : !data?.configured)} onClick={() => void act({ action: "send_test", phone: testPhone, phrase })}>إرسال تجربة إلى الرقم المحدد</button>
-      {!data?.settings?.enabled && <p>البوت متوقف حاليًا؛ المعاينة متاحة، والإرسال يحتاج تشغيل البوت.</p>}
-      {testResult && <p role="status">{testResult}</p>}
-      {preview && <pre style={{ whiteSpace: "pre-wrap", direction: "rtl" }}>{preview}</pre>}
-    </section>
-    <section className="card" style={{ padding: 20 }}><h2>سجل الرسائل والعمليات</h2>
-      <div style={{ overflowX: "auto" }}><table><thead><tr><th>التاريخ</th><th>المرسل</th><th>المستخدم</th><th>الأمر</th><th>المصدر</th><th>النتيجة</th><th>الإرسال</th><th>الخطأ</th></tr></thead>
-        <tbody>{data?.logs.map((row, i) => <tr key={i}><td>{row.requested_at}</td><td>{row.sender}</td><td>{row.user_name || "—"}</td><td>{row.command_text}</td><td>{row.source || "—"}</td><td>{({ received: "وصل الطلب", success: "استُخرج التقرير", denied: "مرفوض", ignored: "أمر غير معروف", failed: "فشل الاستخراج" } as Record<string, string>)[row.status] || row.status}</td><td>{row.send_status === "sent" ? "أُرسل الرد" : row.send_status === "failed" ? "فشل الإرسال" : "لم يُرسل"}</td><td>{row.error || "—"}</td></tr>)}</tbody></table></div>
-    </section>
+  const providerQr = data?.settings?.provider === "qr";
+  const connected = providerQr ? qr?.status === "connected" : connectionStatus.startsWith("متصل");
+  const availableCommands = data?.commands.filter(command => command.enabled &&
+    data.users.find(user => user.phone === testPhone)?.allowed_commands.includes(command.phrase)) || [];
+  return <main className={styles.page} dir="rtl">
+    <header className={styles.hero}>
+      <div>
+        <span className={styles.eyebrow}>قرارة HR / قناة واتساب</span>
+        <h1>قرارة للتقارير الإدارية</h1>
+        <p>تحكم بالاتصال والصلاحيات، وعاين التقرير الحقيقي قبل إرساله. أرسل «مساعدة» من واتساب لعرض الأوامر المتاحة لكل مستخدم.</p>
+      </div>
+      <div className={styles.heroBadges}>
+        <span className={data?.settings?.enabled ? styles.goodBadge : styles.mutedBadge}>
+          <i /> البوت {data?.settings?.enabled ? "يعمل" : "متوقف"}
+        </span>
+        <span className={connected ? styles.goodBadge : styles.mutedBadge}>
+          <i /> واتساب {providerQr ? connectionLabel(qr?.status) : connectionStatus}
+        </span>
+      </div>
+    </header>
+
+    <div className={styles.summaryGrid}>
+      <div className={styles.summaryCard}><span>رقم البوت</span><strong dir="ltr">{data?.settings?.phone_number || "غير محدد"}</strong><small>{providerQr ? "ربط QR تجريبي" : "WhatsApp Cloud API"}</small></div>
+      <div className={styles.summaryCard}><span>الأرقام المصرح لها</span><strong>{data?.users.filter(user => user.enabled).length ?? "—"}</strong><small>من {data?.users.length ?? "—"} أرقام مسجلة</small></div>
+      <div className={styles.summaryCard}><span>آخر اتصال ناجح</span><strong className={styles.dateValue}>{dateLabel(qr?.lastConnectedAt)}</strong><small>{providerQr ? "جلسة واتساب المرتبطة" : "افحص الاتصال من تبويب الاتصال"}</small></div>
+    </div>
+
+    <nav className={styles.tabs} aria-label="أقسام لوحة التقارير">
+      {tabs.map(item => <button key={item.id} type="button" className={tab === item.id ? styles.activeTab : ""}
+        aria-current={tab === item.id ? "page" : undefined} onClick={() => { setTab(item.id); setError(""); setNotice(""); }}>{item.label}</button>)}
+    </nav>
+    {error && <div className={styles.error} role="alert">{error}</div>}
+    {notice && <div className={styles.notice} role="status">{notice}</div>}
+
+    {tab === "connection" && <section className={styles.panel}>
+      <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>01 / الاتصال</span><h2>اتصال واتساب وتشغيل البوت</h2>
+        <p>تأكد من اتصال الرقم، ثم شغّل البوت عندما تكون جاهزًا لاستقبال الطلبات.</p></div>
+        <span className={connected ? styles.goodBadge : styles.mutedBadge}><i />{providerQr ? connectionLabel(qr?.status) : connectionStatus}</span></div>
+      <div className={styles.connectionGrid}>
+        <div className={styles.connectionInfo}>
+          <dl className={styles.infoList}>
+            <div><dt>طريقة الربط</dt><dd>{providerQr ? "QR تجريبي غير رسمي" : "WhatsApp Business Cloud API"}</dd></div>
+            <div><dt>رقم البوت</dt><dd dir="ltr">{data?.settings?.phone_number || "غير محدد"}</dd></div>
+            <div><dt>حالة البوت</dt><dd>{data?.settings?.enabled ? "يعمل ويستقبل الأوامر" : "متوقف"}</dd></div>
+            <div><dt>آخر تغيير</dt><dd>{dateLabel(data?.settings?.updated_at)}</dd></div>
+            {providerQr && <div><dt>آخر اتصال ناجح</dt><dd>{dateLabel(qr?.lastConnectedAt)}</dd></div>}
+          </dl>
+          <div className={styles.actions}>
+            <button className={data?.settings?.enabled ? styles.dangerButton : styles.primaryButton}
+              disabled={busy || (providerQr ? qr?.status !== "connected" : !data?.configured)}
+              onClick={() => void act({ action: "settings", enabled: !data?.settings?.enabled })}>
+              {data?.settings?.enabled ? "إيقاف البوت" : "تشغيل البوت"}</button>
+            {providerQr ? <button className={styles.secondaryButton} disabled={busy || !data?.qrAllowed}
+              onClick={() => void qrAction("start")}>{qr?.status === "connected" ? "إعادة الاتصال" : "ربط واتساب عبر QR"}</button> :
+              <button className={styles.secondaryButton} disabled={busy || !data?.configured}
+                onClick={() => void act({ action: "connection_test" })}>فحص الاتصال بـMeta</button>}
+          </div>
+        </div>
+        <aside className={styles.sideBox}>
+          <h3>جلسة واتساب</h3>
+          {providerQr ? <>
+            <p>إذا ظهر رمز QR، افتح واتساب رقم البوت ← الأجهزة المرتبطة ← ربط جهاز.</p>
+            {qr?.qrImage && <div className={styles.qrBox}><Image src={qr.qrImage} alt="رمز ربط واتساب التجريبي" width={260} height={260} unoptimized /></div>}
+            <div className={styles.actions}>
+              <button className={styles.secondaryButton} disabled={busy || !qr || qr.status === "disconnected"}
+                onClick={() => void qrAction("disconnect")}>فصل الاتصال</button>
+              <button className={styles.textDangerButton} disabled={busy || !qr || qr.status === "disconnected"}
+                onClick={() => void qrAction("logout")}>إلغاء الجلسة</button>
+            </div>
+            {!data?.qrAllowed && <p className={styles.warning}>يلزم تفعيل QR ومفتاح تشفير الجلسة على الخادم.</p>}
+            {qr?.error && <p className={styles.warning} role="alert">خطأ الاتصال: {qr.error}</p>}
+            <p className={styles.finePrint}>ربط QR غير رسمي وقد تنقطع الجلسة. استخدم رقم التجربة فقط.</p>
+          </> : <p>رابط استقبال الرسائل: <code>/api/whatsapp-reports/webhook</code></p>}
+        </aside>
+      </div>
+      {data?.erpAccessMode === "elevated_pilot" && <p className={styles.warning} role="alert">تجربة محدودة بمفتاح ERP ذي صلاحيات واسعة. لا يمنح البوت أوامر تعديل.</p>}
+    </section>}
+
+    {tab === "users" && <div className={styles.twoColumn}>
+      <section className={styles.panel}>
+        <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>02 / الصلاحيات</span><h2>إضافة رقم مصرح له</h2>
+          <p>اختر الفرع والتقارير التي يستطيع هذا الرقم طلبها.</p></div></div>
+        <form className={styles.form} onSubmit={e => { e.preventDefault(); void act({ action: "user", name, phone: newPhone, branch_id: branch, report_keys: selectedReports }); }}>
+          <label>اسم المستخدم<input placeholder="مثال: مدير فرع السبعة" value={name} onChange={e => setName(e.target.value)} required /></label>
+          <label>رقم واتساب<input placeholder="+218..." value={newPhone} onChange={e => setNewPhone(e.target.value)} required dir="ltr" /></label>
+          <label>الفرع<select value={branch} onChange={e => setBranch(e.target.value)}>{branches.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>
+          <fieldset className={styles.reportChoices}><legend>التقارير المسموحة</legend><div className={styles.choiceGrid}>
+            {reportTypes.map(report => <label key={report.key} className={styles.choice}>
+              <input type="checkbox" checked={selectedReports.includes(report.key)}
+                onChange={e => setSelectedReports(current => e.target.checked ? [...current, report.key] : current.filter(key => key !== report.key))} />
+              <span>{report.label}</span></label>)}
+          </div></fieldset>
+          <button className={styles.primaryButton} disabled={busy}>حفظ الرقم والصلاحيات</button>
+        </form>
+      </section>
+      <section className={styles.panel}>
+        <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>الأرقام المسجلة</span><h2>المستخدمون الحاليون</h2>
+          <p>افتح بطاقة المستخدم لتعديل التقارير المسموحة له.</p></div><span className={styles.count}>{data?.users.length || 0}</span></div>
+        <div className={styles.userList}>{data?.users.length ? data.users.map(user => <details className={styles.userCard} key={user.id}>
+          <summary><span className={styles.avatar}>{user.name.slice(0, 1)}</span><span className={styles.userMain}><strong>{user.name}</strong>
+            <small dir="ltr">{user.phone}</small></span><span className={user.enabled ? styles.goodBadge : styles.mutedBadge}>
+            <i />{user.enabled ? "مفعّل" : "متوقف"}</span><span className={styles.chevron}>⌄</span></summary>
+          <div className={styles.userDetails}><p>الفرع: <strong>{branchLabel(user.branch_id)}</strong></p>
+            <div className={styles.choiceGrid}>{reportTypes.map(report => <label key={report.key} className={styles.choice}>
+              <input type="checkbox" disabled={busy} checked={data.commands.some(command => command.report_key === report.key &&
+                (user.branch_id === "holding" || user.branch_id === command.branch_id) && user.allowed_commands.includes(command.phrase))}
+                onChange={e => void act({ action: "permissions", phone: user.phone, report_key: report.key, enabled: e.target.checked })} />
+              <span>{report.label}</span></label>)}</div>
+            <button type="button" className={user.enabled ? styles.textDangerButton : styles.secondaryButton}
+              disabled={busy} onClick={() => void act({ action: "user_status", phone: user.phone, enabled: !user.enabled })}>
+              {user.enabled ? "إيقاف هذا الرقم" : "تفعيل هذا الرقم"}</button>
+          </div>
+        </details>) : <p className={styles.empty}>لا توجد أرقام مصرح لها بعد.</p>}</div>
+      </section>
+    </div>}
+
+    {tab === "commands" && <div className={styles.twoColumn}>
+      <section className={styles.panel}>
+        <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>03 / الأوامر</span><h2>إضافة أمر جديد</h2>
+          <p>اربط عبارة قصيرة بتقرير وفرع. تظهر فقط للمستخدم الذي يملك صلاحيتها.</p></div></div>
+        <form className={styles.form} onSubmit={e => { e.preventDefault(); void act({ action: "command", phrase: newCommand, branch_id: commandBranch, report_key: newCommandReport }); }}>
+          <label>الأمر النصي<input placeholder="مثال: مخزون السبعة" value={newCommand} onChange={e => setNewCommand(e.target.value)} required /></label>
+          <label>نوع التقرير<select value={newCommandReport} onChange={e => { setNewCommandReport(e.target.value); if (e.target.value === "branch_comparison") setCommandBranch("holding"); }}>
+            {reportTypes.map(report => <option key={report.key} value={report.key}>{report.label}</option>)}</select></label>
+          <label>الفرع<select value={commandBranch} onChange={e => setCommandBranch(e.target.value)} disabled={newCommandReport === "branch_comparison"}>
+            {branches.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>
+          <button className={styles.primaryButton} disabled={busy}>حفظ الأمر</button>
+        </form>
+        <p className={styles.tip}>رسالة «مساعدة» تعرض الأوامر المسموحة فقط. مدير الفرع يرسل الرقم وحده، والإدارة العامة تضيف اسم الفرع عند الحاجة.</p>
+      </section>
+      <section className={styles.panel}>
+        <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>الدليل</span><h2>الأوامر الجاهزة</h2>
+          <p>القائمة المختصرة التي يستخدمها المديرون من واتساب.</p></div></div>
+        <div className={styles.menuList}>{reportTypes.map((report, index) => <div key={report.key}><span>{index + 1}</span><strong>{report.label}</strong></div>)}</div>
+        <details className={styles.commandDetails}><summary>عرض جميع الأوامر المسجلة ({data?.commands.length || 0})</summary>
+          <div className={styles.commandList}>{data?.commands.map(command => <div key={command.phrase}>
+            <strong>{command.phrase}</strong><small>{reportTypes.find(report => report.key === command.report_key)?.label || command.report_key} · {branchLabel(command.branch_id)} · {command.enabled ? "مفعّل" : "متوقف"}</small>
+          </div>)}</div></details>
+      </section>
+    </div>}
+
+    {tab === "test" && <section className={styles.panel}>
+      <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>04 / الاختبار</span><h2>جرّب التقرير قبل الإرسال</h2>
+        <p>اختر رقمًا مصرحًا له وأمرًا. المعاينة والتنزيل يعملان حتى عندما يكون البوت متوقفًا.</p></div></div>
+      <div className={styles.testGrid}>
+        <div className={styles.form}>
+          <label>المستخدم للاختبار<select value={testPhone} onChange={e => { setTestPhone(e.target.value); setPhrase(""); setPreview(""); }}>
+            <option value="">اختر مستخدمًا مصرحًا له</option>{data?.users.filter(user => user.enabled).map(user =>
+              <option key={user.id} value={user.phone}>{user.name} · {user.phone}</option>)}</select></label>
+          <label>أمر جاهز<select value={availableCommands.some(command => command.phrase === phrase) ? phrase : ""}
+            onChange={e => setPhrase(e.target.value)}><option value="">اختر من الأوامر المسموحة</option>
+            {availableCommands.map(command => <option key={command.phrase} value={command.phrase}>{command.phrase}</option>)}</select></label>
+          <label>أو اكتب الأمر<input placeholder="مثال: 2 السبعة أو 7" value={phrase} onChange={e => setPhrase(e.target.value)} /></label>
+          <div className={styles.actions}>
+            <button className={styles.primaryButton} disabled={busy || !testPhone || !phrase.trim()}
+              onClick={() => void act({ action: "preview", phone: testPhone, phrase })}>معاينة التقرير</button>
+            <button className={styles.secondaryButton} disabled={busy || !testPhone || !phrase.trim()}
+              onClick={() => void download("pdf")}>تنزيل PDF</button>
+            <button className={styles.secondaryButton} disabled={busy || !testPhone || !phrase.trim()}
+              onClick={() => void download("excel")}>تنزيل Excel</button>
+          </div>
+          <div className={styles.sendBox}><strong>إرسال تجربة عبر واتساب</strong>
+            <p>يُرسل الملخص مع PDF وExcel إلى الرقم المختار أعلاه.</p>
+            <button className={styles.primaryButton} disabled={busy || !testPhone || !phrase.trim() || !data?.settings?.enabled ||
+              (providerQr ? qr?.status !== "connected" : !data?.configured)}
+              onClick={() => void act({ action: "send_test", phone: testPhone, phrase })}>إرسال إلى الرقم المختار</button>
+            {!data?.settings?.enabled && <small>البوت متوقف حاليًا. شغّله من تبويب الاتصال للإرسال.</small>}
+          </div>
+        </div>
+        <aside className={styles.previewBox}><h3>معاينة الرد</h3>
+          {testResult && <p className={styles.testResult} role="status">{testResult}</p>}
+          {preview ? <pre>{preview}</pre> : <p className={styles.empty}>اختر مستخدمًا وأمرًا ثم اضغط «معاينة التقرير» لعرض الرد هنا.</p>}
+        </aside>
+      </div>
+    </section>}
+
+    {tab === "logs" && <section className={styles.panel}>
+      <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>05 / السجل</span><h2>آخر الرسائل والعمليات</h2>
+        <p>يعرض آخر 50 طلبًا مع النتيجة ومصدر البيانات وسبب الفشل عند حدوثه.</p></div><span className={styles.count}>{data?.logs.length || 0}</span></div>
+      <div className={styles.logList}>{data?.logs.length ? data.logs.map((row, index) => <article className={styles.logCard} key={index}>
+        <div className={styles.logTop}><strong>{row.command_text || "رسالة"}</strong><span className={row.status === "success" ? styles.goodBadge :
+          row.status === "failed" || row.status === "denied" ? styles.badBadge : styles.mutedBadge}>
+          <i />{({ received: "وصل الطلب", success: "نجح التقرير", denied: "مرفوض", ignored: "أمر غير معروف", failed: "فشل" } as Record<string, string>)[row.status] || row.status}</span></div>
+        <div className={styles.logMeta}><span>{dateLabel(row.requested_at)}</span><span>{row.user_name || row.sender}</span>
+          <span dir="ltr">{row.sender}</span><span>{row.source || "المصدر غير متاح"}</span>
+          <span>{row.send_status === "sent" ? "أُرسل الرد" : row.send_status === "failed" ? "فشل الإرسال" : "لم يُرسل"}</span></div>
+        {row.error && <p className={styles.warning}>{row.error}</p>}
+      </article>) : <p className={styles.empty}>لا توجد رسائل مسجلة بعد.</p>}</div>
+    </section>}
   </main>;
 }
