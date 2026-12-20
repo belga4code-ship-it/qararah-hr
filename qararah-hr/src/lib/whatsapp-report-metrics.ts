@@ -64,11 +64,22 @@ export function customerGroupProfitRanking(rows: Record<string, string | number 
     a.name.localeCompare(b.name, "ar"));
 }
 
-export function customerGroupPeriod(today: string, year: number | null) {
+export function customerGroupPeriod(today: string, year: number | null, month: number | null = null) {
   const currentYear = Number(today.slice(0, 4));
+  const currentMonth = Number(today.slice(5, 7));
   if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || year !== null &&
       (!Number.isInteger(year) || year < 2000 || year > currentYear))
     throw new Error("اختر سنة صحيحة ليست في المستقبل.");
+  if (month !== null && (!Number.isInteger(month) || month < 1 || month > 12 ||
+      (year ?? currentYear) === currentYear && month > currentMonth))
+    throw new Error("اختر شهرًا صحيحًا ليس في المستقبل.");
+  if (month !== null) {
+    const selectedYear = year ?? currentYear;
+    const prefix = `${selectedYear}-${String(month).padStart(2, "0")}`;
+    const end = selectedYear === currentYear && month === currentMonth ? today :
+      `${prefix}-${new Date(Date.UTC(selectedYear, month, 0)).getUTCDate()}`;
+    return { from: `${prefix}-01`, to: end };
+  }
   return { from: year === null ? `${today.slice(0, 7)}-01` : `${year}-01-01`,
     to: year === null || year === currentYear ? today : `${year}-12-31` };
 }

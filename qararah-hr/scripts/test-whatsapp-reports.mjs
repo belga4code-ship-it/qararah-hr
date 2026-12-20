@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { allowedReportCommands, canRunCommand, customerGroupYear, helpMenu, isHelpCommand, isNumericReportCommand, isReportAlias,
-  needsBranchSelection, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "../src/lib/whatsapp-report-policy.ts";
+import { allowedReportCommands, canRunCommand, helpMenu, isHelpCommand, isNumericReportCommand, isReportAlias,
+  needsBranchSelection, normalizeCommand, normalizePhone, parseCustomerGroupCommand, resolveReportCommand,
+  topDebtorsByCurrency } from "../src/lib/whatsapp-report-policy.ts";
 import { customerGroupPeriod, customerGroupProfitRanking, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
 
 const command = { phrase: "تقرير مدير فرع السبعة", branch_id: "sabaa", enabled: true };
@@ -89,19 +90,38 @@ test("customer-group commands use month by default, year when supplied, and exis
   const owner = { ...manager, branch_id: "holding", allowed_commands: commands.map(c => c.phrase) };
   assert.equal(resolveReportCommand(manager, "8", commands)?.report_key, "customer_group_sales");
   assert.equal(resolveReportCommand(manager, "9 2026", commands)?.report_key, "customer_group_profit");
-  assert.equal(customerGroupYear("8"), null);
-  assert.equal(customerGroupYear("8 السبعة 2026"), 2026);
+  assert.deepEqual(parseCustomerGroupCommand("8"), { number: "8", branchId: null, year: null, month: null });
+  assert.deepEqual(parseCustomerGroupCommand("8 11"), { number: "8", branchId: null, year: null, month: 11 });
+  assert.deepEqual(parseCustomerGroupCommand("8 شهر 11"), { number: "8", branchId: null, year: null, month: 11 });
+  assert.deepEqual(parseCustomerGroupCommand("8-2026"), { number: "8", branchId: null, year: 2026, month: null });
+  assert.deepEqual(parseCustomerGroupCommand("9 السبعة شهر 11"),
+    { number: "9", branchId: "sabaa", year: null, month: 11 });
+  assert.equal(parseCustomerGroupCommand("8 شهر"), null);
+  assert.equal(resolveReportCommand(manager, "8 11", commands)?.report_key, "customer_group_sales");
+  assert.equal(resolveReportCommand(manager, "8 شهر 11", commands)?.report_key, "customer_group_sales");
+  assert.equal(resolveReportCommand(manager, "8-2026", commands)?.report_key, "customer_group_sales");
+  assert.equal(resolveReportCommand(manager, "9 شهر 11", commands)?.report_key, "customer_group_profit");
   assert.equal(canRunCommand(manager, resolveReportCommand(manager, "8 انباك 2026", commands)), false);
+  assert.equal(canRunCommand(manager, resolveReportCommand(manager, "8 انباك شهر 11", commands)), false);
   assert.equal(resolveReportCommand(owner, "8 2026", commands), null);
   assert.equal(needsBranchSelection(owner, "8 2026"), true);
+  assert.equal(needsBranchSelection(owner, "8-2026"), true);
+  assert.equal(needsBranchSelection(owner, "9 شهر 11"), true);
   assert.equal(resolveReportCommand(owner, "8 السبعة 2026", commands)?.branch_id, "sabaa");
+  assert.equal(resolveReportCommand(owner, "8 السبعة شهر 11", commands)?.branch_id, "sabaa");
   assert.equal(canRunCommand(owner, resolveReportCommand(owner, "9 السبعة 2026", commands)), true);
   assert.equal(isNumericReportCommand("9 السبعة 2026"), true);
+  assert.equal(isNumericReportCommand("9-2026"), true);
   assert.match(helpMenu(manager, commands), /8 2026/);
   assert.doesNotMatch(helpMenu(manager, commands), /انباك/);
   assert.deepEqual(customerGroupPeriod("2026-12-20", null), { from: "2026-12-01", to: "2026-12-20" });
   assert.deepEqual(customerGroupPeriod("2026-12-20", 2026), { from: "2026-01-01", to: "2026-12-20" });
   assert.deepEqual(customerGroupPeriod("2026-12-20", 2025), { from: "2025-01-01", to: "2025-12-31" });
+  assert.deepEqual(customerGroupPeriod("2026-12-20", null, 11), { from: "2026-11-01", to: "2026-11-30" });
+  assert.deepEqual(customerGroupPeriod("2026-12-20", null, 12), { from: "2026-12-01", to: "2026-12-20" });
+  assert.deepEqual(customerGroupPeriod("2026-12-20", 2024, 2), { from: "2024-02-01", to: "2024-02-29" });
+  assert.throws(() => customerGroupPeriod("2026-02-10", null, 11));
+  assert.throws(() => customerGroupPeriod("2026-12-20", null, 13));
   assert.throws(() => customerGroupPeriod("2026-12-20", 2027));
 });
 test("customer-group rankings exclude tree rollups and separate profit currencies", () => {

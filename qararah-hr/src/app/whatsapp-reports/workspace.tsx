@@ -272,7 +272,7 @@ export default function WhatsAppReportsWorkspace() {
             {branches.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>
           <button className={styles.primaryButton} disabled={busy}>حفظ الأمر</button>
         </form>
-        <p className={styles.tip}>رسالة «مساعدة» تعرض الأوامر المسموحة فقط. مدير الفرع يرسل 8 أو 9 للشهر الحالي، أو 8 2026 و9 2026 للسنة. الإدارة العامة تضيف اسم الفرع، مثل 8 السبعة 2026.</p>
+        <p className={styles.tip}>رسالة «مساعدة» تعرض الأوامر المسموحة فقط. مدير الفرع يرسل 8 أو 9 للشهر الحالي، و8 11 أو 9 شهر 11 لشهر محدد، و8 2026 أو 9-2026 للسنة. الإدارة العامة تضيف اسم الفرع، مثل 8 السبعة شهر 11.</p>
       </section>
       <section className={styles.panel}>
         <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>الدليل</span><h2>الأوامر الجاهزة</h2>
@@ -296,7 +296,7 @@ export default function WhatsAppReportsWorkspace() {
           <label>أمر جاهز<select value={availableCommands.some(command => command.phrase === phrase) ? phrase : ""}
             onChange={e => setPhrase(e.target.value)}><option value="">اختر من الأوامر المسموحة</option>
             {availableCommands.map(command => <option key={command.phrase} value={command.phrase}>{command.phrase}</option>)}</select></label>
-          <label>أو اكتب الأمر<input placeholder="مثال: 8 أو 9 السبعة 2026" value={phrase} onChange={e => setPhrase(e.target.value)} /></label>
+          <label>أو اكتب الأمر<input placeholder="مثال: 8 11 أو 9 السبعة شهر 11" value={phrase} onChange={e => setPhrase(e.target.value)} /></label>
           <div className={styles.actions}>
             <button className={styles.primaryButton} disabled={busy || !testPhone || !phrase.trim()}
               onClick={() => void act({ action: "preview", phone: testPhone, phrase })}>معاينة التقرير</button>

@@ -10,7 +10,7 @@ import { fetchStock } from "@/lib/erpnext-stock";
 import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
-import { reportBranches, canRunCommand, customerGroupYear, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
+import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseCustomerGroupCommand, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
 import { customerGroupPeriod, customerGroupProfitRanking, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
 import type { ReportExport, ReportCell } from "@/lib/whatsapp-report-export";
 
@@ -42,9 +42,9 @@ async function salesPeriod(branch: string, from: string, to: string) {
   return { ...result, total: salesTotal(result.data.rows) };
 }
 
-export async function buildCustomerGroupSalesReport(branch: string, year: number | null) {
+export async function buildCustomerGroupSalesReport(branch: string, year: number | null, month: number | null = null) {
   assertErpAccess();
-  const { from, to } = customerGroupPeriod(tripoliDate(), year);
+  const { from, to } = customerGroupPeriod(tripoliDate(), year, month);
   const data = await fetchSalesReport({ branch, from, to, group: "Customer Group", measure: "Value" });
   const ranked = customerGroupSalesRanking(data.rows);
   if (!ranked.length) throw new Error("لا توجد مبيعات لمجموعات العملاء في الفترة المحددة.");
@@ -65,9 +65,9 @@ export async function buildCustomerGroupSalesReport(branch: string, year: number
   return { text: lines.join("\n"), source: "ERPNext", document };
 }
 
-export async function buildCustomerGroupProfitReport(branch: string, year: number | null) {
+export async function buildCustomerGroupProfitReport(branch: string, year: number | null, month: number | null = null) {
   assertErpAccess();
-  const { from, to } = customerGroupPeriod(tripoliDate(), year);
+  const { from, to } = customerGroupPeriod(tripoliDate(), year, month);
   const data = await fetchProfitReport(branch, from, to, "Customer Group");
   const ranked = customerGroupProfitRanking(data.rows);
   if (!ranked.length) throw new Error("لا توجد بيانات ربحية لمجموعات العملاء في الفترة المحددة.");
@@ -332,10 +332,11 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
   const command = resolveReportCommand(user, commandText, commands || []);
   if (!command && needsBranchSelection(user, commandText))
     return { status: "success" as const, userName: user.name, reportKey: "help", branch: null,
-      source: null, text: "اذكر اسم الفرع مع الطلب. مثال: «1 السبعة» للمخزون أو «8 السبعة 2026» لمبيعات مجموعات العملاء. أرسل «مساعدة» لعرض كل الخيارات." };
+      source: null, text: "اذكر اسم الفرع مع الطلب. مثال: «1 السبعة» للمخزون أو «8 السبعة شهر 11» لمبيعات مجموعات العملاء. أرسل «مساعدة» لعرض كل الخيارات." };
   if (!command) return { status: "ignored" as const, userName: user.name, reportKey: null, branch: null, source: null, text: "" };
   if (!canRunCommand(user, command))
     return { status: "denied" as const, userName: user.name, reportKey: command.report_key, branch: command.branch_id, source: null, text: "" };
+  const groupPeriod = parseCustomerGroupCommand(commandText);
   const result = command.report_key === "branch_manager" ? await buildBranchManagerReport(command.branch_id) :
     command.report_key === "stock" ? await buildStockReport(command.branch_id) :
     command.report_key === "receivables" ? await buildReceivablesReport(command.branch_id) :
@@ -343,8 +344,8 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     command.report_key === "sales_month" ? await buildSalesMonthReport(command.branch_id) :
     command.report_key === "stagnant_stock" ? await buildStagnantStockReport(command.branch_id) :
     command.report_key === "branch_comparison" ? await buildBranchComparisonReport() :
-    command.report_key === "customer_group_sales" ? await buildCustomerGroupSalesReport(command.branch_id, customerGroupYear(commandText)) :
-    command.report_key === "customer_group_profit" ? await buildCustomerGroupProfitReport(command.branch_id, customerGroupYear(commandText)) : null;
+    command.report_key === "customer_group_sales" ? await buildCustomerGroupSalesReport(command.branch_id, groupPeriod?.year ?? null, groupPeriod?.month ?? null) :
+    command.report_key === "customer_group_profit" ? await buildCustomerGroupProfitReport(command.branch_id, groupPeriod?.year ?? null, groupPeriod?.month ?? null) : null;
   if (!result) throw new Error("نوع التقرير غير مدعوم.");
   return { status: "success" as const, userName: user.name, reportKey: command.report_key,
     branch: command.branch_id, source: result.source, text: result.text, document: result.document };
