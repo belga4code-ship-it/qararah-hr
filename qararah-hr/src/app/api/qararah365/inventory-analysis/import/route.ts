@@ -39,15 +39,18 @@ export async function POST(request: Request) {
   try {
     const value: unknown = await request.json();
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("بيانات الاستيراد غير صالحة.");
-    const { branch, month } = value as Record<string, unknown>;
+    const { branch, month, dataset } = value as Record<string, unknown>;
     if (typeof branch !== "string" || typeof month !== "string") throw new Error("اختر الفرع والشهر.");
+    if (dataset !== undefined && (typeof dataset !== "string" ||
+        !datasets.some(item => item === dataset))) throw new Error("نوع بيانات الاستيراد غير صالح.");
+    const selected = dataset === undefined ? datasets : datasets.filter(item => item === dataset);
     const config = (await branchConnections()).find(item => item.id === branch && item.company && item.key && item.secret);
     if (!config) throw new Error("الفرع غير مهيأ.");
     const range = syncMonthRange(month);
     if (!(await driveSyncStatus()).configured) throw new Error("اربط Google Drive أولاً لحفظ نسخ الأشهر.");
     const files = await listErpSyncFiles(month);
     const results: { dataset: string; status: "existing" | "imported"; rows: number }[] = [];
-    for (const dataset of datasets) {
+    for (const dataset of selected) {
       const candidates = files.filter(file => file.verified && file.branch === branch && file.dataset === dataset)
         .sort((a, b) => b.createdTime.localeCompare(a.createdTime));
       let existing = false;
@@ -66,6 +69,6 @@ export async function POST(request: Request) {
       const file = await uploadErpSyncSnapshot(snapshot);
       results.push({ dataset, status: "imported", rows: file.rowCount });
     }
-    return Response.json({ month, results, complete: results.length === datasets.length }, { headers });
+    return Response.json({ month, results, complete: results.length === selected.length }, { headers });
   } catch (error) { return failure(error); }
 }

@@ -20,9 +20,9 @@ const uuid = (value: unknown): value is string => typeof value === "string" &&
 function parseRequest(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("إعدادات التقرير غير صالحة.");
   const body = value as Record<string, unknown>;
-  const sourceMode: "auto" | "drive" | null = body.sourceMode === "drive" ? "drive" :
-    body.sourceMode === undefined || body.sourceMode === "auto" ?
-    "auto" : null;
+  const sourceMode: "auto" | "live" | "drive" | null =
+    body.sourceMode === undefined || body.sourceMode === "auto" ? "auto" :
+      body.sourceMode === "live" || body.sourceMode === "drive" ? body.sourceMode : null;
   if (!sourceMode) throw new Error("مصدر البيانات غير صالح.");
   const branches = body.branches;
   if (!Array.isArray(branches) || branches.length < 1 || branches.length > 7 ||

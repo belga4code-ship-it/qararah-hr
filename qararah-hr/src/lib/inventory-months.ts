@@ -14,6 +14,14 @@ const quantity = (value: unknown) => value === null || value === undefined || va
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.000001, Math.abs(b) * 0.000001);
 const key = (row: InventoryRawRow) => `${String(row.item_code || "")}\u0000${String(row.warehouse || "")}`;
 
+export function calendarPeriodStart(to: string, months: number) {
+  if (!validDate(to) || !Number.isInteger(months) || months < 1 || months > 24)
+    throw new Error("عدد أشهر التحليل غير صالح.");
+  const end = new Date(`${to}T00:00:00Z`);
+  return new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - months + 1, 1))
+    .toISOString().slice(0, 10);
+}
+
 export function inventoryMonths(from: string, to: string): InventoryMonth[] {
   if (!validDate(from) || !validDate(to) || from > to || (Date.parse(to) - Date.parse(from)) / day > 732)
     throw new Error("الفترة الشهرية غير صالحة.");

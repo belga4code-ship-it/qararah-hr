@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analyzeInventory, replacementCost } from "../src/lib/inventory-analysis.ts";
-import { inventoryMonths, combineMonthlyInventory } from "../src/lib/inventory-months.ts";
+import { inventoryMonths, combineMonthlyInventory, calendarPeriodStart } from "../src/lib/inventory-months.ts";
+
+test("six calendar months start on the first day and use six Drive snapshots", () => {
+  const from = calendarPeriodStart("2026-12-20", 6);
+  assert.equal(from, "2026-07-01");
+  assert.equal(inventoryMonths(from, "2026-12-20").length, 6);
+  assert.equal(calendarPeriodStart("2026-01-15", 12), "2025-02-01");
+});
 
 const options = { from: "2026-06-01", to: "2026-12-18", oldDollar: 7, currentDollar: 11.5,
   loadingPercent: 0, slowPercent: 10, targetCoverageMonths: 2 };

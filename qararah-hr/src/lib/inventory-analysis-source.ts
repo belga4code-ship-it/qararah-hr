@@ -136,6 +136,16 @@ async function driveStock(branch: string, company: string, from: string, to: str
   const complete: MonthlyInventorySnapshot[] = [];
   const missing: string[] = [];
   for (const period of months) {
+    const required = ["stock_balance", "stock_ledger", "sales_register"] as const;
+    const absent = required.filter(dataset => !allFiles.some(file => file.verified && file.branch === branch &&
+      file.month === period.month && file.dataset === dataset));
+    if (absent.length) {
+      const names: Record<(typeof required)[number], string> = {
+        stock_balance: "الرصيد", stock_ledger: "الحركات", sales_register: "المبيعات",
+      };
+      missing.push(`${period.month}: ${absent.map(dataset => names[dataset]).join("، ")}`);
+      continue;
+    }
     const read = async (dataset: "stock_balance" | "stock_ledger" | "sales_register") => {
       const candidates = allFiles.filter(file => file.verified && file.branch === branch &&
         file.month === period.month && file.dataset === dataset)
@@ -196,9 +206,25 @@ async function driveStock(branch: string, company: string, from: string, to: str
 }
 
 export async function fetchInventoryBranch(branch: string, from: string, to: string,
-  mode: "auto" | "drive" = "auto", includePricing = true): Promise<InventoryBranchInput> {
+  mode: "auto" | "live" | "drive" = "auto", includePricing = true): Promise<InventoryBranchInput> {
   const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.company || !config.url || !config.key || !config.secret) throw new Error("ربط ERPNext لهذا الفرع غير مهيأ.");
+  let cached: Awaited<ReturnType<typeof driveStock>> | null = null;
+  if (mode === "auto") {
+    try {
+      cached = await driveStock(branch, config.company, from, to);
+      if (cached.ledger && cached.sales && cached.coverage.completeMonths === cached.coverage.totalMonths &&
+          cached.coverage.continuityProblems.length === 0) {
+        const pricing = includePricing ? await sellingPrices(branch, to, cached.stock).catch(() => null) : null;
+        return { id: branch, name: config.name, stock: cached.stock, ledger: cached.ledger, sales: cached.sales,
+          prices: pricing?.prices ?? {}, areas: pricing?.areas ?? {},
+          source: { kind: "drive", fetchedAt: cached.fetchedAt, asOf: cached.asOf,
+            coverage: cached.coverage,
+            note: `${cached.note} استُخدمت الأشهر المحفوظة بدل إعادة جلب الحركات والمبيعات.` +
+              (pricing ? " أسعار البيع الحالية من ERPNext." : includePricing ? " أسعار البيع الحالية غير متاحة." : "") } };
+      }
+    } catch { /* Missing or incomplete snapshots fall through to ERPNext. */ }
+  }
   try {
     if (mode === "drive") throw new Error("تم اختيار نسخ Google Drive المحفوظة.");
     const stock = validStock(await report(branch, "Stock Balance", config.company, from, to));
@@ -235,7 +261,7 @@ export async function fetchInventoryBranch(branch: string, from: string, to: str
       areas: pricing.status === "fulfilled" ? pricing.value.areas : {},
       source: { kind: "live", fetchedAt: new Date().toISOString(), asOf: to, note: notes.join(" ") || undefined } };
   } catch (error) {
-    const fallback = await driveStock(branch, config.company, from, to);
+    const fallback = cached ?? await driveStock(branch, config.company, from, to);
     return { id: branch, name: config.name, stock: fallback.stock, ledger: fallback.ledger, sales: fallback.sales,
       source: { kind: "drive", fetchedAt: fallback.fetchedAt, asOf: fallback.asOf,
         coverage: fallback.coverage,

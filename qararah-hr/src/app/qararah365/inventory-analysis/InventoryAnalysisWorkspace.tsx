@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import type { InventoryAnalysis, InventoryItemResult, InventoryStatus, ItemOrigin } from "@/lib/inventory-analysis";
-import { inventoryMonths } from "@/lib/inventory-months";
+import { calendarPeriodStart, inventoryMonths } from "@/lib/inventory-months";
 
 type Branch = { id: string; name: string; configured: boolean };
 type Saved = { id: string; created_at: string; branch_ids: string[]; period_from: string; period_to: string;
@@ -11,16 +11,16 @@ type Saved = { id: string; created_at: string; branch_ids: string[]; period_from
 type Loaded = { id: string; status: "draft" | "approved"; report: InventoryAnalysis; approved_at?: string | null };
 type FxRate = { month: string; lyd_per_usd: number; updated_at: string };
 type MonthState = { month: string; from: string; to: string; verified: string[]; missing: string[] };
+const datasets = [
+  { id: "stock_balance", label: "الرصيد" },
+  { id: "stock_ledger", label: "الحركات" },
+  { id: "sales_register", label: "المبيعات" },
+] as const;
 const statusNames: Record<InventoryStatus, string> = { severe: "ركود شديد", stagnant: "راكد", no_sale: "دون بيع بالفترة",
   slow: "بطيء الحركة", recent: "حديث التوفر", active: "نشط", unconfirmed: "غير مؤكد", none: "دون رصيد موجب" };
 const number = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 });
 const percent = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 });
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Tripoli", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-function monthsBefore(date: string, months: number) {
-  const end = new Date(date + "T12:00:00Z");
-  end.setUTCMonth(end.getUTCMonth() - months);
-  return end.toISOString().slice(0, 10);
-}
 function money(value: number | null | undefined) { return value == null ? "—" : number.format(value); }
 function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -32,9 +32,9 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
   const first = branches.find(branch => branch.id === "enbaak" && branch.configured)?.id ??
     branches.find(branch => branch.configured)?.id ?? branches[0]?.id ?? "enbaak";
   const [branch, setBranch] = useState(first);
-  const [sourceMode, setSourceMode] = useState<"auto" | "drive">("auto");
+  const [sourceMode, setSourceMode] = useState<"auto" | "live" | "drive">("auto");
   const [period, setPeriod] = useState("6");
-  const [from, setFrom] = useState(monthsBefore(today(), 6));
+  const [from, setFrom] = useState(calendarPeriodStart(today(), 6));
   const [to, setTo] = useState(today());
   const [oldDollar, setOldDollar] = useState(7);
   const [currentDollar, setCurrentDollar] = useState(11.5);
@@ -56,7 +56,14 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
   const [importOpen, setImportOpen] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importProgress, setImportProgress] = useState("");
+  const [importDone, setImportDone] = useState(0);
+  const [importTotal, setImportTotal] = useState(0);
+  const [importSteps, setImportSteps] = useState<Record<string, { status: "ok" | "error"; detail: string }>>({});
   const [monthStates, setMonthStates] = useState<MonthState[]>([]);
+  const [monthChecking, setMonthChecking] = useState(false);
+  const [driveConfigured, setDriveConfigured] = useState<boolean | null>(null);
+  const [extractStage, setExtractStage] = useState("");
+  const [elapsed, setElapsed] = useState(0);
   const [previousId, setPreviousId] = useState("");
   const stopImport = useRef(false);
   const [error, setError] = useState("");
@@ -67,6 +74,12 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
     catch { return []; }
   }, [from, to]);
   const fxByMonth = useMemo(() => new Map(fxRates.map(rate => [rate.month, Number(rate.lyd_per_usd)])), [fxRates]);
+  useEffect(() => {
+    if (!busy) return;
+    const started = Date.now();
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
 
   async function refreshSaved() {
     const response = await fetch("/api/qararah365/inventory-analysis", { cache: "no-store" });
@@ -100,6 +113,18 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
       .catch(cause => { if (active) setError(cause.message); });
     return () => { active = false; };
   }, []);
+  useEffect(() => {
+    if (branch === "all") return;
+    let active = true;
+    queueMicrotask(() => { if (active) { setMonthChecking(true); setMonthStates([]); setDriveConfigured(null); } });
+    const query = new URLSearchParams({ branch, from, to });
+    void fetch(`/api/qararah365/inventory-analysis/import?${query}`, { cache: "no-store" })
+      .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error); return body; })
+      .then(body => { if (active) { setMonthStates(body.months || []); setDriveConfigured(Boolean(body.configured)); } })
+      .catch(() => { if (active) { setMonthStates([]); setDriveConfigured(null); } })
+      .finally(() => { if (active) setMonthChecking(false); });
+    return () => { active = false; };
+  }, [branch, from, to]);
   async function saveFx(event: FormEvent) {
     event.preventDefault(); setSavingFx(true); setError(""); setMessage("");
     try {
@@ -116,54 +141,72 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
     finally { setSavingFx(false); }
   }
   async function refreshMonths() {
-    if (branch === "all") { setMonthStates([]); return; }
+    if (branch === "all") { setMonthStates([]); setDriveConfigured(null); return; }
+    setMonthChecking(true);
     const query = new URLSearchParams({ branch, from, to });
-    const response = await fetch(`/api/qararah365/inventory-analysis/import?${query}`, { cache: "no-store" });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || "تعذر فحص الأشهر المحفوظة.");
-    setMonthStates(body.months || []);
-    if (!body.configured) setMessage("Google Drive غير مربوط؛ يلزم ربطه قبل الاستيراد الشهري.");
+    try {
+      const response = await fetch(`/api/qararah365/inventory-analysis/import?${query}`, { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "تعذر فحص الأشهر المحفوظة.");
+      setMonthStates(body.months || []); setDriveConfigured(Boolean(body.configured));
+    } finally { setMonthChecking(false); }
   }
   async function importMonths() {
-    setImportBusy(true); stopImport.current = false; setError(""); setMessage("");
+    setImportBusy(true); stopImport.current = false; setError(""); setMessage(""); setImportSteps({});
+    setImportDone(0); setImportTotal(0);
     let done = 0, failed = 0;
+    const failures: string[] = [];
     try {
       const selected = branch === "all" ? branches.filter(item => item.configured).map(item => item.id) : [branch];
       const periods = inventoryMonths(from, to);
       if (!selected.length) throw new Error("لا يوجد فرع مهيأ للاستيراد.");
+      const total = selected.length * periods.length * datasets.length;
+      setImportTotal(total);
       const readiness = await fetch(`/api/qararah365/inventory-analysis/import?${new URLSearchParams({
         branch: selected[0], from, to,
       })}`, { cache: "no-store" });
       const readinessBody = await readiness.json();
       if (!readiness.ok) throw new Error(readinessBody.error || "تعذر فحص Google Drive.");
       if (!readinessBody.configured) throw new Error("اربط Google Drive أولاً لحفظ الأشهر.");
-      for (const branchId of selected) for (const period of periods) {
-        if (stopImport.current) break;
-        setImportProgress(`${branchId} · ${period.month} · ${done + failed + 1}/${selected.length * periods.length}`);
+      importLoop: for (const branchId of selected) for (const period of periods) for (const dataset of datasets) {
+        if (stopImport.current) break importLoop;
+        const key = `${branchId}:${period.month}:${dataset.id}`;
+        setImportProgress(`${branchId} · ${period.month} · ${dataset.label} · ${done + failed + 1}/${total}`);
         try {
           const response = await fetch("/api/qararah365/inventory-analysis/import", {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ branch: branchId, month: period.month }),
+            body: JSON.stringify({ branch: branchId, month: period.month, dataset: dataset.id }),
           });
           const body = await response.json();
-          if (!response.ok) throw new Error(body.error || "تعذر استيراد الشهر.");
+          if (!response.ok || !body.results?.length) throw new Error(body.error || "تعذر استيراد المصدر.");
           done++;
+          setImportSteps(current => ({ ...current, [key]: {
+            status: "ok", detail: body.results[0].status === "existing" ? "نسخة سليمة محفوظة" :
+              `تم الحفظ · ${body.results[0].rows} صف`,
+          } }));
         } catch (cause) {
-          failed++; setError(`${branchId} · ${period.month}: ${cause instanceof Error ? cause.message : "تعذر الاستيراد."}`);
+          failed++;
+          const detail = cause instanceof Error ? cause.message : "تعذر الاستيراد.";
+          failures.push(`${branchId} · ${period.month} · ${dataset.label}: ${detail}`);
+          setImportSteps(current => ({ ...current, [key]: { status: "error", detail } }));
         }
+        setImportDone(done + failed);
       }
       await refreshMonths();
-      setMessage(`اكتملت المحاولة: ${done} شهر سليم، ${failed} شهر تعذر. يمكن إعادة الاستيراد لاستكمال الناقص.`);
+      if (failures.length) setError(failures.slice(0, 5).join("؛ "));
+      setMessage(stopImport.current ? `توقف الاستيراد بعد ${done + failed} من ${total} مصادر.` :
+        `اكتملت المحاولة: ${done} مصدر سليم، ${failed} مصدر تعذر. يمكن إعادة الاستيراد لاستكمال الناقص.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر الاستيراد."); }
     finally { setImportBusy(false); setImportProgress(""); }
   }
   function choosePeriod(value: string) {
     setPeriod(value);
-    if (value !== "custom") { const end = today(); setTo(end); setFrom(monthsBefore(end, Number(value)));
+    if (value !== "custom") { const end = today(); setTo(end); setFrom(calendarPeriodStart(end, Number(value)));
       const rate = fxByMonth.get(end.slice(0, 7)); if (rate) setCurrentDollar(rate); }
   }
   async function extract(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setError(""); setMessage("");
+    event.preventDefault(); setBusy(true); setElapsed(0); setExtractStage("جارٍ فحص النسخ المحفوظة وجلب البيانات المطلوبة…");
+    setError(""); setMessage("");
     try {
       const configured = branches.filter(item => item.configured).map(item => item.id);
       const response = await fetch("/api/qararah365/inventory-analysis", { method: "POST",
@@ -173,11 +216,12 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
         }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "تعذر استخراج التقرير.");
+      setExtractStage("اكتمل التحليل؛ جارٍ تحديث قائمة التقارير…");
       setLoaded(body); await refreshSaved();
       setMessage(body.report.summary.partial ? "تم حفظ تقرير مسودة جزئي؛ راجع حالة المصادر والبيانات قبل الاعتماد." :
         "تم استخراج التقرير وحفظه كمسودة قابلة للمراجعة.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر استخراج التقرير."); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setExtractStage(""); }
   }
   async function openSaved(id: string) {
     setBusy(true); setError(""); setMessage("");
@@ -310,13 +354,20 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
       <div className="ia-import-actions">
         <button type="button" disabled={importBusy} onClick={() => void importMonths()}>{importBusy ? "جارٍ الاستيراد…" : "استيراد الأشهر الناقصة"}</button>
         <button type="button" disabled={importBusy || branch === "all"} onClick={() => void refreshMonths().catch(cause => setError(cause.message))}>فحص النسخ المحفوظة</button>
-        {importBusy && <button type="button" onClick={() => { stopImport.current = true; }}>إيقاف بعد الشهر الحالي</button>}
+        {importBusy && <button type="button" onClick={() => { stopImport.current = true; }}>إيقاف بعد المصدر الحالي</button>}
       </div>
       {importProgress && <p role="status">جارٍ استيراد {importProgress}</p>}
+      {importTotal > 0 && <div className="ia-progress"><progress max={importTotal} value={importDone} />
+        <span>{importDone} من {importTotal} مصادر فُحصت</span></div>}
+      {Object.keys(importSteps).length > 0 && <div className="ia-step-list" aria-live="polite">{Object.entries(importSteps).map(([key, step]) =>
+        <span key={key} className={step.status === "ok" ? "ia-step-ok" : "ia-step-error"}>{key.replaceAll(":", " · ")}: {step.detail}</span>)}</div>}
+      {branch !== "all" && monthChecking && <p role="status">جارٍ فحص الأشهر المحفوظة…</p>}
+      {branch !== "all" && driveConfigured === false && <p className="bi-error">Google Drive غير مهيأ لحفظ الأشهر في هذا الخادم.</p>}
       {branch === "all" && <p>لرؤية حالة كل شهر بالتفصيل، اختر فرعاً واحداً في قائمة الفرع أعلاه.</p>}
-      {monthStates.length > 0 && <div className="ia-month-grid">{monthStates.map(item => <div key={item.month}>
-        <strong>{item.month}</strong><span>{item.missing.length ? `${item.verified.length}/3 مصادر محفوظة` : "3/3 مصادر محفوظة"}</span>
-        {item.missing.length > 0 && <small>الناقص: {item.missing.join("، ")}</small>}
+      {branch !== "all" && monthStates.length > 0 && <div className="ia-month-grid">{monthStates.map(item => <div key={item.month}>
+        <strong>{item.month}</strong><span>{item.verified.length}/3 مصادر محفوظة</span>
+        {datasets.map(dataset => <small key={dataset.id} className={item.verified.includes(dataset.id) ? "ia-step-ok" : "ia-step-error"}>
+          {dataset.label}: {item.verified.includes(dataset.id) ? "نسخة سليمة" : "غير محفوظ"}</small>)}
       </div>)}</div>}
       <p className="ia-note">الفترة المخصصة التي تبدأ أو تنتهي وسط شهر تُحفظ لها نسخة الشهر كاملة. اعتماد تحليل تلك الأيام من Drive يتطلب نسخة مطابقة للأيام المختارة؛ تظهر النسخة الشهرية وحدها كتقرير جزئي.</p>
       <div className="ia-previous"><label>تقرير سابق محفوظ<select value={previousId} onChange={event => setPreviousId(event.target.value)}>
@@ -325,26 +376,33 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
         </option>)}</select></label><button type="button" disabled={!previousId || busy} onClick={() => { void openSaved(previousId); setImportOpen(false); }}>فتح التقرير السابق</button></div>
       <p className="ia-note">فتح التقرير السابق يعرض نسخته وتاريخها؛ لا يعتبر استيراداً لبيانات اليوم.</p>
     </section>}
-    <form className="ia-form" onSubmit={extract}>
+    <form className="ia-form ia-basic-form" onSubmit={extract}>
       <label>الفرع<select value={branch} onChange={event => setBranch(event.target.value)}>
         <option value="all">جميع الفروع المهيأة</option>{branches.map(item => <option key={item.id} value={item.id} disabled={!item.configured}>{item.name}</option>)}</select></label>
-      <label>مصدر التقرير<select value={sourceMode} onChange={event => setSourceMode(event.target.value as "auto" | "drive")}>
-        <option value="auto">ERPNext ثم Drive عند الانقطاع</option><option value="drive">نسخ Google Drive فقط</option></select></label>
       <label>الفترة<select value={period} onChange={event => choosePeriod(event.target.value)}>
         <option value="3">آخر 3 أشهر</option><option value="6">آخر 6 أشهر</option>
         <option value="12">آخر سنة</option><option value="24">آخر سنتين</option><option value="custom">مخصصة</option></select></label>
-      <label>من<input type="date" value={from} max={to} onChange={event => { setFrom(event.target.value); setPeriod("custom"); }} required /></label>
+      {period === "custom" && <><label>من<input type="date" value={from} max={to} onChange={event => setFrom(event.target.value)} required /></label>
       <label>إلى<input type="date" value={to} max={today()} onChange={event => {
         setTo(event.target.value); setPeriod("custom");
         const rate = fxByMonth.get(event.target.value.slice(0, 7)); if (rate) setCurrentDollar(rate);
-      }} required /></label>
+      }} required /></label></>}
+      <p className="ia-period-summary">الفترة: {from} — {to} · {periodMonths.length} أشهر تقويمية</p>
+      <button type="submit" disabled={busy}>{busy ? "جارٍ استخراج التقرير…" : "استخراج التقرير وحفظ مسودة"}</button>
+    </form>
+    {busy && extractStage && <div className="ia-extract-status" role="status"><span className="ia-spinner" aria-hidden="true" />
+      <strong>{extractStage}</strong><span>{elapsed} ثانية</span></div>}
+    <details className="ia-advanced"><summary>إعدادات متقدمة</summary><div className="ia-form">
+      <label>مصدر التقرير<select value={sourceMode} onChange={event => setSourceMode(event.target.value as "auto" | "live" | "drive")}>
+        <option value="auto">الأشهر المحفوظة أولاً، ثم ERPNext عند النقص</option>
+        <option value="live">تحديث مباشر من ERPNext، ثم Drive عند الانقطاع</option>
+        <option value="drive">نسخ Google Drive فقط</option></select></label>
       <label>دولار وقت الشراء<input type="number" min="0.000001" step="0.000001" value={oldDollar} onChange={event => setOldDollar(Number(event.target.value))} required /></label>
       <label>الدولار الحالي<input type="number" min="0.000001" step="0.000001" value={currentDollar} onChange={event => setCurrentDollar(Number(event.target.value))} required /></label>
       <label>تحميل على التكلفة %<input type="number" min="0" max="500" step="0.01" value={loadingPercent} onChange={event => setLoadingPercent(Number(event.target.value))} required /></label>
       <label>حد بطء الحركة %<input type="number" min="0" max="100" step="0.01" value={slowPercent} onChange={event => setSlowPercent(Number(event.target.value))} required /></label>
       <label>تغطية التحويل المستهدفة بالأشهر<input type="number" min="0.1" max="24" step="0.1" value={targetCoverageMonths} onChange={event => setTargetCoverageMonths(Number(event.target.value))} required /></label>
-      <button type="submit" disabled={busy}>{busy ? "جارٍ قراءة ERPNext وحساب التقرير…" : "استخراج التقرير وحفظ مسودة"}</button>
-    </form>
+    </div>
     <details className="ia-fx"><summary>أسعار الدولار حسب السنة والشهر</summary>
       <p>سعر الدولار بالدينار الليبي لكل شهر شراء. الصنف المستورد وحصة الدولار 100% هما الافتراض؛ راجع الحصة إذا شملت التكلفة مصاريف محلية. سعر الشهر لا يغيّر تكلفة ERPNext الدفترية.</p>
       <form onSubmit={saveFx}><label>الشهر<input type="month" value={fxMonth} max={today().slice(0, 7)} onChange={event => setFxMonth(event.target.value)} required /></label>
@@ -361,16 +419,19 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
       <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={event => setUpload(event.target.files?.[0] ?? null)} />
       <button type="button" disabled={busy || !upload || branch === "all"} onClick={() => void uploadExcel()}>استيراد وحفظ مسودة</button>
     </details>
+    </details>
     {error && <p className="bi-error" role="alert">{error}</p>}{message && <p className="ia-message" role="status">{message}</p>}
     {report && <div id="analysis-report" className="ia-report"><>
       <section className="ia-source"><div><strong>{loaded?.status === "approved" ? "تقرير معتمد" : "مسودة"}</strong>
         <strong>{report.summary.partial ? "البيانات جزئية" : "بيانات المخزون مكتملة"}</strong>
         <span>الفترة {report.options.from} — {report.options.to} · الاستخراج {report.generatedAt.slice(0, 16).replace("T", " ")}</span></div>
-        {report.sources.map(source => <p key={source.branchId}><b>{source.branch}</b> · {source.source.kind === "live" ? "ERPNext مباشر" : source.source.kind === "drive" ? "نسخة Google Drive" : "Excel يدوي"} · بتاريخ {source.source.asOf} · {source.stockRows} صف
-          {source.source.coverage && <small> · اكتمال الأشهر: {source.source.coverage.completeMonths}/{source.source.coverage.totalMonths}
+        {report.sources.map(source => <div className="ia-source-card" key={source.branchId}><b>{source.branch}</b>
+          <span>{source.source.kind === "live" ? "ERPNext مباشر" : source.source.kind === "drive" ? "نسخة Google Drive" : "Excel يدوي"} · بيانات حتى {source.source.asOf} · جُلبت {new Date(source.source.fetchedAt).toLocaleString("ar-LY", { timeZone: "Africa/Tripoli" })}</span>
+          <span>الرصيد: {source.stockRows} صف · الحركات: {source.ledgerAvailable ? "متاحة" : "غير متاحة"} · المبيعات: {source.salesAvailable ? "متاحة" : "غير متاحة"}</span>
+          {source.source.coverage && <small>اكتمال الأشهر: {source.source.coverage.completeMonths}/{source.source.coverage.totalMonths}
             {source.source.coverage.missing.length > 0 && ` · الناقص: ${source.source.coverage.missing.join("؛ ")}`}
             {source.source.coverage.continuityProblems.length > 0 && ` · فروقات اتصال الأرصدة: ${source.source.coverage.continuityProblems.length}`}</small>}
-          {source.source.note && <small> · {source.source.note}</small>}</p>)}
+          {source.source.note && <small>{source.source.note}</small>}</div>)}
         {report.errors?.map(issue => <p className="bi-error" key={issue.branchId}>{issue.branchId}: {issue.message}</p>)}
         {report.summary.partial && <p className="bi-error">البيانات جزئية أو فيها فروقات؛ لا يمكن اعتماد التقرير حتى تُراجع وتُستخرج نسخة مكتملة.</p>}
       </section>

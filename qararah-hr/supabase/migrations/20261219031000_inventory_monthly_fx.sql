@@ -16,6 +16,7 @@ alter table public.qararah365_inventory_fx_rates enable row level security;
 revoke all on public.qararah365_inventory_fx_rates from anon, authenticated;
 grant select, insert, update on public.qararah365_inventory_fx_rates to authenticated;
 
+drop policy if exists "Belga manages monthly inventory FX rates" on public.qararah365_inventory_fx_rates;
 create policy "Belga manages monthly inventory FX rates" on public.qararah365_inventory_fx_rates
   for all to authenticated
   using (auth.uid() = '4bd993ca-cd63-41df-9d40-10635c5e7119'::uuid)
