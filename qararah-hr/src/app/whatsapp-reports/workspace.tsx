@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import { reportTypes } from "@/lib/whatsapp-report-policy";
-import styles from "./workspace.module.css";
+import styles from "./workspace-classes";
 
 type Data = { settings: { enabled: boolean; phone_number: string | null; provider: "cloud" | "qr"; updated_at: string } | null;
   configured: boolean; qrAllowed: boolean; erpAccessMode: "read_only" | "elevated_pilot" | "blocked";
@@ -70,7 +70,7 @@ export default function WhatsAppReportsWorkspace() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       setQr(result); await load();
-      setNotice(action === "start" ? "بدأ ربط واتساب. امسح رمز QR إذا ظهر." :
+      setNotice(action === "start" ? "افتح واتساب رقم البوت ← الأجهزة المرتبطة ← ربط جهاز، ثم امسح رمز QR الظاهر أدناه. بعد الاتصال اضغط «تشغيل البوت»." :
         action === "disconnect" ? "فُصل الاتصال." : "أُلغيت جلسة واتساب.");
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر ربط واتساب."); }
     finally { setBusy(false); }
@@ -120,8 +120,22 @@ export default function WhatsAppReportsWorkspace() {
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تنزيل الملف."); }
     finally { setBusy(false); }
   }
+  async function toggleBot() {
+    if (!data?.settings) return;
+    if (data.settings.enabled) { await act({ action: "settings", enabled: false }); return; }
+    if (data.settings.provider === "qr" && qr?.status !== "connected") {
+      if (!data.qrAllowed) { setError("ربط QR غير متاح. راجع إعدادات الجلسة على الخادم."); return; }
+      setTab("connection");
+      await qrAction("start"); return;
+    }
+    if (data.settings.provider === "cloud" && !data.configured) {
+      setError("أكمل إعدادات WhatsApp Cloud API قبل تشغيل البوت."); return;
+    }
+    await act({ action: "settings", enabled: true });
+  }
   const providerQr = data?.settings?.provider === "qr";
   const connected = providerQr ? qr?.status === "connected" : connectionStatus.startsWith("متصل");
+  const needsQr = providerQr && qr?.status !== "connected" && !data?.settings?.enabled;
   const availableCommands = data?.commands.filter(command => command.enabled &&
     data.users.find(user => user.phone === testPhone)?.allowed_commands.includes(command.phrase)) || [];
   return <main className={styles.page} dir="rtl">
@@ -138,6 +152,8 @@ export default function WhatsAppReportsWorkspace() {
         <span className={connected ? styles.goodBadge : styles.mutedBadge}>
           <i /> واتساب {providerQr ? connectionLabel(qr?.status) : connectionStatus}
         </span>
+        <button type="button" className={styles.heroAction} disabled={busy || !data?.settings}
+          onClick={() => void toggleBot()}>{data?.settings?.enabled ? "إيقاف البوت" : "تشغيل البوت"}</button>
       </div>
     </header>
 
@@ -146,6 +162,14 @@ export default function WhatsAppReportsWorkspace() {
       <div className={styles.summaryCard}><span>الأرقام المصرح لها</span><strong>{data?.users.filter(user => user.enabled).length ?? "—"}</strong><small>من {data?.users.length ?? "—"} أرقام مسجلة</small></div>
       <div className={styles.summaryCard}><span>آخر اتصال ناجح</span><strong className={styles.dateValue}>{dateLabel(qr?.lastConnectedAt)}</strong><small>{providerQr ? "جلسة واتساب المرتبطة" : "افحص الاتصال من تبويب الاتصال"}</small></div>
     </div>
+
+    {needsQr && <div className={styles.setupBanner} role="status">
+      <span className={styles.setupNumber}>1</span>
+      <div><strong>اربط جهاز واتساب قبل تشغيل البوت</strong>
+        <p>اضغط «تشغيل البوت» أو «عرض رمز QR»، ثم من واتساب رقم البوت افتح الأجهزة المرتبطة وامسح الرمز. بعد ظهور «متصل» اضغط «تشغيل البوت» مرة ثانية.</p></div>
+      <button type="button" className={styles.secondaryButton} disabled={busy || !data?.qrAllowed}
+        onClick={() => void qrAction("start")}>عرض رمز QR</button>
+    </div>}
 
     <nav className={styles.tabs} aria-label="أقسام لوحة التقارير">
       {tabs.map(item => <button key={item.id} type="button" className={tab === item.id ? styles.activeTab : ""}
@@ -169,8 +193,8 @@ export default function WhatsAppReportsWorkspace() {
           </dl>
           <div className={styles.actions}>
             <button className={data?.settings?.enabled ? styles.dangerButton : styles.primaryButton}
-              disabled={busy || (providerQr ? qr?.status !== "connected" : !data?.configured)}
-              onClick={() => void act({ action: "settings", enabled: !data?.settings?.enabled })}>
+              disabled={busy || !data?.settings}
+              onClick={() => void toggleBot()}>
               {data?.settings?.enabled ? "إيقاف البوت" : "تشغيل البوت"}</button>
             {providerQr ? <button className={styles.secondaryButton} disabled={busy || !data?.qrAllowed}
               onClick={() => void qrAction("start")}>{qr?.status === "connected" ? "إعادة الاتصال" : "ربط واتساب عبر QR"}</button> :

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import EmployeeWorkspace from "@/components/EmployeeWorkspace";
 import { qararahReportUser } from "@/lib/qararah-report-access";
 import WhatsAppReportsWorkspace from "./workspace";
+import "./workspace.css";
 
 export const instant = false;
 
