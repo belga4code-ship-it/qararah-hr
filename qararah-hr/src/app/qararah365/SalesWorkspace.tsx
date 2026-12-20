@@ -2,6 +2,7 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import type { SalesReport } from "@/lib/erpnext-sales";
+import { rankCustomerGroupSales } from "@/lib/customer-group-sales";
 import { itemCategory, rankingNames, selectSalesRows, salesSections, type Ranking } from "@/lib/sales-analysis";
 import SalesInsights from "./SalesInsights";
 import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, reportSourceLabel, type CacheInfo } from "./ReportPresentation";
@@ -26,6 +27,8 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
   const rows = report ? selectSalesRows(report, ranking, excludeSmall, category).filter(row =>
     category === "الكل" || report.filters.group !== "Item" || itemCategory(row) === category) : [];
   const sections = report ? salesSections(report, rows) : [];
+  const customerGroupSales = report?.filters.group === "Customer Group" && report.filters.measure === "Value"
+    ? rankCustomerGroupSales(report.rows) : [];
   function saveFilters() {
     if (!formRef.current) return;
     const values = Object.fromEntries(new FormData(formRef.current));
@@ -111,6 +114,20 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
           ...(report.filters.measure === "Value" ? ["إجمالي المبيعات المعروضة للفترة " + reportNumber(report.rows.filter(r => !Number(r.indent) && r.entity).reduce((s, r) => s + (Number(r.total) || 0), 0)) + " بعملة الشركة."] : ["التقرير يعرض الكميات حسب وحداتها الأصلية."]),
           "عدد صفوف التقرير " + reportNumber(report.rows.length) + " · التصنيف " + (groups.find(([v]) => v === report.filters.group)?.[1] || report.filters.group) + ".",
         ]} />
+      {report.filters.group === "Customer Group" && report.filters.measure === "Value" &&
+        <section className="bi-group-ranking" aria-label="ترتيب مبيعات مجموعات العملاء">
+          <h2>مبيعات مجموعات العملاء · من الأعلى للأقل</h2>
+          <p>الترتيب حسب مبيعات كل مجموعة مباشرة. إجمالي المجموعة الرئيسية يشمل مجموعاتها الفرعية، ويظهر للمعلومة فقط حتى لا تُحسب المبيعات مرتين.</p>
+          <div className="bi-table report-responsive"><table><thead><tr>
+            <th>الترتيب</th><th>مجموعة العميل</th><th>مبيعات المجموعة مباشرة</th><th>الإجمالي مع المجموعات الفرعية</th>
+          </tr></thead><tbody>{customerGroupSales.map((item, index) => <tr key={`${item.depth}:${item.name}`}>
+            <td data-label="الترتيب">{index + 1}</td>
+            <td data-label="مجموعة العميل">{item.name}{item.hasChildren && <small>مجموعة رئيسية</small>}</td>
+            <td data-label="مبيعات المجموعة مباشرة">{reportNumber(item.directSales)}</td>
+            <td data-label="الإجمالي مع المجموعات الفرعية">{item.hasChildren ? reportNumber(item.salesWithChildren) : "—"}</td>
+          </tr>)}</tbody></table></div>
+          <p className="bi-summary"><strong>إجمالي المبيعات دون تكرار: {reportNumber(customerGroupSales.reduce((sum, item) => sum + item.directSales, 0))}</strong></p>
+        </section>}
       <SalesInsights key={report.fetchedAt} report={report} connections={connections} category={category} setCategory={setCategory} />
       <div className="bi-tools">
         <label>ترتيب الأصناف<select value={ranking} disabled={report.filters.group !== "Item"} onChange={event => setRanking(event.target.value as Ranking)}>
@@ -124,13 +141,16 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
         <span>{report.filters.from} — {report.filters.to} · {groups.find(([value]) => value === report.filters.group)?.[1]} · {report.filters.measure === "Value" ? "القيمة" : "الكمية"}</span>
         <span>زمن الاستجابة {number.format(report.responseMs / 1000)} ثانية · آخر جلب {new Date(report.fetchedAt).toLocaleString("ar-LY")}</span></div>
       <p>الإجماليات معروضة كما أعادها ERPNext. الصفوف قد تشمل مجموعات رئيسية وفرعية، لذلك لا تُجمع معاً.</p>
-      <div className="report-detail">{rows.length === 0 ? <p>لا توجد بيانات لهذه الفترة.</p> : sections.map(section => <div key={section.name}><h2>{section.name}</h2><div className="bi-table report-responsive"><table>
+      <details className="report-detail" open={report.filters.group !== "Customer Group" || report.filters.measure !== "Value"}>
+        <summary>تفاصيل التقرير الأصلية من ERPNext</summary>
+        {rows.length === 0 ? <p>لا توجد بيانات لهذه الفترة.</p> : sections.map(section => <div key={section.name}><h2>{section.name}</h2><div className="bi-table report-responsive"><table>
         <thead><tr>{report.columns.map(column => <th key={column.fieldname}>{column.label}</th>)}</tr></thead>
         <tbody>{section.rows.map((row, index) => <tr key={index}>{report.columns.map((column, col) =>
           <td key={column.fieldname} data-label={column.label} style={col === 0 ? { paddingInlineStart: 14 + Math.min(Number(row.indent) || 0, 8) * 16 } : undefined}>
             {typeof row[column.fieldname] === "number" ? number.format(row[column.fieldname] as number) : row[column.fieldname] ?? "—"}
           </td>)}</tr>)}</tbody>
-      </table></div></div>)}</div>
+      </table></div></div>)}
+      </details>
     </section>}
   </main>;
 }

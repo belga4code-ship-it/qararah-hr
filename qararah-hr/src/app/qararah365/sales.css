@@ -44,6 +44,12 @@
 .report-brief ul{padding-inline-start:24px;display:grid;gap:8px}
 .report-source,.report-freshness{color:#526777;font-size:15px}
 .report-profit-chart{background:white;border:1px solid #d6e5e3;border-radius:14px;padding:18px;margin:16px 0}
+.bi-group-ranking{background:white;border:1px solid #d6e5e3;border-radius:14px;padding:18px;margin:20px 0}
+.bi-group-ranking h2{margin-top:0;color:#176e65}
+.bi-group-ranking .bi-table{max-height:none}
+.bi-group-ranking td small{display:block;color:#526777}
+.bi-group-ranking .bi-summary{margin-top:12px}
+.report-detail>summary{cursor:pointer;color:#176e65;font-weight:700;margin:18px 0}
 .report-bar-row{display:grid;grid-template-columns:minmax(90px,1fr) minmax(50px,2fr) auto;align-items:center;gap:10px;margin:8px 0}
 .report-bar-row i{display:block;max-width:100%;height:12px;background:#258b80;border-radius:5px}
 .report-bar-row i.negative{background:#b64d39}
@@ -69,6 +75,8 @@
  .report-print-header strong{font-size:18pt}
  .report-brief{break-inside:avoid}
  body[data-qararah-print="summary"] .report-detail{display:none!important}
+ body[data-qararah-print="full"] details.report-detail:not([open])>:not(summary){display:block!important}
+ details.report-detail>summary{display:none!important}
  .bi-page button,.bi-page input,.bi-page select,.report-actions{display:none!important}
  .bi-table thead{display:table-header-group}
 }
