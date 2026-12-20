@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { allowedReportCommands, canRunCommand, helpMenu, isHelpCommand, isNumericReportCommand,
-  normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "../src/lib/whatsapp-report-policy.ts";
+import { allowedReportCommands, canRunCommand, helpMenu, isHelpCommand, isNumericReportCommand, isReportAlias,
+  needsBranchSelection, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "../src/lib/whatsapp-report-policy.ts";
 import { dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
 
 const command = { phrase: "تقرير مدير فرع السبعة", branch_id: "sabaa", enabled: true };
@@ -36,6 +36,27 @@ test("numbered menu stays within the sender's branch and grants", () => {
   assert.match(helpMenu(user, commands), /2\. المديونية/);
   assert.doesNotMatch(helpMenu(user, commands), /انباك/);
   assert.equal(resolveReportCommand(null, "2", commands), null);
+});
+test("short Arabic report names use the sender's branch and remain scoped", () => {
+  const commands = [
+    { phrase: "مخزون السبعة", report_key: "stock", branch_id: "sabaa", enabled: true },
+    { phrase: "مخزون انباك", report_key: "stock", branch_id: "enbaak", enabled: true },
+    { phrase: "مديونية السبعة", report_key: "receivables", branch_id: "sabaa", enabled: true },
+  ];
+  const manager = { enabled: true, branch_id: "sabaa", allowed_commands: ["مخزون السبعة", "مديونية السبعة"] };
+  const owner = { ...manager, branch_id: "holding", allowed_commands: commands.map(item => item.phrase) };
+  assert.equal(isReportAlias("المخزون"), true);
+  assert.equal(resolveReportCommand(manager, "المخزون", commands)?.phrase, "مخزون السبعة");
+  assert.equal(resolveReportCommand(manager, "المديونية", commands)?.phrase, "مديونية السبعة");
+  assert.equal(resolveReportCommand(owner, "المخزون", commands), null);
+  assert.equal(needsBranchSelection(owner, "المخزون"), true);
+  assert.equal(needsBranchSelection(owner, "1"), true);
+  assert.equal(needsBranchSelection(owner, "7"), false);
+  assert.equal(needsBranchSelection(manager, "1"), false);
+  assert.equal(resolveReportCommand(owner, "المخزون السبعة", commands)?.phrase, "مخزون السبعة");
+  assert.equal(canRunCommand(manager, resolveReportCommand(manager, "المخزون انباك", commands)), false);
+  assert.equal(resolveReportCommand(null, "المخزون", commands), null);
+  assert.equal(isReportAlias("السلام عليكم"), false);
 });
 test("options four through seven preserve branch boundaries", () => {
   const commands = [

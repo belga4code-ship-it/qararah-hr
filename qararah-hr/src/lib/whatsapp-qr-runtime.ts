@@ -4,7 +4,7 @@ import pino from "pino";
 import makeWASocket, { DisconnectReason, type WASocket, type WAMessage } from "@whiskeysockets/baileys";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/whatsapp-reports";
-import { canRunCommand, isHelpCommand, isNumericReportCommand, resolveReportCommand } from "@/lib/whatsapp-report-policy";
+import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand } from "@/lib/whatsapp-report-policy";
 import { clearQrAuthState, readQrAuthState } from "@/lib/whatsapp-qr-auth";
 import { createReportFiles } from "@/lib/whatsapp-report-files";
 import type { ReportExport } from "@/lib/whatsapp-report-export";
@@ -61,7 +61,8 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
   const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-  if (!isHelpCommand(phrase) && !isNumericReportCommand(phrase) && !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
+  if (!isHelpCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+    !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
   const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",
   }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();

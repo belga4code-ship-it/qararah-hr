@@ -49,9 +49,31 @@ export function numericReportCommand(user: ReportUser | null, phrase: string, co
 }
 
 export const isNumericReportCommand = (phrase: string) => /^([1-7])(?:\s+.+)?$/.test(normalizeCommand(phrase));
+export function reportAlias(phrase: string) {
+  const match = /^(المخزون|مخزون|المديونية|مديونية|التقرير|تقرير)(?:\s+(.+))?$/.exec(normalizeCommand(phrase));
+  if (!match) return null;
+  const reportKey = match[1].includes("مخزون") ? "stock" : match[1].includes("مديونية") ? "receivables" : "branch_manager";
+  const branch = match[2] ? reportBranches.find(item => normalizeCommand(item.name) === match[2]) : null;
+  if (match[2] && !branch) return null;
+  return { reportKey, branchId: branch?.id || null };
+}
+export const isReportAlias = (phrase: string) => Boolean(reportAlias(phrase));
+export function needsBranchSelection(user: ReportUser | null, phrase: string) {
+  if (!user?.enabled || user.branch_id !== "holding") return false;
+  const normalized = normalizeCommand(phrase);
+  const alias = reportAlias(normalized);
+  return /^[1-6]$/.test(normalized) || Boolean(alias && !alias.branchId);
+}
 export function resolveReportCommand(user: ReportUser | null, phrase: string, commands: ReportCommand[]) {
-  return numericReportCommand(user, phrase, commands) ||
-    commands.find(item => normalizeCommand(item.phrase) === normalizeCommand(phrase)) || null;
+  const direct = numericReportCommand(user, phrase, commands) ||
+    commands.find(item => normalizeCommand(item.phrase) === normalizeCommand(phrase));
+  if (direct) return direct;
+  const alias = reportAlias(phrase);
+  if (!alias || !user?.enabled) return null;
+  const branchId = alias.branchId || (user.branch_id === "holding" ? null : user.branch_id);
+  if (!branchId) return null;
+  return commands.find(item => item.report_key === alias.reportKey && item.branch_id === branchId &&
+    normalizeCommand(item.phrase) === normalizeCommand(canonicalReportPhrase(alias.reportKey, branchId))) || null;
 }
 
 export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
