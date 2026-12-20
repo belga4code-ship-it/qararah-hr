@@ -36,6 +36,24 @@ assert(sheet);
 assert(sheet.getCell("A1").value === "الأصناف الراكدة");
 assert([...sheet.getColumn(1).values].includes("رخام أبيض"));
 assert([...sheet.getColumn(3).values].includes(42));
+const annual = { key: "customer_group_sales", branchId: "enbaak",
+  title: "تحليل المبيعات حسب مجموعة العميل", branch: "انباك", period: "2026-01-01 — 2026-12-20",
+  source: "ERPNext", updatedAt: "2026-12-20T10:00:00Z", summary: ["إجمالي المبيعات: 7,800"],
+  columns: ["مجموعة العميل", "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو",
+    "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر", "الإجمالي"],
+  rows: Array.from({ length: 55 }, (_, index) => [`مجموعة ${index + 1}`, ...Array(12).fill(10), 120]),
+  audit: { sourceReport: "ERPNext · Sales Analytics", method: "مجموع الشهور المباشرة لكل مجموعة",
+    checks: [{ period: "2026-01", sourceTotal: 550, calculatedTotal: 550, difference: 0, currency: "LYD" }],
+    notes: ["المطابقة مع المصدر تحتاج مراجعة محاسبية."] } };
+const annualFiles = await createReportFiles(annual);
+assert.equal(annualFiles.pdf.bytes.subarray(0, 4).toString(), "%PDF");
+const annualBook = new ExcelJS.Workbook();
+await annualBook.xlsx.load(annualFiles.excel.bytes);
+assert(annualBook.getWorksheet("مراجعة الأرقام"));
+assert.equal(annualBook.getWorksheet("التقرير").getColumn(1).values.filter(value =>
+  /^مجموعة \d+$/.test(String(value))).length, 55);
+writeFileSync(path.join(output, "annual-sample.pdf"), annualFiles.pdf.bytes);
+writeFileSync(path.join(output, "annual-sample.xlsx"), annualFiles.excel.bytes);
 writeFileSync(path.join(output, "sample.pdf"), files.pdf.bytes);
 writeFileSync(path.join(output, "sample.xlsx"), files.excel.bytes);
 console.log(JSON.stringify({ pdfBytes: files.pdf.bytes.length, excelBytes: files.excel.bytes.length,

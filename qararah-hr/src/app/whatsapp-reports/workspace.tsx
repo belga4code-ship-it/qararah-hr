@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import { reportTypes } from "@/lib/whatsapp-report-policy";
+import type { ReportAudit } from "@/lib/whatsapp-report-export";
 import styles from "./workspace-classes";
 
 type Data = { settings: { enabled: boolean; phone_number: string | null; provider: "cloud" | "qr"; updated_at: string } | null;
@@ -41,6 +42,7 @@ export default function WhatsAppReportsWorkspace() {
   const [newCommand, setNewCommand] = useState("");
   const [newCommandReport, setNewCommandReport] = useState<string>("branch_manager");
   const [preview, setPreview] = useState("");
+  const [previewAudit, setPreviewAudit] = useState<ReportAudit | null>(null);
   const [testResult, setTestResult] = useState("");
   const [connectionStatus, setConnectionStatus] = useState("لم يُفحص الاتصال بعد");
   const [qr, setQr] = useState<{ status: string; qrImage: string | null; lastConnectedAt: string | null; error: string | null } | null>(null);
@@ -83,6 +85,7 @@ export default function WhatsAppReportsWorkspace() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       if (typeof result.text === "string") setPreview(result.text);
+      if (input.action === "preview" || input.action === "send_test") setPreviewAudit(result.audit || null);
       if (input.action === "preview") setTestResult("✓ وصل الطلب · ✓ استُخرج التقرير · معاينة فقط، لم يُرسل الرد");
       if (input.action === "send_test") setTestResult("✓ استُخرج التقرير · ✓ قُبل إرسال الملخص وملفي PDF وExcel؛ تحقق من وصولها على الهاتف");
       if (input.action === "connection_test") setConnectionStatus(`متصل بـMeta · ${result.phone || "رقم غير معروض"}`);
@@ -95,6 +98,7 @@ export default function WhatsAppReportsWorkspace() {
     } catch (e) {
       if (input.action === "connection_test") setConnectionStatus("فشل الاتصال");
       if (input.action === "preview" || input.action === "send_test") setTestResult("وصل الطلب · لم تكتمل العملية");
+      if (input.action === "preview" || input.action === "send_test") setPreviewAudit(null);
       setError(e instanceof Error ? e.message : "تعذر تنفيذ الطلب.");
     }
     finally { setBusy(false); }
@@ -136,6 +140,9 @@ export default function WhatsAppReportsWorkspace() {
   const providerQr = data?.settings?.provider === "qr";
   const connected = providerQr ? qr?.status === "connected" : connectionStatus.startsWith("متصل");
   const needsQr = providerQr && qr?.status !== "connected";
+  const lastRequest = data?.logs[0];
+  const lastSent = data?.logs.find(log => log.send_status === "sent");
+  const lastFailure = data?.logs.find(log => log.status === "failed" || log.send_status === "failed");
   const availableCommands = data?.commands.filter(command => command.enabled &&
     data.users.find(user => user.phone === testPhone)?.allowed_commands.includes(command.phrase)) || [];
   return <main className={styles.page} dir="rtl">
@@ -161,6 +168,9 @@ export default function WhatsAppReportsWorkspace() {
       <div className={styles.summaryCard}><span>رقم البوت</span><strong dir="ltr">{data?.settings?.phone_number || "غير محدد"}</strong><small>{providerQr ? "ربط QR تجريبي" : "WhatsApp Cloud API"}</small></div>
       <div className={styles.summaryCard}><span>الأرقام المصرح لها</span><strong>{data?.users.filter(user => user.enabled).length ?? "—"}</strong><small>من {data?.users.length ?? "—"} أرقام مسجلة</small></div>
       <div className={styles.summaryCard}><span>آخر اتصال ناجح</span><strong className={styles.dateValue}>{dateLabel(qr?.lastConnectedAt)}</strong><small>{providerQr ? "جلسة واتساب المرتبطة" : "افحص الاتصال من تبويب الاتصال"}</small></div>
+      <div className={styles.summaryCard}><span>آخر طلب وصل</span><strong className={styles.dateValue}>{dateLabel(lastRequest?.requested_at)}</strong><small>{lastRequest?.command_text || "لم تصل طلبات مسجلة"}</small></div>
+      <div className={styles.summaryCard}><span>آخر رد أُرسل</span><strong className={styles.dateValue}>{dateLabel(lastSent?.requested_at)}</strong><small>{lastSent?.command_text || "لا يوجد رد مرسل في السجل"}</small></div>
+      <div className={styles.summaryCard}><span>آخر إخفاق</span><strong className={styles.dateValue}>{dateLabel(lastFailure?.requested_at)}</strong><small>{lastFailure?.error || "لا يوجد إخفاق في آخر 50 طلبًا"}</small></div>
     </div>
 
     {needsQr && <div className={styles.setupBanner} role="status">
@@ -272,7 +282,7 @@ export default function WhatsAppReportsWorkspace() {
             {branches.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>
           <button className={styles.primaryButton} disabled={busy}>حفظ الأمر</button>
         </form>
-        <p className={styles.tip}>رسالة «مساعدة» تعرض الأوامر المسموحة فقط. مدير الفرع يرسل 8 أو 9 للشهر الحالي، و8 11 أو 9 شهر 11 لشهر محدد، و8 2026 أو 9-2026 للسنة. الإدارة العامة تضيف اسم الفرع، مثل 8 السبعة شهر 11.</p>
+        <p className={styles.tip}>رسالة «مساعدة» تعرض الأوامر المسموحة فقط. مدير الفرع يرسل 8 أو 9 للشهر الحالي، و8 11 أو 9 شهر 11 لشهر محدد، و8 2026 أو 9-2026 للسنة، و8 شهور 8 11 12 للمقارنة. الإدارة العامة تضيف اسم الفرع، مثل 8 السبعة شهور 8 11 12.</p>
       </section>
       <section className={styles.panel}>
         <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>الدليل</span><h2>الأوامر الجاهزة</h2>
@@ -290,13 +300,13 @@ export default function WhatsAppReportsWorkspace() {
         <p>اختر رقمًا مصرحًا له وأمرًا. المعاينة والتنزيل يعملان حتى عندما يكون البوت متوقفًا.</p></div></div>
       <div className={styles.testGrid}>
         <div className={styles.form}>
-          <label>المستخدم للاختبار<select value={testPhone} onChange={e => { setTestPhone(e.target.value); setPhrase(""); setPreview(""); }}>
+          <label>المستخدم للاختبار<select value={testPhone} onChange={e => { setTestPhone(e.target.value); setPhrase(""); setPreview(""); setPreviewAudit(null); }}>
             <option value="">اختر مستخدمًا مصرحًا له</option>{data?.users.filter(user => user.enabled).map(user =>
               <option key={user.id} value={user.phone}>{user.name} · {user.phone}</option>)}</select></label>
           <label>أمر جاهز<select value={availableCommands.some(command => command.phrase === phrase) ? phrase : ""}
             onChange={e => setPhrase(e.target.value)}><option value="">اختر من الأوامر المسموحة</option>
             {availableCommands.map(command => <option key={command.phrase} value={command.phrase}>{command.phrase}</option>)}</select></label>
-          <label>أو اكتب الأمر<input placeholder="مثال: 8 11 أو 9 السبعة شهر 11" value={phrase} onChange={e => setPhrase(e.target.value)} /></label>
+          <label>أو اكتب الأمر<input placeholder="مثال: 8 11 أو 9 السبعة شهور 8 11 12" value={phrase} onChange={e => setPhrase(e.target.value)} /></label>
           <div className={styles.actions}>
             <button className={styles.primaryButton} disabled={busy || !testPhone || !phrase.trim()}
               onClick={() => void act({ action: "preview", phone: testPhone, phrase })}>معاينة التقرير</button>
@@ -316,6 +326,18 @@ export default function WhatsAppReportsWorkspace() {
         <aside className={styles.previewBox}><h3>معاينة الرد</h3>
           {testResult && <p className={styles.testResult} role="status">{testResult}</p>}
           {preview ? <pre>{preview}</pre> : <p className={styles.empty}>اختر مستخدمًا وأمرًا ثم اضغط «معاينة التقرير» لعرض الرد هنا.</p>}
+          {previewAudit && <section className={styles.auditBox}>
+            <h3>كشف مراجعة الأرقام</h3>
+            <p><strong>تقرير المصدر:</strong> {previewAudit.sourceReport}</p>
+            <p><strong>طريقة الحساب:</strong> {previewAudit.method}</p>
+            <div className={styles.auditScroll}><table><thead><tr><th>الفترة</th><th>إجمالي المصدر</th>
+              <th>مجموع التفاصيل</th><th>الفرق</th><th>العملة</th></tr></thead><tbody>
+              {previewAudit.checks.map((check, index) => <tr key={index}>
+                <td>{check.period}</td><td>{check.sourceTotal ?? "غير متاح"}</td>
+                <td>{check.calculatedTotal}</td><td>{check.difference ?? "—"}</td><td>{check.currency}</td>
+              </tr>)}</tbody></table></div>
+            {previewAudit.notes.map((note, index) => <p key={index} className={styles.warning}>{note}</p>)}
+          </section>}
         </aside>
       </div>
     </section>}

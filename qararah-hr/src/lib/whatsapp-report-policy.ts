@@ -39,13 +39,24 @@ export function parseCustomerGroupCommand(phrase: string) {
   if (!match) return null;
   const parts = match[2]?.split(" ") || [];
   const year = /^\d{4}$/.test(parts.at(-1) || "") ? Number(parts.pop()) : null;
-  const month = /^\d{1,2}$/.test(parts.at(-1) || "") ? Number(parts.pop()) : null;
-  if (month !== null && parts.at(-1) === "شهر") parts.pop();
-  if (parts.includes("شهر")) return null;
+  let month: number | null = null;
+  let months: number[] | null = null;
+  const manyIndex = parts.indexOf("شهور");
+  if (manyIndex >= 0) {
+    const tokens = parts.splice(manyIndex);
+    const values = tokens.slice(1);
+    if (values.length < 2 || values.length > 12 || values.some(value => !/^\d{1,2}$/.test(value))) return null;
+    months = values.map(Number);
+    if (new Set(months).size !== months.length) return null;
+  } else {
+    month = /^\d{1,2}$/.test(parts.at(-1) || "") ? Number(parts.pop()) : null;
+    if (month !== null && parts.at(-1) === "شهر") parts.pop();
+  }
+  if (parts.includes("شهر") || parts.includes("شهور")) return null;
   const branchText = parts.join(" ");
   const branch = branchText ? reportBranches.find(item => normalizeCommand(item.name) === branchText) : null;
   if (branchText && !branch) return null;
-  return { number: match[1], branchId: branch?.id || null, year, month };
+  return { number: match[1], branchId: branch?.id || null, year, month, months };
 }
 
 export function numericReportCommand(user: ReportUser | null, phrase: string, commands: ReportCommand[]) {
@@ -120,10 +131,12 @@ export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
   if (user.branch_id === "holding" && commands.some(command => command.report_key === "branch_comparison" && canRunCommand(user, command)))
     lines.push("7. مقارنة الفروع");
   if (lines.length && ["customer_group_sales", "customer_group_profit"].some(key =>
-    commands.some(command => command.report_key === key && canRunCommand(user, command))))
+    commands.some(command => command.report_key === key && canRunCommand(user, command)))) {
+    const compare = Number(month) > 1 ? ` لمقارنة أشهر: 8 شهور 1 ${month}.` : "";
     lines.push(user.branch_id === "holding" ?
-      `لشهر محدد: 8 السبعة ${month} أو 9 السبعة شهر ${month}. للسنة: 8 السبعة ${year} أو 9 السبعة ${year} (حسب صلاحياتك).` :
-      `لشهر محدد: 8 ${month} أو 9 شهر ${month}. للسنة: 8 ${year} أو 9-${year} (حسب صلاحياتك).`);
+      `لشهر: 8 السبعة ${month}. للسنة: 8 السبعة ${year}.${Number(month) > 1 ? ` للمقارنة: 8 السبعة شهور 1 ${month}.` : ""} (حسب صلاحياتك).` :
+      `لشهر: 8 ${month} أو 9 شهر ${month}. للسنة: 8 ${year} أو 9-${year}.${compare} (حسب صلاحياتك).`);
+  }
   return lines.length ? `الأوامر المتاحة لك:\n${lines.join("\n")}\n\nأرسل الرقم أو الأمر كما هو.` :
     "لا توجد تقارير مفعّلة لهذا الرقم حاليًا.";
 }

@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppReport, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand } from "@/lib/whatsapp-report-policy";
+import { publicReportError } from "@/lib/whatsapp-report-errors";
 
 export const maxDuration = 300;
 
@@ -54,7 +55,7 @@ export async function POST(request: Request) {
         try {
           await sendWhatsAppText(sender, sendingReport ?
             "تعذر إكمال إرسال ملفات التقرير. حاول لاحقًا أو تواصل مع الإدارة." :
-            "التقرير غير متاح حاليًا لأن بيانات الفرع المطلوبة غير متوفرة أو تعذر الاتصال بالمصدر. حاول لاحقًا.");
+            publicReportError(error));
           sendStatus = "sent";
         } catch { /* Keep the original error in the audit log. */ }
       }

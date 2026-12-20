@@ -84,6 +84,75 @@ export function customerGroupPeriod(today: string, year: number | null, month: n
     to: year === null || year === currentYear ? today : `${year}-12-31` };
 }
 
+export function customerGroupMonths(today: string, year: number | null, selected: number[] | null) {
+  const selectedYear = year ?? Number(today.slice(0, 4));
+  customerGroupPeriod(today, selectedYear);
+  const endMonth = selectedYear === Number(today.slice(0, 4)) ? Number(today.slice(5, 7)) : 12;
+  if (selected && (selected.length < 2 || selected.length > 12 ||
+      new Set(selected).size !== selected.length)) throw new Error("اختر شهرين مختلفين على الأقل للمقارنة.");
+  const months = selected ? [...selected].sort((a, b) => a - b) :
+    Array.from({ length: endMonth }, (_, index) => index + 1);
+  for (const month of months) customerGroupPeriod(today, selectedYear, month);
+  return { year: selectedYear, months, endMonth };
+}
+
+export function customerGroupSalesMatrix(rows: Record<string, string | number | null>[],
+  fields: { month: number; field: string }[], displayedMonths: number[]) {
+  const groups = new Map<string, { name: string; values: Map<number, number> }>();
+  const checks: { month: number; source: number; calculated: number; difference: number }[] = [];
+  for (const { month, field } of fields) {
+    if (!rows.length || !(field in rows[0])) throw new Error("عمود الشهر غير موجود في تحليل المبيعات.");
+    const shaped = rows.map(row => ({ entity: row.entity, indent: row.indent, total: row[field] ?? 0 }));
+    const ranked = customerGroupSalesRanking(shaped);
+    const source = Number(shaped[0].total);
+    const calculated = ranked.reduce((sum, row) => sum + row.amount, 0);
+    checks.push({ month, source, calculated, difference: calculated - source });
+    if (!displayedMonths.includes(month)) continue;
+    for (const row of ranked) {
+      const group = groups.get(row.name) || { name: row.name, values: new Map<number, number>() };
+      group.values.set(month, row.amount);
+      groups.set(row.name, group);
+    }
+  }
+  const result = [...groups.values()].map(group => ({ name: group.name,
+    amounts: displayedMonths.map(month => fields.some(field => field.month === month) ? group.values.get(month) ?? 0 : null),
+    total: displayedMonths.reduce((sum, month) => sum + (group.values.get(month) || 0), 0) }));
+  return { rows: result.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, "ar")), checks };
+}
+
+export function customerGroupProfitMatrix(reports: { month: number;
+  rows: Record<string, string | number | null>[] }[], displayedMonths: number[]) {
+  const groups = new Map<string, { name: string; currency: string; values: Map<number, number>; sales: number }>();
+  const checks: { month: number; source: number | null; calculated: number; difference: number | null;
+    currency: string | null }[] = [];
+  for (const report of reports) {
+    const ranked = customerGroupProfitRanking(report.rows);
+    const currencies = [...new Set(ranked.map(row => row.currency))];
+    const totalRow = report.rows.find(row => String(row.customer_group).toLowerCase() === "total");
+    const source = currencies.length <= 1 && totalRow?.gross_profit !== null &&
+      totalRow?.gross_profit !== undefined ? Number(totalRow.gross_profit) : null;
+    const calculated = ranked.reduce((sum, row) => sum + row.amount, 0);
+    if (source !== null && (!Number.isFinite(source) || Math.abs(calculated - source) > 0.01))
+      throw new Error("إجمالي الربحية لا يطابق تفاصيل تقرير ERPNext.");
+    checks.push({ month: report.month, source, calculated,
+      difference: source === null ? null : calculated - source, currency: currencies.length === 1 ? currencies[0] : null });
+    for (const row of ranked) {
+      const key = `${row.currency}\u0000${row.name}`;
+      const group = groups.get(key) || { name: row.name, currency: row.currency,
+        values: new Map<number, number>(), sales: 0 };
+      group.values.set(report.month, (group.values.get(report.month) || 0) + row.amount);
+      group.sales += row.sales;
+      groups.set(key, group);
+    }
+  }
+  const result = [...groups.values()].map(group => ({ name: group.name, currency: group.currency,
+    sales: group.sales,
+    amounts: displayedMonths.map(month => reports.some(report => report.month === month) ? group.values.get(month) ?? 0 : null),
+    total: displayedMonths.reduce((sum, month) => sum + (group.values.get(month) || 0), 0) }));
+  return { rows: result.sort((a, b) => a.currency.localeCompare(b.currency) || b.total - a.total ||
+    a.name.localeCompare(b.name, "ar")), checks };
+}
+
 function dateParts(iso: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) throw new Error("تاريخ التقرير غير صحيح.");
   const date = new Date(`${iso}T00:00:00Z`);

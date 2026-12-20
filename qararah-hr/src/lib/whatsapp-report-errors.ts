@@ -1,0 +1,16 @@
+export function publicReportError(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (message.includes("اختر شهرًا صحيحًا") || message.includes("اختر سنة صحيحة") ||
+      message.includes("اختر شهرين مختلفين")) return `${message} أرسل «مساعدة» لأمثلة الأوامر.`;
+  if (message.includes("لا توجد مبيعات") || message.includes("لا توجد بيانات ربحية"))
+    return `${message} جرّب فترة أخرى أو تواصل مع الإدارة.`;
+  if (message.includes("لا يطابق") || message.includes("غير مكتمل") ||
+      message.includes("لا تغطي الفترة"))
+    return "أوقفنا التقرير لأن البيانات أو الإجماليات تحتاج مراجعة. تواصل مع الإدارة قبل الاعتماد عليه.";
+  if (message.includes("يلزم إعداد ربط ERPNext"))
+    return "اتصال بيانات هذا الفرع غير مهيأ حاليًا. تواصل مع الإدارة.";
+  if (message.includes("تعذر الوصول إلى ERPNext") || message.includes("تعذر تشغيل التقرير") ||
+      message.includes("رفض ERPNext"))
+    return "مصدر بيانات ERPNext غير متاح حاليًا لهذا التقرير. حاول لاحقًا أو تواصل مع الإدارة.";
+  return "تعذر إعداد التقرير حاليًا. حاول لاحقًا أو تواصل مع الإدارة؛ سُجل سبب الخطأ للمراجعة.";
+}

@@ -45,11 +45,19 @@ const styles = StyleSheet.create({
 });
 
 function PdfReport({ report }: { report: ReportExport }) {
-  const visibleRows = report.rows.slice(0, 50);
-  const widths = report.columns.map((_, index) => index === 0 && report.columns.length > 1 ? 28 :
-    (report.columns.length > 1 ? 72 / (report.columns.length - 1) : 100));
+  const visibleRows = report.key.startsWith("customer_group_") ? report.rows : report.rows.slice(0, 200);
+  const wide = report.columns.length >= 10;
+  const widths = report.columns.map((_, index) => {
+    if (wide && report.key === "customer_group_sales") return index === 0 ? 24 :
+      index === report.columns.length - 1 ? 10 : 66 / (report.columns.length - 2);
+    if (wide && report.key === "customer_group_profit") return index === 0 ? 20 :
+      index >= report.columns.length - 3 ? (index === report.columns.length - 1 ? 4 : 8) :
+        60 / (report.columns.length - 4);
+    return index === 0 && report.columns.length > 1 ? 28 :
+      (report.columns.length > 1 ? 72 / (report.columns.length - 1) : 100);
+  });
   return <Document title={`${report.title} — قرارة`} author="قرارة HR" language="ar">
-    <Page size="A4" orientation="landscape" style={styles.page} wrap>
+    <Page size={wide ? "A3" : "A4"} orientation="landscape" style={styles.page} wrap>
       <View style={styles.header}><Image src={logo} style={styles.logo} />
         <View style={{ flex: 1 }}><Text style={styles.brand}>قرارة · التقارير الإدارية</Text>
           <Text style={styles.title}>{report.title}</Text></View></View>
@@ -67,6 +75,16 @@ function PdfReport({ report }: { report: ReportExport }) {
       {report.rows.length > visibleRows.length && <Text style={styles.note}>
         يُعرض أول {visibleRows.length} صف في PDF؛ جميع الصفوف ({report.rows.length}) داخل ملف Excel المرفق.</Text>}
       {report.notes?.map((note, index) => <Text key={index} style={styles.note}>{note}</Text>)}
+      {report.audit && <View style={{ marginTop: 14 }}>
+        <Text style={styles.section}>كشف مراجعة الأرقام</Text>
+        <Text style={styles.metadata}>المصدر: {report.audit.sourceReport}</Text>
+        <Text style={styles.metadata}>طريقة الحساب: {report.audit.method}</Text>
+        {report.audit.checks.map((check, index) => <Text key={index} style={styles.note}>
+          {check.period} · المصدر: {check.sourceTotal === null ? "غير قابل للجمع" : number.format(check.sourceTotal)} ·
+          مجموع التفاصيل: {number.format(check.calculatedTotal)} · الفرق: {check.difference === null ? "غير قابل للمقارنة" : number.format(check.difference)} · {check.currency}
+        </Text>)}
+        {report.audit.notes.map((note, index) => <Text key={index} style={styles.note}>{note}</Text>)}
+      </View>}
       <Text fixed style={styles.footer} render={({ pageNumber, totalPages }) =>
         `قرارة HR · صفحة ${pageNumber} من ${totalPages} · التقرير مخصص للمستخدم المصرح له`} />
     </Page>
@@ -128,6 +146,27 @@ function excelReport(report: ReportExport) {
     const row = sheet.addRow([note]);
     sheet.mergeCells(row.number, 1, row.number, width);
     row.getCell(1).font = { name: "Arial", italic: true, color: { argb: "FF8C4E16" } };
+  }
+  if (report.audit) {
+    const audit = workbook.addWorksheet("مراجعة الأرقام", { views: [{ rightToLeft: true }] });
+    audit.addRow(["مصدر التقرير", report.audit.sourceReport]);
+    audit.addRow(["طريقة الحساب", report.audit.method]);
+    audit.addRow([]);
+    const auditHeader = audit.addRow(["الفترة", "إجمالي المصدر", "مجموع التفاصيل", "الفرق", "العملة"]);
+    auditHeader.eachCell(cell => { cell.font = { bold: true, color: { argb: "FF164B49" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDDEFEA" } }; });
+    for (const check of report.audit.checks) {
+      const row = audit.addRow([check.period, check.sourceTotal, check.calculatedTotal,
+        check.difference, check.currency]);
+      for (const index of [2, 3, 4]) row.getCell(index).numFmt = "#,##0.00;[Red](#,##0.00)";
+    }
+    audit.addRow([]);
+    for (const note of report.audit.notes) audit.addRow([note]);
+    audit.getColumn(1).width = 28;
+    audit.getColumn(2).width = 24;
+    audit.getColumn(3).width = 24;
+    audit.getColumn(4).width = 24;
+    audit.getColumn(5).width = 28;
   }
   return workbook;
 }

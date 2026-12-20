@@ -3,7 +3,10 @@ import test from "node:test";
 import { allowedReportCommands, canRunCommand, helpMenu, isHelpCommand, isNumericReportCommand, isReportAlias,
   needsBranchSelection, normalizeCommand, normalizePhone, parseCustomerGroupCommand, resolveReportCommand,
   topDebtorsByCurrency } from "../src/lib/whatsapp-report-policy.ts";
-import { customerGroupPeriod, customerGroupProfitRanking, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
+import { customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
+  customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
+  salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
+import { publicReportError } from "../src/lib/whatsapp-report-errors.ts";
 
 const command = { phrase: "تقرير مدير فرع السبعة", branch_id: "sabaa", enabled: true };
 test("unregistered and wrong-branch numbers cannot request a report", () => {
@@ -90,25 +93,33 @@ test("customer-group commands use month by default, year when supplied, and exis
   const owner = { ...manager, branch_id: "holding", allowed_commands: commands.map(c => c.phrase) };
   assert.equal(resolveReportCommand(manager, "8", commands)?.report_key, "customer_group_sales");
   assert.equal(resolveReportCommand(manager, "9 2026", commands)?.report_key, "customer_group_profit");
-  assert.deepEqual(parseCustomerGroupCommand("8"), { number: "8", branchId: null, year: null, month: null });
-  assert.deepEqual(parseCustomerGroupCommand("8 11"), { number: "8", branchId: null, year: null, month: 11 });
-  assert.deepEqual(parseCustomerGroupCommand("8 شهر 11"), { number: "8", branchId: null, year: null, month: 11 });
-  assert.deepEqual(parseCustomerGroupCommand("8-2026"), { number: "8", branchId: null, year: 2026, month: null });
+  assert.deepEqual(parseCustomerGroupCommand("8"), { number: "8", branchId: null, year: null, month: null, months: null });
+  assert.deepEqual(parseCustomerGroupCommand("8 11"), { number: "8", branchId: null, year: null, month: 11, months: null });
+  assert.deepEqual(parseCustomerGroupCommand("8 شهر 11"), { number: "8", branchId: null, year: null, month: 11, months: null });
+  assert.deepEqual(parseCustomerGroupCommand("8-2026"), { number: "8", branchId: null, year: 2026, month: null, months: null });
   assert.deepEqual(parseCustomerGroupCommand("9 السبعة شهر 11"),
-    { number: "9", branchId: "sabaa", year: null, month: 11 });
+    { number: "9", branchId: "sabaa", year: null, month: 11, months: null });
+  assert.deepEqual(parseCustomerGroupCommand("8 شهور 8 11 12"),
+    { number: "8", branchId: null, year: null, month: null, months: [8, 11, 12] });
+  assert.deepEqual(parseCustomerGroupCommand("9 السبعة شهور 8 11 12 2026"),
+    { number: "9", branchId: "sabaa", year: 2026, month: null, months: [8, 11, 12] });
+  assert.equal(parseCustomerGroupCommand("8 شهور 8 8"), null);
   assert.equal(parseCustomerGroupCommand("8 شهر"), null);
   assert.equal(resolveReportCommand(manager, "8 11", commands)?.report_key, "customer_group_sales");
   assert.equal(resolveReportCommand(manager, "8 شهر 11", commands)?.report_key, "customer_group_sales");
   assert.equal(resolveReportCommand(manager, "8-2026", commands)?.report_key, "customer_group_sales");
   assert.equal(resolveReportCommand(manager, "9 شهر 11", commands)?.report_key, "customer_group_profit");
+  assert.equal(resolveReportCommand(manager, "8 شهور 8 11 12", commands)?.report_key, "customer_group_sales");
   assert.equal(canRunCommand(manager, resolveReportCommand(manager, "8 انباك 2026", commands)), false);
   assert.equal(canRunCommand(manager, resolveReportCommand(manager, "8 انباك شهر 11", commands)), false);
   assert.equal(resolveReportCommand(owner, "8 2026", commands), null);
   assert.equal(needsBranchSelection(owner, "8 2026"), true);
   assert.equal(needsBranchSelection(owner, "8-2026"), true);
   assert.equal(needsBranchSelection(owner, "9 شهر 11"), true);
+  assert.equal(needsBranchSelection(owner, "8 شهور 8 11 12"), true);
   assert.equal(resolveReportCommand(owner, "8 السبعة 2026", commands)?.branch_id, "sabaa");
   assert.equal(resolveReportCommand(owner, "8 السبعة شهر 11", commands)?.branch_id, "sabaa");
+  assert.equal(resolveReportCommand(owner, "8 السبعة شهور 8 11 12", commands)?.branch_id, "sabaa");
   assert.equal(canRunCommand(owner, resolveReportCommand(owner, "9 السبعة 2026", commands)), true);
   assert.equal(isNumericReportCommand("9 السبعة 2026"), true);
   assert.equal(isNumericReportCommand("9-2026"), true);
@@ -123,6 +134,37 @@ test("customer-group commands use month by default, year when supplied, and exis
   assert.throws(() => customerGroupPeriod("2026-02-10", null, 11));
   assert.throws(() => customerGroupPeriod("2026-12-20", null, 13));
   assert.throws(() => customerGroupPeriod("2026-12-20", 2027));
+  assert.deepEqual(customerGroupMonths("2026-12-20", null, [12, 8, 11]),
+    { year: 2026, months: [8, 11, 12], endMonth: 12 });
+  assert.throws(() => customerGroupMonths("2026-02-10", null, [1, 11]));
+});
+test("monthly matrices rank by displayed totals and reconcile ERP source rows", () => {
+  const sales = customerGroupSalesMatrix([
+    { entity: "الجميع", indent: 0, jan: 150, feb: 90 },
+    { entity: "رئيسية", indent: 1, jan: 100, feb: 60 },
+    { entity: "فرعية", indent: 2, jan: 70, feb: 20 },
+    { entity: "مستقلة", indent: 1, jan: 50, feb: 30 },
+  ], [{ month: 1, field: "jan" }, { month: 2, field: "feb" }], [1, 2, 3]);
+  assert.deepEqual(sales.rows.map(row => [row.name, row.total]),
+    [["فرعية", 90], ["مستقلة", 80], ["رئيسية", 70]]);
+  assert.deepEqual(sales.rows[0].amounts, [70, 20, null]);
+  assert.ok(sales.checks.every(check => Math.abs(check.difference) < 0.01));
+  const profit = customerGroupProfitMatrix([
+    { month: 1, rows: [{ customer_group: "أ", gross_profit: 40, selling_amount: 80, currency: "LYD" },
+      { customer_group: "ب", gross_profit: 10, selling_amount: 20, currency: "LYD" },
+      { customer_group: "Total", gross_profit: 50, selling_amount: 100, currency: null }] },
+    { month: 2, rows: [{ customer_group: "أ", gross_profit: 5, selling_amount: 10, currency: "LYD" },
+      { customer_group: "ب", gross_profit: 50, selling_amount: 90, currency: "LYD" },
+      { customer_group: "Total", gross_profit: 55, selling_amount: 100, currency: null }] },
+  ], [1, 2, 3]);
+  assert.deepEqual(profit.rows.map(row => [row.name, row.total]), [["ب", 60], ["أ", 45]]);
+  assert.deepEqual(profit.rows[0].amounts, [10, 50, null]);
+  assert.ok(profit.checks.every(check => check.difference === 0));
+});
+test("public report errors explain input and data failures without exposing internals", () => {
+  assert.match(publicReportError(new Error("اختر شهرًا صحيحًا ليس في المستقبل.")), /شهرًا صحيحًا/);
+  assert.match(publicReportError(new Error("إجمالي الربحية لا يطابق التفاصيل")), /تحتاج مراجعة/);
+  assert.doesNotMatch(publicReportError(new Error("secret_token=abc")), /secret_token/);
 });
 test("customer-group rankings exclude tree rollups and separate profit currencies", () => {
   const sales = customerGroupSalesRanking([

@@ -1,6 +1,8 @@
 // The previous CSS module built with an empty JS export; literal names keep the page styled.
 const styles = {
   actions: "wa-actions",
+  auditBox: "wa-auditBox",
+  auditScroll: "wa-auditScroll",
   activeTab: "wa-activeTab",
   avatar: "wa-avatar",
   badBadge: "wa-badBadge",

@@ -7,6 +7,7 @@ import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/w
 import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand } from "@/lib/whatsapp-report-policy";
 import { clearQrAuthState, readQrAuthState } from "@/lib/whatsapp-qr-auth";
 import { createReportFiles } from "@/lib/whatsapp-report-files";
+import { publicReportError } from "@/lib/whatsapp-report-errors";
 import type { ReportExport } from "@/lib/whatsapp-report-export";
 
 type QrRuntime = { socket: WASocket | null; status: "disconnected" | "connecting" | "qr" | "connected";
@@ -90,7 +91,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       try {
         await socket.sendMessage(found.jid, { text: sendStarted ?
           "تعذر إكمال إرسال ملفات التقرير. حاول لاحقًا أو تواصل مع الإدارة." :
-          "التقرير غير متاح حاليًا لأن بيانات الفرع المطلوبة غير متوفرة. حاول لاحقًا." });
+          publicReportError(error) });
         sendStatus = "sent";
       } catch { /* Keep failure in the audit log. */ }
     }

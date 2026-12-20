@@ -11,7 +11,9 @@ import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
 import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseCustomerGroupCommand, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
-import { customerGroupPeriod, customerGroupProfitRanking, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
+import { customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
+  customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
+  salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
 import type { ReportExport, ReportCell } from "@/lib/whatsapp-report-export";
 
 export { normalizePhone, normalizeCommand } from "@/lib/whatsapp-report-policy";
@@ -35,6 +37,9 @@ function assertErpAccess() {
     throw new Error("إذن استخدام اتصال ERP للتجربة غير مفعّل.");
 }
 const money = (value: number) => new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 }).format(value);
+const monthNames = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس",
+  "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+const monthName = (month: number) => monthNames[month - 1];
 
 async function salesPeriod(branch: string, from: string, to: string) {
   const filters = { branch, from, to, group: "Item Group", measure: "Value" };
@@ -42,8 +47,11 @@ async function salesPeriod(branch: string, from: string, to: string) {
   return { ...result, total: salesTotal(result.data.rows) };
 }
 
-export async function buildCustomerGroupSalesReport(branch: string, year: number | null, month: number | null = null) {
+export async function buildCustomerGroupSalesReport(branch: string, year: number | null,
+  month: number | null = null, months: number[] | null = null) {
   assertErpAccess();
+  if (year !== null && month === null || months !== null)
+    return buildCustomerGroupSalesMatrixReport(branch, year, months);
   const { from, to } = customerGroupPeriod(tripoliDate(), year, month);
   const data = await fetchSalesReport({ branch, from, to, group: "Customer Group", measure: "Value" });
   const ranked = customerGroupSalesRanking(data.rows);
@@ -61,17 +69,31 @@ export async function buildCustomerGroupSalesReport(branch: string, year: number
     summary: [`إجمالي المبيعات: ${money(total)} بعملة الشركة`, `عدد المجموعات ذات المبيعات: ${ranked.length}`],
     columns: ["الترتيب", "مجموعة العميل", "المبيعات بعملة الشركة"],
     rows: ranked.map((row, index) => [index + 1, row.name, row.amount]),
-    notes: ["مبيعات المجموعة الرئيسية لا تشمل مبيعات مجموعاتها الفرعية؛ لا تُحسب المبالغ مرتين."] };
+    notes: ["مبيعات المجموعة الرئيسية لا تشمل مبيعات مجموعاتها الفرعية؛ لا تُحسب المبالغ مرتين."],
+    audit: { sourceReport: "ERPNext · Sales Analytics · Customer Group",
+      method: "مبيعات المجموعة المباشرة = إجمالي المجموعة في ERPNext ناقص إجماليات فروعها المباشرة.",
+      checks: [{ period: `${from} — ${to}`, sourceTotal: Number(data.rows[0]?.total ?? 0),
+        calculatedTotal: total, difference: total - Number(data.rows[0]?.total ?? 0), currency: "عملة الشركة" }],
+      notes: ["المطابقة مع إجمالي تقرير ERPNext لا تعني اعتماد المعالجة المحاسبية قبل مراجعة المحاسبين."] } };
   return { text: lines.join("\n"), source: "ERPNext", document };
 }
 
-export async function buildCustomerGroupProfitReport(branch: string, year: number | null, month: number | null = null) {
+export async function buildCustomerGroupProfitReport(branch: string, year: number | null,
+  month: number | null = null, months: number[] | null = null) {
   assertErpAccess();
+  if (year !== null && month === null || months !== null)
+    return buildCustomerGroupProfitMatrixReport(branch, year, months);
   const { from, to } = customerGroupPeriod(tripoliDate(), year, month);
   const data = await fetchProfitReport(branch, from, to, "Customer Group");
   const ranked = customerGroupProfitRanking(data.rows);
   if (!ranked.length) throw new Error("لا توجد بيانات ربحية لمجموعات العملاء في الفترة المحددة.");
   const currencies = [...new Set(ranked.map(row => row.currency))];
+  const profitSourceRow = data.rows.find(row => String(row.customer_group).toLowerCase() === "total");
+  const profitSource = currencies.length === 1 && profitSourceRow?.gross_profit != null ?
+    Number(profitSourceRow.gross_profit) : null;
+  const profitCalculated = ranked.reduce((sum, row) => sum + row.amount, 0);
+  if (profitSource !== null && (!Number.isFinite(profitSource) || Math.abs(profitCalculated - profitSource) > 0.01))
+    throw new Error("إجمالي الربحية لا يطابق تفاصيل تقرير ERPNext.");
   const lines = [`📊 تحليل الربحية حسب مجموعة العميل — ${data.branch}`,
     `الفترة: ${from} إلى ${to}`];
   const rows: ReportCell[][] = [];
@@ -91,7 +113,106 @@ export async function buildCustomerGroupProfitReport(branch: string, year: numbe
     summary: currencies.map(currency => `${currency}: ربح إجمالي ${money(ranked.filter(row => row.currency === currency)
       .reduce((sum, row) => sum + row.amount, 0))}`),
     columns: ["الترتيب", "مجموعة العميل", "المبيعات", "الربح الإجمالي", "العملة"], rows,
-    notes: ["الترتيب من أعلى ربح إجمالي إلى أقل ربح داخل كل عملة. لا تُجمع العملات المختلفة."] };
+    notes: ["الترتيب من أعلى ربح إجمالي إلى أقل ربح داخل كل عملة. لا تُجمع العملات المختلفة."],
+    audit: { sourceReport: "ERPNext · Gross Profit · Customer Group",
+      method: "الربح الإجمالي = قيمة البيع ناقص قيمة الشراء كما يعرضها تقرير ERPNext؛ تُدرج المرتجعات حسب إعداد التقرير.",
+      checks: [{ period: `${from} — ${to}`, sourceTotal: profitSource,
+        calculatedTotal: profitCalculated, difference: profitSource === null ? null : profitCalculated - profitSource,
+        currency: currencies.length === 1 ? currencies[0] : "عملات متعددة" }],
+      notes: ["تُفصل العملات. راجع المحاسب لتأكيد تكلفة الشراء والمرتجعات قبل اعتماد الربحية."] } };
+  return { text: lines.join("\n"), source: "ERPNext", document };
+}
+
+async function buildCustomerGroupSalesMatrixReport(branch: string, requestedYear: number | null,
+  requestedMonths: number[] | null) {
+  const today = tripoliDate();
+  const selection = customerGroupMonths(today, requestedYear, requestedMonths);
+  const from = `${selection.year}-01-01`;
+  const to = selection.year === Number(today.slice(0, 4)) ? today : `${selection.year}-12-31`;
+  const data = await fetchSalesReport({ branch, from, to, group: "Customer Group", measure: "Value" });
+  const monthColumns = data.columns.filter(column => column.fieldname !== "entity" && column.fieldname !== "total");
+  if (monthColumns.length !== selection.endMonth)
+    throw new Error("أعمدة الشهور في تحليل المبيعات لا تغطي الفترة المطلوبة.");
+  const displayedMonths = requestedMonths ? selection.months : Array.from({ length: 12 }, (_, index) => index + 1);
+  const fields = monthColumns.map((column, index) => ({ month: index + 1, field: column.fieldname }));
+  const matrix = customerGroupSalesMatrix(data.rows, fields, displayedMonths);
+  if (!matrix.rows.length) throw new Error("لا توجد مبيعات لمجموعات العملاء في الشهور المحددة.");
+  const total = matrix.rows.reduce((sum, row) => sum + row.total, 0);
+  const period = requestedMonths ? `شهور ${selection.months.join("، ")} من ${selection.year}` :
+    `${selection.year}-01-01 — ${to}`;
+  const lines = [`📈 تحليل المبيعات حسب مجموعة العميل — ${data.branchName}`, `الفترة: ${period}`,
+    `الإجمالي: ${money(total)} بعملة الشركة`, "الترتيب حسب إجمالي الشهور المعروضة:"];
+  matrix.rows.slice(0, 20).forEach((row, index) => lines.push(`${index + 1}. ${row.name}: ${money(row.total)}`));
+  if (matrix.rows.length > 20) lines.push(`و${matrix.rows.length - 20} مجموعة أخرى في الملفين.`);
+  if (!requestedMonths && selection.endMonth < 12) lines.push("الشهور القادمة بلا بيانات بعد.");
+  lines.push(`المصدر: ERPNext · آخر تحديث: ${data.fetchedAt}`);
+  const document: ReportExport = { key: "customer_group_sales", branchId: branch,
+    title: "تحليل المبيعات حسب مجموعة العميل", branch: data.branchName, period,
+    source: "ERPNext", updatedAt: data.fetchedAt,
+    summary: [`إجمالي الشهور المعروضة: ${money(total)} بعملة الشركة`, `مجموعات العملاء: ${matrix.rows.length}`],
+    columns: ["مجموعة العميل", ...displayedMonths.map(monthName), "الإجمالي"],
+    rows: matrix.rows.map(row => [row.name, ...row.amounts, row.total]),
+    notes: ["الشهر الجاري حتى تاريخ الطلب؛ الشهور القادمة فارغة وليست صفرًا.",
+      "مبيعات المجموعة الرئيسية لا تشمل فروعها؛ لا تُحسب المبيعات مرتين."],
+    audit: { sourceReport: "ERPNext · Sales Analytics · Customer Group · Monthly",
+      method: "قيمة كل مجموعة في الشهر = قيمة المجموعة في ERPNext ناقص إجماليات فروعها المباشرة. الإجمالي هو مجموع الشهور المعروضة.",
+      checks: matrix.checks.filter(check => displayedMonths.includes(check.month)).map(check => ({
+        period: `${selection.year}-${String(check.month).padStart(2, "0")}`,
+        sourceTotal: check.source, calculatedTotal: check.calculated,
+        difference: check.difference, currency: "عملة الشركة" })),
+      notes: ["المطابقة مع إجمالي ERPNext لا تعني اعتماد تعريف المبيعات محاسبيًا قبل مراجعة المحاسبين."] } };
+  return { text: lines.join("\n"), source: "ERPNext", document };
+}
+
+async function buildCustomerGroupProfitMatrixReport(branch: string, requestedYear: number | null,
+  requestedMonths: number[] | null) {
+  const today = tripoliDate();
+  const selection = customerGroupMonths(today, requestedYear, requestedMonths);
+  const displayedMonths = requestedMonths ? selection.months : Array.from({ length: 12 }, (_, index) => index + 1);
+  const reports: { month: number; rows: Record<string, string | number | null>[];
+    fetchedAt: string; branch: string }[] = [];
+  for (let start = 0; start < selection.months.length; start += 3) {
+    const batch = selection.months.slice(start, start + 3);
+    const fetched = await Promise.all(batch.map(async month => {
+      const dates = customerGroupPeriod(today, selection.year, month);
+      const data = await fetchProfitReport(branch, dates.from, dates.to, "Customer Group");
+      return { month, rows: data.rows, fetchedAt: data.fetchedAt, branch: data.branch };
+    }));
+    reports.push(...fetched);
+  }
+  const matrix = customerGroupProfitMatrix(reports, displayedMonths);
+  if (!matrix.rows.length) throw new Error("لا توجد بيانات ربحية لمجموعات العملاء في الشهور المحددة.");
+  const period = requestedMonths ? `شهور ${selection.months.join("، ")} من ${selection.year}` :
+    `${selection.year}-01-01 — ${selection.year === Number(today.slice(0, 4)) ? today : `${selection.year}-12-31`}`;
+  const currencies = [...new Set(matrix.rows.map(row => row.currency))];
+  const lines = [`📊 تحليل الربحية حسب مجموعة العميل — ${reports[0].branch}`, `الفترة: ${period}`,
+    "الترتيب حسب إجمالي الربح في الشهور المعروضة:"];
+  for (const currency of currencies) {
+    const group = matrix.rows.filter(row => row.currency === currency);
+    lines.push(`\n${currency}: ربح ${money(group.reduce((sum, row) => sum + row.total, 0))}`);
+    group.slice(0, 20).forEach((row, index) => lines.push(
+      `${index + 1}. ${row.name}: ربح ${money(row.total)} · مبيعات ${money(row.sales)}`));
+    if (group.length > 20) lines.push(`و${group.length - 20} مجموعة أخرى في الملفين.`);
+  }
+  if (!requestedMonths && selection.endMonth < 12) lines.push("الشهور القادمة بلا بيانات بعد.");
+  const fetchedAt = reports.map(report => report.fetchedAt).sort().at(-1)!;
+  lines.push(`المصدر: ERPNext · آخر تحديث: ${fetchedAt}`);
+  const document: ReportExport = { key: "customer_group_profit", branchId: branch,
+    title: "تحليل الربحية حسب مجموعة العميل", branch: reports[0].branch, period,
+    source: "ERPNext", updatedAt: fetchedAt,
+    summary: currencies.map(currency => `${currency}: ربح ${money(matrix.rows.filter(row => row.currency === currency)
+      .reduce((sum, row) => sum + row.total, 0))}`),
+    columns: ["مجموعة العميل", ...displayedMonths.map(monthName), "إجمالي الربح", "إجمالي المبيعات", "العملة"],
+    rows: matrix.rows.map(row => [row.name, ...row.amounts, row.total, row.sales, row.currency]),
+    notes: ["الترتيب حسب إجمالي الربح داخل كل عملة؛ لا تُجمع العملات المختلفة.",
+      "الشهر الجاري حتى تاريخ الطلب؛ الشهور القادمة فارغة وليست صفرًا."],
+    audit: { sourceReport: "ERPNext · Gross Profit · Customer Group · Monthly",
+      method: "الربح الشهري كما يعرضه Gross Profit. إجمالي المجموعة = مجموع الأرباح الشهرية للفترة المعروضة.",
+      checks: matrix.checks.map(check => ({ period: `${selection.year}-${String(check.month).padStart(2, "0")}`,
+        sourceTotal: check.source, calculatedTotal: check.calculated,
+        difference: check.difference, currency: check.currency || "عملات متعددة أو غير محددة" })),
+      notes: ["إذا تعددت العملات فلا تُقارن بإجمالي واحد.",
+        "المطابقة مع ERPNext لا تغني عن مراجعة المحاسب لتكلفة الشراء والمرتجعات."] } };
   return { text: lines.join("\n"), source: "ERPNext", document };
 }
 
@@ -172,7 +293,14 @@ export async function buildStagnantStockReport(branch: string) {
     title: "الأصناف دون بيع خلال ستة أشهر", branch: input.name, period: `${from} — ${today}`,
     source, updatedAt: input.source.fetchedAt, summary: [`الأصناف المؤكدة ذات رصيد متوفر: ${count}`],
     columns: ["الصنف", "الرمز", "الكمية المتوفرة", "الوحدة", "متوفر منذ"], rows,
-    notes: ["الترتيب من الأكبر إلى الأقل داخل كل وحدة قياس. استُبعدت الأصناف حديثة التوفر والبيانات غير المؤكدة."] };
+    notes: ["الترتيب من الأكبر إلى الأقل داخل كل وحدة قياس. استُبعدت الأصناف حديثة التوفر والبيانات غير المؤكدة."],
+    audit: { sourceReport: `${source} · تحليل المبيعات وحركة المخزون`,
+      method: "صنف برصيد موجب، متوفر منذ بداية الفترة، وصافي بيعه صفر خلال ستة أشهر، مع سجل حركة مكتمل.",
+      checks: [{ period: `${from} — ${today}`, sourceTotal: null, calculatedTotal: count,
+        difference: null, currency: "صنف" }],
+      notes: ["لا يوجد إجمالي مستقل للأصناف الراكدة في المصدر للمطابقة الآلية.",
+        ...(coverage ? [`تغطية الأشهر: ${coverage.completeMonths} من ${coverage.totalMonths}.`] : []),
+        "يلزم اعتماد تعريف الركود ومعالجة التحويلات من المحاسبين وإدارة المخزون."] } };
   return { text: lines.join("\n"), source, document };
 }
 
@@ -257,7 +385,13 @@ export async function buildReceivablesReport(branch: string) {
     columns: ["العميل", "رمز العميل", "الرصيد", "العملة", "آخر سداد"],
     rows: [...byCurrency].flatMap(([, group]) => group.top.map(row =>
       [row.name, row.customerCode, row.balance, row.currency, row.lastPayment])),
-    notes: ["يضم الجدول أعلى 20 مدينًا لكل عملة؛ لا تُجمع العملات في إجمالي واحد."] };
+    notes: ["يضم الجدول أعلى 20 مدينًا لكل عملة؛ لا تُجمع العملات في إجمالي واحد."],
+    audit: { sourceReport: `${debts.source} · تقرير مديونية العملاء`,
+      method: "إجمالي المديونية = مجموع الأرصدة المدينة الموجبة لكل عملة؛ أعلى 20 عميلًا للعرض فقط.",
+      checks: [...byCurrency].map(([currency, group]) => ({ period: `حتى ${to}`,
+        sourceTotal: null, calculatedTotal: group.total, difference: null, currency })),
+      notes: ["مصدر التقرير لا يوفّر هنا إجماليًا مستقلًا للمطابقة الآلية؛ لا تستنتج الإجمالي من أعلى 20 فقط.",
+        "تعريف الأرصدة الدائنة والتسويات وتاريخ الاستحقاق يحتاج اعتماد المحاسبين."] } };
   return { text: lines.join("\n"), source: debts.source, document };
 }
 
@@ -333,6 +467,11 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
   if (!command && needsBranchSelection(user, commandText))
     return { status: "success" as const, userName: user.name, reportKey: "help", branch: null,
       source: null, text: "اذكر اسم الفرع مع الطلب. مثال: «1 السبعة» للمخزون أو «8 السبعة شهر 11» لمبيعات مجموعات العملاء. أرسل «مساعدة» لعرض كل الخيارات." };
+  if (!command && /^[89](?:[ -]|$)/.test(commandText) && (commands || []).some(item =>
+    item.report_key === (commandText.startsWith("8") ? "customer_group_sales" : "customer_group_profit") &&
+    canRunCommand(user, item)))
+    return { status: "success" as const, userName: user.name, reportKey: "help", branch: null,
+      source: null, text: "صيغة الفترة غير مفهومة. أمثلة: «8 11» لشهر، «8 2026» للسنة، أو «8 شهور 8 11 12» للمقارنة. استبدل 8 بـ9 للربحية، وأضف اسم الفرع إذا كانت لك صلاحية عدة فروع." };
   if (!command) return { status: "ignored" as const, userName: user.name, reportKey: null, branch: null, source: null, text: "" };
   if (!canRunCommand(user, command))
     return { status: "denied" as const, userName: user.name, reportKey: command.report_key, branch: command.branch_id, source: null, text: "" };
@@ -344,8 +483,10 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     command.report_key === "sales_month" ? await buildSalesMonthReport(command.branch_id) :
     command.report_key === "stagnant_stock" ? await buildStagnantStockReport(command.branch_id) :
     command.report_key === "branch_comparison" ? await buildBranchComparisonReport() :
-    command.report_key === "customer_group_sales" ? await buildCustomerGroupSalesReport(command.branch_id, groupPeriod?.year ?? null, groupPeriod?.month ?? null) :
-    command.report_key === "customer_group_profit" ? await buildCustomerGroupProfitReport(command.branch_id, groupPeriod?.year ?? null, groupPeriod?.month ?? null) : null;
+    command.report_key === "customer_group_sales" ? await buildCustomerGroupSalesReport(command.branch_id,
+      groupPeriod?.year ?? null, groupPeriod?.month ?? null, groupPeriod?.months ?? null) :
+    command.report_key === "customer_group_profit" ? await buildCustomerGroupProfitReport(command.branch_id,
+      groupPeriod?.year ?? null, groupPeriod?.month ?? null, groupPeriod?.months ?? null) : null;
   if (!result) throw new Error("نوع التقرير غير مدعوم.");
   return { status: "success" as const, userName: user.name, reportKey: command.report_key,
     branch: command.branch_id, source: result.source, text: result.text, document: result.document };

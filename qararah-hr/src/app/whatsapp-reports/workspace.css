@@ -16,7 +16,7 @@
 .wa-summaryCard span{color:var(--muted);font-size:11px}
 .wa-summaryCard strong{overflow-wrap:anywhere;color:#173c47;font-size:20px;line-height:1.5;text-align:right}
 .wa-summaryCard .wa-dateValue{font-size:15px}
-.wa-summaryCard small{color:#8998a6;font-size:10px}
+.wa-summaryCard small{color:#8998a6;font-size:10px;line-height:1.5;overflow-wrap:anywhere}
 .wa-setupBanner{display:flex;align-items:center;gap:14px;margin:-4px 0 18px;padding:16px 18px;border:1px solid #f0d49e;border-radius:14px;background:linear-gradient(110deg,#fff9ec,#fffdf8);color:#674b1f}
 .wa-setupNumber{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:10px;background:#fce7bb;color:#8b5a12;font-size:15px;font-weight:800}
 .wa-setupBanner>div{min-width:0;flex:1}
@@ -102,6 +102,13 @@
 .wa-testGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
 .wa-previewBox{min-width:0;padding:17px;border:1px solid #dfe8e9;border-radius:13px;background:#f7faf9}
 .wa-previewBox pre{max-height:450px;overflow:auto;margin:10px 0 0;padding:17px;border:1px solid #d7e7e2;border-radius:10px;background:#fff;color:#243f3b;font-family:inherit;font-size:12px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere;direction:rtl}
+.wa-auditBox{margin-top:18px;padding:15px;border:1px solid #cde5dd;border-radius:12px;background:#fff}
+.wa-auditBox h3{margin:0 0 10px;color:#176e65;font-size:14px}
+.wa-auditBox p{margin:6px 0;color:#344d53;font-size:11px;line-height:1.8}
+.wa-auditScroll{max-width:100%;overflow-x:auto;margin-top:10px}
+.wa-auditBox table{width:100%;border-collapse:collapse;min-width:540px;font-size:11px}
+.wa-auditBox th,.wa-auditBox td{padding:8px;border-bottom:1px solid #e3ece9;text-align:right;white-space:nowrap}
+.wa-auditBox th{background:#edf7f3;color:#176e65}
 .wa-testResult{padding:10px;border-radius:8px;background:#eaf6ef;color:#23714d;font-size:11px;line-height:1.7}
 .wa-sendBox{display:grid;justify-items:start;gap:7px;margin-top:5px;padding:16px;border:1px solid #cce8db;border-radius:12px;background:#f2faf6}
 .wa-sendBox strong{font-size:12px}
@@ -118,3 +125,4 @@
 @media(max-width:650px){.wa-page{padding:14px 9px 28px}.wa-hero{display:block;min-height:0;padding:18px 16px;border-radius:15px}.wa-hero h1{font-size:23px}.wa-hero p{font-size:11px}.wa-heroBadges{align-items:flex-start;flex-direction:row;flex-wrap:wrap;margin-top:16px}.wa-summaryGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.wa-summaryCard{min-height:85px}.wa-summaryCard:last-child{grid-column:1/-1}.wa-summaryCard strong{font-size:16px}.wa-summaryCard .wa-dateValue{font-size:13px}.wa-tabs button{flex:none;padding:10px 12px;font-size:11px}.wa-panel{padding:15px 13px;border-radius:13px}.wa-sectionHeading{flex-wrap:wrap;margin-bottom:15px}.wa-sectionHeading h2{font-size:16px}.wa-infoList div{grid-template-columns:100px minmax(0,1fr);gap:6px}.wa-choiceGrid,.wa-menuList{grid-template-columns:1fr}.wa-userDetails .wa-choiceGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.wa-userCard summary{gap:7px}.wa-userCard .wa-goodBadge,.wa-userCard .wa-mutedBadge{font-size:8px}.wa-actions button{flex:1}.wa-sendBox .wa-primaryButton{width:100%}.wa-logTop{align-items:flex-start}.wa-logMeta{gap:5px 10px}}
 @media(max-width:390px){.wa-userDetails .wa-choiceGrid{grid-template-columns:1fr}.wa-summaryGrid{grid-template-columns:1fr}.wa-summaryCard:last-child{grid-column:auto}}
 @media(max-width:650px){.wa-heroAction{width:100%;min-width:0}.wa-setupBanner{align-items:flex-start;flex-wrap:wrap;padding:13px}.wa-setupBanner button{width:100%}}
+@media(max-width:650px){.wa-summaryCard:last-child{grid-column:auto}}

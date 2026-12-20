@@ -1,4 +1,11 @@
 export type ReportCell = string | number | null;
+export type ReportAudit = {
+  sourceReport: string;
+  method: string;
+  checks: { period: string; sourceTotal: number | null; calculatedTotal: number;
+    difference: number | null; currency: string }[];
+  notes: string[];
+};
 export type ReportExport = {
   key: string;
   branchId: string;
@@ -11,6 +18,7 @@ export type ReportExport = {
   columns: string[];
   rows: ReportCell[][];
   notes?: string[];
+  audit?: ReportAudit;
 };
 
 export function reportFileBase(report: ReportExport) {

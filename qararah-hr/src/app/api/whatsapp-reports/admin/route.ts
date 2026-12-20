@@ -168,7 +168,9 @@ export async function POST(request: Request) {
           command_text: String(input.phrase || "").slice(0, 500), report_key: result.reportKey,
           branch_id: result.branch, source: result.source, status: "success", send_status: "sent" });
       }
-      return Response.json({ text: result.text, source: result.source, sent: input.action === "send_test" });
+      return Response.json({ text: result.text, source: result.source,
+        audit: "document" in result ? result.document?.audit || null : null,
+        sent: input.action === "send_test" });
     } catch (error) {
       if (input.action === "send_test") await db.from("whatsapp_report_logs").insert({ sender,
         user_name: evaluated?.userName, command_text: String(input.phrase || "").slice(0, 500),
