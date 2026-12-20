@@ -3,14 +3,15 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { tripoliDate } from "@/lib/qararah-exchange";
 import { fetchSalesReport } from "@/lib/erpnext-sales";
+import { fetchProfitReport } from "@/lib/qararah-profit-report";
 import { fetchDebts } from "@/lib/erpnext-debts";
 import { fetchPayables } from "@/lib/erpnext-payables";
 import { fetchStock } from "@/lib/erpnext-stock";
 import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
-import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
-import { dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
+import { reportBranches, canRunCommand, customerGroupYear, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
+import { customerGroupPeriod, customerGroupProfitRanking, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
 import type { ReportExport, ReportCell } from "@/lib/whatsapp-report-export";
 
 export { normalizePhone, normalizeCommand } from "@/lib/whatsapp-report-policy";
@@ -39,6 +40,59 @@ async function salesPeriod(branch: string, from: string, to: string) {
   const filters = { branch, from, to, group: "Item Group", measure: "Value" };
   const result = await withFallback(() => fetchSalesReport(filters), () => salesFromDrive(filters));
   return { ...result, total: salesTotal(result.data.rows) };
+}
+
+export async function buildCustomerGroupSalesReport(branch: string, year: number | null) {
+  assertErpAccess();
+  const { from, to } = customerGroupPeriod(tripoliDate(), year);
+  const data = await fetchSalesReport({ branch, from, to, group: "Customer Group", measure: "Value" });
+  const ranked = customerGroupSalesRanking(data.rows);
+  if (!ranked.length) throw new Error("لا توجد مبيعات لمجموعات العملاء في الفترة المحددة.");
+  const total = ranked.reduce((sum, row) => sum + row.amount, 0);
+  const lines = [`📈 تحليل المبيعات حسب مجموعة العميل — ${data.branchName}`,
+    `الفترة: ${from} إلى ${to}`, `إجمالي المبيعات: ${money(total)} بعملة الشركة`,
+    `المجموعات مرتبة حسب مبيعاتها المباشرة:`];
+  ranked.slice(0, 20).forEach((row, index) => lines.push(`${index + 1}. ${row.name}: ${money(row.amount)}`));
+  if (ranked.length > 20) lines.push(`و${ranked.length - 20} مجموعة أخرى في الملفين.`);
+  lines.push(`المصدر: ERPNext · آخر تحديث: ${data.fetchedAt}`);
+  const document: ReportExport = { key: "customer_group_sales", branchId: branch,
+    title: "تحليل المبيعات حسب مجموعة العميل", branch: data.branchName, period: `${from} — ${to}`,
+    source: "ERPNext", updatedAt: data.fetchedAt,
+    summary: [`إجمالي المبيعات: ${money(total)} بعملة الشركة`, `عدد المجموعات ذات المبيعات: ${ranked.length}`],
+    columns: ["الترتيب", "مجموعة العميل", "المبيعات بعملة الشركة"],
+    rows: ranked.map((row, index) => [index + 1, row.name, row.amount]),
+    notes: ["مبيعات المجموعة الرئيسية لا تشمل مبيعات مجموعاتها الفرعية؛ لا تُحسب المبالغ مرتين."] };
+  return { text: lines.join("\n"), source: "ERPNext", document };
+}
+
+export async function buildCustomerGroupProfitReport(branch: string, year: number | null) {
+  assertErpAccess();
+  const { from, to } = customerGroupPeriod(tripoliDate(), year);
+  const data = await fetchProfitReport(branch, from, to, "Customer Group");
+  const ranked = customerGroupProfitRanking(data.rows);
+  if (!ranked.length) throw new Error("لا توجد بيانات ربحية لمجموعات العملاء في الفترة المحددة.");
+  const currencies = [...new Set(ranked.map(row => row.currency))];
+  const lines = [`📊 تحليل الربحية حسب مجموعة العميل — ${data.branch}`,
+    `الفترة: ${from} إلى ${to}`];
+  const rows: ReportCell[][] = [];
+  for (const currency of currencies) {
+    const group = ranked.filter(row => row.currency === currency);
+    const total = group.reduce((sum, row) => sum + row.amount, 0);
+    lines.push(`\n${currency} — الربح الإجمالي: ${money(total)}`);
+    group.slice(0, 20).forEach((row, index) => lines.push(
+      `${index + 1}. ${row.name}: ربح ${money(row.amount)} · مبيعات ${money(row.sales)}`));
+    if (group.length > 20) lines.push(`و${group.length - 20} مجموعة أخرى في الملفين.`);
+    group.forEach((row, index) => rows.push([index + 1, row.name, row.sales, row.amount, row.currency]));
+  }
+  lines.push(`\nالمصدر: ERPNext · آخر تحديث: ${data.fetchedAt}`);
+  const document: ReportExport = { key: "customer_group_profit", branchId: branch,
+    title: "تحليل الربحية حسب مجموعة العميل", branch: data.branch, period: `${from} — ${to}`,
+    source: "ERPNext", updatedAt: data.fetchedAt,
+    summary: currencies.map(currency => `${currency}: ربح إجمالي ${money(ranked.filter(row => row.currency === currency)
+      .reduce((sum, row) => sum + row.amount, 0))}`),
+    columns: ["الترتيب", "مجموعة العميل", "المبيعات", "الربح الإجمالي", "العملة"], rows,
+    notes: ["الترتيب من أعلى ربح إجمالي إلى أقل ربح داخل كل عملة. لا تُجمع العملات المختلفة."] };
+  return { text: lines.join("\n"), source: "ERPNext", document };
 }
 
 export async function buildSalesTodayReport(branch: string) {
@@ -278,7 +332,7 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
   const command = resolveReportCommand(user, commandText, commands || []);
   if (!command && needsBranchSelection(user, commandText))
     return { status: "success" as const, userName: user.name, reportKey: "help", branch: null,
-      source: null, text: "اذكر اسم الفرع مع الطلب. مثال: «1 السبعة» للمخزون أو «2 السبعة» للمديونية. أرسل «مساعدة» لعرض كل الخيارات." };
+      source: null, text: "اذكر اسم الفرع مع الطلب. مثال: «1 السبعة» للمخزون أو «8 السبعة 2026» لمبيعات مجموعات العملاء. أرسل «مساعدة» لعرض كل الخيارات." };
   if (!command) return { status: "ignored" as const, userName: user.name, reportKey: null, branch: null, source: null, text: "" };
   if (!canRunCommand(user, command))
     return { status: "denied" as const, userName: user.name, reportKey: command.report_key, branch: command.branch_id, source: null, text: "" };
@@ -288,7 +342,9 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     command.report_key === "sales_today" ? await buildSalesTodayReport(command.branch_id) :
     command.report_key === "sales_month" ? await buildSalesMonthReport(command.branch_id) :
     command.report_key === "stagnant_stock" ? await buildStagnantStockReport(command.branch_id) :
-    command.report_key === "branch_comparison" ? await buildBranchComparisonReport() : null;
+    command.report_key === "branch_comparison" ? await buildBranchComparisonReport() :
+    command.report_key === "customer_group_sales" ? await buildCustomerGroupSalesReport(command.branch_id, customerGroupYear(commandText)) :
+    command.report_key === "customer_group_profit" ? await buildCustomerGroupProfitReport(command.branch_id, customerGroupYear(commandText)) : null;
   if (!result) throw new Error("نوع التقرير غير مدعوم.");
   return { status: "success" as const, userName: user.name, reportKey: command.report_key,
     branch: command.branch_id, source: result.source, text: result.text, document: result.document };

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { allowedReportCommands, canRunCommand, helpMenu, isHelpCommand, isNumericReportCommand, isReportAlias,
+import { allowedReportCommands, canRunCommand, customerGroupYear, helpMenu, isHelpCommand, isNumericReportCommand, isReportAlias,
   needsBranchSelection, normalizeCommand, normalizePhone, resolveReportCommand, topDebtorsByCurrency } from "../src/lib/whatsapp-report-policy.ts";
-import { dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
+import { customerGroupPeriod, customerGroupProfitRanking, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate, salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
 
 const command = { phrase: "تقرير مدير فرع السبعة", branch_id: "sabaa", enabled: true };
 test("unregistered and wrong-branch numbers cannot request a report", () => {
@@ -78,6 +78,51 @@ test("options four through seven preserve branch boundaries", () => {
   assert.equal(resolveReportCommand(owner, "7 السبعة", commands), null);
   assert.match(helpMenu(owner, commands), /7\. مقارنة الفروع/);
   assert.doesNotMatch(helpMenu(manager, commands), /مقارنة الفروع/);
+});
+test("customer-group commands use month by default, year when supplied, and existing grants", () => {
+  const commands = [
+    { phrase: "تحليل مبيعات مجموعات العملاء السبعة", report_key: "customer_group_sales", branch_id: "sabaa", enabled: true },
+    { phrase: "تحليل ربحية مجموعات العملاء السبعة", report_key: "customer_group_profit", branch_id: "sabaa", enabled: true },
+    { phrase: "تحليل مبيعات مجموعات العملاء انباك", report_key: "customer_group_sales", branch_id: "enbaak", enabled: true },
+  ];
+  const manager = { enabled: true, branch_id: "sabaa", allowed_commands: commands.slice(0, 2).map(c => c.phrase) };
+  const owner = { ...manager, branch_id: "holding", allowed_commands: commands.map(c => c.phrase) };
+  assert.equal(resolveReportCommand(manager, "8", commands)?.report_key, "customer_group_sales");
+  assert.equal(resolveReportCommand(manager, "9 2026", commands)?.report_key, "customer_group_profit");
+  assert.equal(customerGroupYear("8"), null);
+  assert.equal(customerGroupYear("8 السبعة 2026"), 2026);
+  assert.equal(canRunCommand(manager, resolveReportCommand(manager, "8 انباك 2026", commands)), false);
+  assert.equal(resolveReportCommand(owner, "8 2026", commands), null);
+  assert.equal(needsBranchSelection(owner, "8 2026"), true);
+  assert.equal(resolveReportCommand(owner, "8 السبعة 2026", commands)?.branch_id, "sabaa");
+  assert.equal(canRunCommand(owner, resolveReportCommand(owner, "9 السبعة 2026", commands)), true);
+  assert.equal(isNumericReportCommand("9 السبعة 2026"), true);
+  assert.match(helpMenu(manager, commands), /8 2026/);
+  assert.doesNotMatch(helpMenu(manager, commands), /انباك/);
+  assert.deepEqual(customerGroupPeriod("2026-12-20", null), { from: "2026-12-01", to: "2026-12-20" });
+  assert.deepEqual(customerGroupPeriod("2026-12-20", 2026), { from: "2026-01-01", to: "2026-12-20" });
+  assert.deepEqual(customerGroupPeriod("2026-12-20", 2025), { from: "2025-01-01", to: "2025-12-31" });
+  assert.throws(() => customerGroupPeriod("2026-12-20", 2027));
+});
+test("customer-group rankings exclude tree rollups and separate profit currencies", () => {
+  const sales = customerGroupSalesRanking([
+    { indent: 0, entity: "جميع مجموعات العملاء", total: 150 },
+    { indent: 1, entity: "رئيسية", total: 100 },
+    { indent: 2, entity: "فرعية", total: 70 },
+    { indent: 1, entity: "مستقلة", total: 50 },
+  ]);
+  assert.deepEqual(sales, [{ name: "فرعية", amount: 70 }, { name: "مستقلة", amount: 50 },
+    { name: "رئيسية", amount: 30 }]);
+  assert.equal(sales.reduce((sum, row) => sum + row.amount, 0), 150);
+  const profit = customerGroupProfitRanking([
+    { customer_group: "أ", gross_profit: 20, selling_amount: 50, currency: "LYD" },
+    { customer_group: "ب", gross_profit: 70, selling_amount: 100, currency: "LYD" },
+    { customer_group: "ج", gross_profit: 100, selling_amount: 200, currency: "USD" },
+    { customer_group: "Total", gross_profit: 190, selling_amount: 350, currency: null },
+  ]);
+  assert.deepEqual(profit.map(row => row.name), ["ب", "أ", "ج"]);
+  assert.throws(() => customerGroupSalesRanking([{ indent: 0, entity: "الجميع", total: 2 },
+    { indent: 1, entity: "أ", total: null }]));
 });
 test("sales periods compare matching days and reject invalid totals", () => {
   assert.equal(shiftMonthClamped("2026-08-31", -6), "2026-02-28");

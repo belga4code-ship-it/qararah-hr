@@ -13,6 +13,66 @@ export function salesTotal(rows: SalesTotalRow[]) {
   return total;
 }
 
+export function customerGroupSalesRanking(rows: SalesTotalRow[]) {
+  if (!rows.length) return [];
+  const rootTotal = Number(rows[0].total);
+  if (!rows[0].entity || Number(rows[0].indent) !== 0 || rows[0].total === null ||
+      rows[0].total === undefined || !Number.isFinite(rootTotal))
+    throw new Error("إجمالي مجموعات العملاء في تقرير المبيعات غير صالح.");
+  const ranked: { name: string; amount: number }[] = [];
+  for (let index = 1; index < rows.length; index++) {
+    const row = rows[index];
+    const name = String(row.entity || "").trim();
+    const indent = Number(row.indent);
+    const total = Number(row.total);
+    if (!name || !Number.isInteger(indent) || indent < 1 || row.total === null ||
+        row.total === undefined || !Number.isFinite(total))
+      throw new Error("تجميع مجموعات العملاء في تقرير المبيعات غير مكتمل.");
+    let direct = total;
+    for (let child = index + 1; child < rows.length; child++) {
+      const childIndent = Number(rows[child].indent);
+      if (!Number.isInteger(childIndent)) throw new Error("ترتيب مجموعات العملاء غير صالح.");
+      if (childIndent <= indent) break;
+      if (childIndent === indent + 1) {
+        const childTotal = Number(rows[child].total);
+        if (rows[child].total === null || rows[child].total === undefined || !Number.isFinite(childTotal))
+          throw new Error("قيمة مبيعات مجموعة عميل غير صالحة.");
+        direct -= childTotal;
+      }
+    }
+    if (Math.abs(direct) > 0.000001) ranked.push({ name, amount: direct });
+  }
+  if (Math.abs(rootTotal - ranked.reduce((sum, row) => sum + row.amount, 0)) > 0.01)
+    throw new Error("إجمالي مبيعات مجموعات العملاء لا يطابق تفاصيل التقرير.");
+  return ranked.sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, "ar"));
+}
+
+export function customerGroupProfitRanking(rows: Record<string, string | number | null>[]) {
+  const ranked: { name: string; amount: number; sales: number; currency: string }[] = [];
+  for (const row of rows) {
+    const name = String(row.customer_group || "").trim();
+    if (!name || name.toLowerCase() === "total") continue;
+    const amount = Number(row.gross_profit);
+    const sales = Number(row.selling_amount);
+    const currency = String(row.currency || "").trim();
+    if (row.gross_profit === null || row.selling_amount === null || !Number.isFinite(amount) ||
+        !Number.isFinite(sales) || !currency)
+      throw new Error("قيمة ربحية مجموعة عميل أو عملتها غير صالحة.");
+    ranked.push({ name, amount, sales, currency });
+  }
+  return ranked.sort((a, b) => a.currency.localeCompare(b.currency) || b.amount - a.amount ||
+    a.name.localeCompare(b.name, "ar"));
+}
+
+export function customerGroupPeriod(today: string, year: number | null) {
+  const currentYear = Number(today.slice(0, 4));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || year !== null &&
+      (!Number.isInteger(year) || year < 2000 || year > currentYear))
+    throw new Error("اختر سنة صحيحة ليست في المستقبل.");
+  return { from: year === null ? `${today.slice(0, 7)}-01` : `${year}-01-01`,
+    to: year === null || year === currentYear ? today : `${year}-12-31` };
+}
+
 function dateParts(iso: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) throw new Error("تاريخ التقرير غير صحيح.");
   const date = new Date(`${iso}T00:00:00Z`);
