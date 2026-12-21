@@ -25,6 +25,7 @@ test("monthly group debt and receipts stay separate across invoices, returns and
   assert.equal(row.openingCredit, 20);
   assert.equal(row.closingDebt, 70);
   assert.equal(row.closingCredit, 20);
+  assert.equal(row.totalInvoiced, 50);
   assert.equal(row.totalCashReceived, 75);
   assert.equal(row.months[0].cashReceived, 30);
   assert.equal(row.months[0].receiptCount, 1);

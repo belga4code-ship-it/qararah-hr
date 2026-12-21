@@ -13,7 +13,7 @@ export type CollectionMonth = {
 export type CollectionGroupRow = {
   group: string; currency: string; months: CollectionMonth[];
   openingDebt: number; closingDebt: number; openingCredit: number; closingCredit: number;
-  totalCashReceived: number | null;
+  totalInvoiced: number; totalCashReceived: number | null;
 };
 export type CollectionAnalysis = { rows: CollectionGroupRow[]; warnings: string[] };
 
@@ -38,7 +38,7 @@ export function analyzeCustomerGroupCollections(
       closingCredit: 0, openingNet: 0, closingNet: 0, invoiced: 0, ledgerPaid: 0,
       returned: 0, otherChanges: 0, cashReceived: receipts ? 0 : null, receiptCount: 0,
     })), openingDebt: 0, closingDebt: 0, openingCredit: 0, closingCredit: 0,
-      totalCashReceived: receipts ? 0 : null });
+      totalInvoiced: 0, totalCashReceived: receipts ? 0 : null });
     const groupRow = output.get(key)!;
     return { groupRow, monthRow: groupRow.months.find(item => item.month === month)! };
   };
@@ -113,6 +113,7 @@ export function analyzeCustomerGroupCollections(
     groupRow.openingCredit = groupRow.months[0].openingCredit;
     groupRow.closingDebt = groupRow.months.at(-1)!.closingDebt;
     groupRow.closingCredit = groupRow.months.at(-1)!.closingCredit;
+    groupRow.totalInvoiced = groupRow.months.reduce((sum, month) => sum + month.invoiced, 0);
     groupRow.totalCashReceived = receipts ? groupRow.months.reduce((sum, month) => sum + (month.cashReceived ?? 0), 0) : null;
     return groupRow;
   }).sort((a, b) => a.group.localeCompare(b.group, "ar") || a.currency.localeCompare(b.currency, "ar"));
