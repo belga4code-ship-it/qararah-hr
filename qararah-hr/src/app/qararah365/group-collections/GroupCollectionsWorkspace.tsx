@@ -23,7 +23,8 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
   const [error, setError] = useState("");
   const active = report?.rows.find(row => key(row.group, row.currency) === selected) ?? null;
   const simpleDifference = active?.totalCashReceived === null || !active ? null :
-    active.closingDebt - (active.openingDebt + active.totalInvoiced - active.totalCashReceived);
+    active.months.at(-1)!.closingNet - (active.months[0].openingNet +
+      active.totalInvoiced - active.totalCashReceived);
   useEffect(() => {
     if (!busy) return;
     const started = Date.now();
@@ -54,19 +55,20 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
         "المصدر", reportSourceLabel(report._cache)]);
       summary.addRow(["مجموعة العميل", "العملة", "دين أول السنة", "مبيعات مفوترة خلال السنة",
         "مقبوضات السنة من إيصالات القبض", "قبض غير مخصص حاليًا", "فروقات وقيود وخصومات صافية",
-        "دين آخر تاريخ", "رصيد دائن آخر تاريخ", "ملاحظات"]);
+        "إجمالي دين العملاء آخر تاريخ", "رصيد دائن لعملاء آخرين", "صافي الرصيد المطابق لمجموع ERPNext", "ملاحظات"]);
       for (const row of report.rows) {
         const line = summary.addRow([row.group, row.currency, row.openingDebt,
           row.totalInvoiced, row.totalCashReceived ?? "غير متاح", row.totalUnallocatedCash ?? "غير متاح",
           row.totalNonCashAdjustments ?? "غير متاح", row.closingDebt, row.closingCredit,
+          row.closingDebt - row.closingCredit,
           row.notes.join("\n")]);
         line.height = Math.min(120, Math.max(26, row.notes.length * 19));
       }
       const months = book.addWorksheet("التحصيل الشهري", { views: [{ rightToLeft: true }] });
       months.addRow(["مجموعة العميل", "العملة", "الشهر", "حتى", "دين أول الشهر", "مبيعات مفوترة", "إيصالات قبض الشهر",
-        "قبض غير مخصص حاليًا", "فروقات وقيود وخصومات صافية", "دين آخر الشهر",
+        "قبض غير مخصص حاليًا", "فروقات وقيود وخصومات صافية", "إجمالي دين العملاء آخر الشهر",
         "المدفوع في كشف الذمم", "مرتجعات", "تسويات أخرى",
-        "صافي رصيد البداية", "صافي رصيد النهاية", "رصيد دائن آخر الشهر", "ملاحظات"]);
+        "صافي رصيد البداية", "صافي رصيد النهاية المطابق لمجموع ERPNext", "رصيد دائن لعملاء آخرين", "ملاحظات"]);
       for (const row of report.rows) for (const month of row.months) {
         const line = months.addRow([row.group, row.currency,
           month.month, month.to, month.openingDebt, month.invoiced, month.cashReceived ?? "غير متاح",
@@ -79,14 +81,14 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
       notes.addRow(["المقبوضات من Payment Entry · Receive · Customer بعملة حساب العميل، وتشمل السلف وقد تختلف عن تخفيض الذمم."]);
       notes.addRow(["غير المخصص = paid_amount ناقص total_allocated_amount في إيصال القبض عند استخراج التقرير. قد يتغير تخصيص إيصال قديم لاحقًا. لا يُخصم هذا العمود من إجمالي المقبوض تلقائيًا."]);
       notes.addRow(["الفروقات والقيود والخصومات = المدفوع في كشف الذمم ناقص إيصالات القبض ناقص حركة التسويات الأخرى؛ قيمة موجبة تخفض صافي الدين. قد تشمل حركات أخرى."]);
-      notes.addRow(["دين البداية والنهاية من Garrara Customer Ledger Summary؛ أرصدة العملاء الدائنة منفصلة."]);
+      notes.addRow(["إجمالي الدين = مجموع أرصدة العملاء المدينة الموجبة. الرصيد الدائن لعملاء آخرين يُعرض منفصلًا. صافي الرصيد المطابق لمجموع ERPNext = إجمالي الدين ناقص الرصيد الدائن؛ لا يعني الصافي أن دين عميل سُدّد برصيد عميل آخر."]);
       for (const warning of report.warnings) notes.addRow([warning]);
       for (const sheet of [summary, months, notes]) {
         sheet.columns.forEach(column => { column.width = 24; });
         sheet.getRow(sheet === summary ? 2 : 1).font = { bold: true, color: { argb: "FFFFFFFF" } };
         sheet.getRow(sheet === summary ? 2 : 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF176E65" } };
       }
-      for (const [sheet, column] of [[summary, 10], [months, 17]] as const) {
+      for (const [sheet, column] of [[summary, 11], [months, 17]] as const) {
         sheet.getColumn(column).width = 72;
         sheet.getColumn(column).alignment = { vertical: "top", wrapText: true };
       }
@@ -122,16 +124,16 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
         source={`${report.branch} · ${report.year} حتى ${report.asOf} · ${reportSourceLabel(report._cache)}`}
         date={report.fetchedAt} points={[
           `عدد المجموعات والعملات: ${reportNumber(report.rows.length)}.`,
-          "المبيعات هي الفواتير المسجلة في كشف العملاء، والدين الختامي من رصيد ERPNext الرسمي.",
+          "المبيعات هي الفواتير المسجلة في كشف العملاء. الصافي الختامي يطابق مجموع أرصدة ERPNext، مع عرض ديون العملاء وأرصدتهم الدائنة منفصلين.",
         ]} />
       <div className="bi-tools"><button type="button" onClick={() => void exportExcel()} disabled={exporting}>
         {exporting ? "جارٍ تجهيز Excel…" : "تصدير Excel"}</button><ReportPrintButtons /></div>
-      <p className="gc-guide">اضغط اسم المجموعة لعرض الشهور تحت سطر السنة مباشرة، وعلى الهاتف مرّر الجدول لعرض بقية الأعمدة. «غير مخصص» جزء من المقبوض، ولا يُطرح منه مرة ثانية.</p>
+      <p className="gc-guide">اضغط اسم المجموعة لعرض الشهور تحت سطر السنة مباشرة، وعلى الهاتف مرّر الجدول لعرض بقية الأعمدة. «الصافي المطابق لـERPNext» يساوي إجمالي ديون العملاء ناقص أرصدتهم الدائنة. «غير مخصص» جزء من المقبوض، ولا يُطرح منه مرة ثانية.</p>
       <div className="bi-table report-responsive gc-table"><table><thead><tr><th>المجموعة أو الشهر</th>
         <th>دين البداية</th><th>مبيعات مفوترة</th><th>إيصالات قبض</th>
         <th title="من إيصالات هذه الفترة، الجزء غير المخصص في مراجعها عند استخراج التقرير">قبض غير مخصص</th>
         <th title="صافي أثر حركات كشف الذمم غير المبينة في عمود إيصالات القبض، عدا المرتجعات">فروقات/قيود/خصومات</th>
-        <th>دين النهاية</th><th>ملاحظات</th></tr></thead>
+        <th>دين النهاية والصافي</th><th>ملاحظات</th></tr></thead>
         {report.rows.map(row => { const rowKey = key(row.group, row.currency); return <tbody key={rowKey}>
           <tr className="gc-year-row"><td data-label="المجموعة أو الشهر"><button type="button" className="gc-group-link"
             aria-expanded={selected === rowKey} onClick={() => setSelected(selected === rowKey ? "" : rowKey)}>
@@ -142,8 +144,9 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
             <td data-label="إيصالات قبض">{row.totalCashReceived === null ? "غير متاح" : reportNumber(row.totalCashReceived)}</td>
             <td data-label="قبض غير مخصص">{row.totalUnallocatedCash === null ? "غير متاح" : reportNumber(row.totalUnallocatedCash)}</td>
             <td data-label="فروقات/قيود/خصومات">{row.totalNonCashAdjustments === null ? "غير متاح" : reportNumber(row.totalNonCashAdjustments)}</td>
-            <td data-label="دين النهاية">{reportNumber(row.closingDebt)}{row.closingCredit > 0 &&
-              <small>رصيد دائن: {reportNumber(row.closingCredit)}</small>}</td>
+            <td data-label="دين النهاية والصافي">{reportNumber(row.closingDebt)}{row.closingCredit > 0 && <>
+              <small>رصيد دائن لعملاء آخرين: {reportNumber(row.closingCredit)}</small>
+              <small>الصافي المطابق لـERPNext: {reportNumber(row.closingDebt - row.closingCredit)}</small></>}</td>
             <td data-label="ملاحظات" className="gc-explanation">{row.notes.map((note, index) => <span key={index}>{note}</span>)}</td></tr>
           {row.months.map(month => <tr key={month.month} className={`gc-month-row${selected === rowKey ? " gc-month-visible" : ""}`}>
             <td data-label="الشهر">{month.month}{month.to.slice(8) !== new Date(Date.UTC(Number(month.month.slice(0, 4)), Number(month.month.slice(5)), 0)).toISOString().slice(8) ? ` · حتى ${month.to}` : ""}</td>
@@ -152,15 +155,16 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
             <td data-label="إيصالات قبض">{month.cashReceived === null ? "غير متاح" : reportNumber(month.cashReceived)}</td>
             <td data-label="قبض غير مخصص">{month.unallocatedCash === null ? "غير متاح" : reportNumber(month.unallocatedCash)}</td>
             <td data-label="فروقات/قيود/خصومات">{month.nonCashAdjustments === null ? "غير متاح" : reportNumber(month.nonCashAdjustments)}</td>
-            <td data-label="دين النهاية">{reportNumber(month.closingDebt)}{month.closingCredit > 0 &&
-              <small>رصيد دائن: {reportNumber(month.closingCredit)}</small>}</td>
+            <td data-label="دين النهاية والصافي">{reportNumber(month.closingDebt)}{month.closingCredit > 0 && <>
+              <small>رصيد دائن لعملاء آخرين: {reportNumber(month.closingCredit)}</small>
+              <small>الصافي المطابق لـERPNext: {reportNumber(month.closingNet)}</small></>}</td>
             <td data-label="ملاحظات" className="gc-explanation">{month.notes.map((note, index) => <span key={index}>{note}</span>)}</td></tr>)}
         </tbody>; })}</table></div>
-      <p className="gc-note">دين النهاية هو الرصيد الرسمي من ERPNext. «القبض غير المخصص» جزء من إيصالات القبض وما زال غير مخصص في مستنداتها عند استخراج التقرير؛ قد يتغير تخصيصه لاحقًا، ولا يعني وحده بقاء دين العميل. «الفروقات/القيود/الخصومات» صافي حركة مطابقة وقد يشمل مصادر أخرى. الأرقام بعملة حساب العملاء؛ لا نجمع عملات مختلفة.</p>
+      <p className="gc-note">دين النهاية هو مجموع أرصدة العملاء المدينة من ERPNext. عند وجود رصيد دائن لعميل آخر، نعرض صافي المجموعة المطابق لمجموع كشف ERPNext منفصلًا؛ لا يعني ذلك تسوية دين عميل برصيد آخر. «القبض غير المخصص» جزء من إيصالات القبض وما زال غير مخصص في مستنداتها عند استخراج التقرير؛ قد يتغير تخصيصه لاحقًا. «الفروقات/القيود/الخصومات» صافي حركة مطابقة وقد يشمل مصادر أخرى. الأرقام بعملة حساب العملاء؛ لا نجمع عملات مختلفة.</p>
       {((simpleDifference !== null && Math.abs(simpleDifference) > 0.01) || report.warnings.length > 0) &&
         <details className="gc-notes"><summary>ملاحظات للمحاسب عند الحاجة</summary>
           {active && simpleDifference !== null && Math.abs(simpleDifference) > 0.01 &&
-            <p>{active.group}: الرصيد الرسمي يختلف عن الحساب المبسط بمقدار {reportNumber(Math.abs(simpleDifference))} {active.currency}. راجع المرتجعات والتسويات والدفعات المقدمة؛ هذا الفرق وحده لا يعني وجود خطأ.</p>}
+            <p>{active.group}: صافي رصيد المجموعة يختلف عن الحساب المبسط بمقدار {reportNumber(Math.abs(simpleDifference))} {active.currency}. راجع المرتجعات والتسويات والدفعات المقدمة؛ هذا الفرق وحده لا يعني وجود خطأ.</p>}
           {report.warnings.length > 0 && <ul>{report.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
         </details>}
     </>}
