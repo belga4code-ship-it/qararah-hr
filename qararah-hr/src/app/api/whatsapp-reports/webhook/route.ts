@@ -1,7 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppReport, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand } from "@/lib/whatsapp-report-policy";
-import { publicReportError } from "@/lib/whatsapp-report-errors";
+import { publicReportError, ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
 
 export const maxDuration = 300;
 
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
       const command = resolveReportCommand(user, phrase, commands || []);
       if (canRunCommand(user, command || null)) {
         try {
-          await sendWhatsAppText(sender, sendingReport ?
+          await sendWhatsAppText(sender, sendingReport && !(error instanceof ReportFileDeliveryError) ?
             "تعذر إكمال إرسال ملفات التقرير. حاول لاحقًا أو تواصل مع الإدارة." :
             publicReportError(error));
           sendStatus = "sent";

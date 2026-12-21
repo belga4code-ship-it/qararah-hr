@@ -6,8 +6,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand } from "@/lib/whatsapp-report-policy";
 import { clearQrAuthState, readQrAuthState } from "@/lib/whatsapp-qr-auth";
-import { createReportFiles } from "@/lib/whatsapp-report-files";
-import { publicReportError } from "@/lib/whatsapp-report-errors";
+import { createExcelReportFile, createPdfReportFile } from "@/lib/whatsapp-report-files";
+import { publicReportError, ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
 import type { ReportExport } from "@/lib/whatsapp-report-export";
 
 type QrRuntime = { socket: WASocket | null; status: "disconnected" | "connecting" | "qr" | "connected";
@@ -28,13 +28,18 @@ export async function sendQrText(phone: string, body: string) {
 }
 
 async function sendQrReportToJid(socket: WASocket, jid: string, text: string, report?: ReportExport) {
-  const files = report ? await createReportFiles(report) : null;
   await socket.sendMessage(jid, { text });
-  if (!files) return;
-  await socket.sendMessage(jid, { document: files.pdf.bytes, mimetype: files.pdf.mimeType,
-    fileName: files.pdf.fileName });
-  await socket.sendMessage(jid, { document: files.excel.bytes, mimetype: files.excel.mimeType,
-    fileName: files.excel.fileName });
+  if (!report) return;
+  try {
+    const excel = await createExcelReportFile(report);
+    await socket.sendMessage(jid, { document: excel.bytes, mimetype: excel.mimeType,
+      fileName: excel.fileName });
+  } catch (error) { throw new ReportFileDeliveryError("Excel", error); }
+  try {
+    const pdf = await createPdfReportFile(report);
+    await socket.sendMessage(jid, { document: pdf.bytes, mimetype: pdf.mimeType,
+      fileName: pdf.fileName });
+  } catch (error) { throw new ReportFileDeliveryError("PDF", error); }
 }
 
 export async function sendQrReport(phone: string, text: string, report?: ReportExport) {
@@ -89,9 +94,8 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
     const command = resolveReportCommand(user, phrase, commands || []);
     if (canRunCommand(user, command || null)) {
       try {
-        await socket.sendMessage(found.jid, { text: sendStarted ?
-          "تعذر إكمال إرسال ملفات التقرير. حاول لاحقًا أو تواصل مع الإدارة." :
-          publicReportError(error) });
+        await socket.sendMessage(found.jid, { text: sendStarted && !(error instanceof ReportFileDeliveryError) ?
+          "تعذر إكمال إرسال التقرير. حاول لاحقًا أو تواصل مع الإدارة." : publicReportError(error) });
         sendStatus = "sent";
       } catch { /* Keep failure in the audit log. */ }
     }

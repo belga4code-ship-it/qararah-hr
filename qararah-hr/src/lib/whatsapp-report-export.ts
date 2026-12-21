@@ -17,7 +17,8 @@ export type ReportExport = {
   summary: string[];
   columns: string[];
   rows: ReportCell[][];
-  sections?: { title: string; columns: string[]; rows: ReportCell[][] }[];
+  sections?: { title: string; columns: string[]; rows: ReportCell[][];
+    pdfRows?: ReportCell[][]; pdfNote?: string }[];
   notes?: string[];
   audit?: ReportAudit;
 };

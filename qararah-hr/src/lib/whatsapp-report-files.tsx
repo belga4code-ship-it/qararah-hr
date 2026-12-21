@@ -45,7 +45,8 @@ const styles = StyleSheet.create({
 });
 
 function PdfReport({ report }: { report: ReportExport }) {
-  const visibleRows = report.key.startsWith("customer_group_") ? report.rows : report.rows.slice(0, 200);
+  const visibleRows = report.key === "customer_group_sales" ? report.rows.slice(0, 30) :
+    report.key.startsWith("customer_group_") ? report.rows : report.rows.slice(0, 200);
   const wide = report.columns.length >= 10;
   const widths = report.columns.map((_, index) => {
     if (wide && report.key === "customer_group_sales") return index === 0 ? 24 :
@@ -89,6 +90,7 @@ function PdfReport({ report }: { report: ReportExport }) {
         `قرارة HR · صفحة ${pageNumber} من ${totalPages} · التقرير مخصص للمستخدم المصرح له`} />
     </Page>
     {report.sections?.map((section, sectionIndex) => {
+      const sectionRows = (section.pdfRows || section.rows).slice(0, report.key === "customer_group_sales" ? 30 : 200);
       const widths = section.columns.length === 8 ? [20, 20, 14, 12, 10, 10, 10, 4] :
         section.columns.map((_, index) => index === 0 ? 25 : 75 / (section.columns.length - 1));
       return <Page key={sectionIndex} size="A3" orientation="landscape" style={styles.page} wrap>
@@ -98,9 +100,12 @@ function PdfReport({ report }: { report: ReportExport }) {
         <Text style={styles.metadata}>{report.branch} · {arabicDates(report.period)} · {report.source}</Text>
         <View style={[styles.row, styles.tableHead]} fixed>{section.columns.map((column, index) =>
           <Text key={index} style={[styles.cell, styles.headCell, { width: `${widths[index]}%` }]}>{column}</Text>)}</View>
-        {section.rows.map((row, rowIndex) => <View key={rowIndex} style={styles.row} wrap={false}>
+        {sectionRows.map((row, rowIndex) => <View key={rowIndex} style={styles.row} wrap={false}>
           {section.columns.map((_, index) => <Text key={index} style={[styles.cell, { width: `${widths[index]}%` }]}>
             {String(display(row[index] ?? null))}</Text>)}</View>)}
+        {section.pdfNote && <Text style={styles.note}>{section.pdfNote}</Text>}
+        {section.rows.length > sectionRows.length && !section.pdfNote && <Text style={styles.note}>
+          يُعرض أول {sectionRows.length} صف في PDF؛ جميع الصفوف ({section.rows.length}) داخل ملف Excel.</Text>}
         <Text fixed style={styles.footer} render={({ pageNumber, totalPages }) =>
           `قرارة HR · صفحة ${pageNumber} من ${totalPages} · التقرير مخصص للمستخدم المصرح له`} />
       </Page>;
@@ -203,18 +208,33 @@ function excelReport(report: ReportExport) {
   return workbook;
 }
 
-export async function createReportFiles(report: ReportExport) {
+function validateReportFile(report: ReportExport) {
   if (!report.columns.length || report.rows.some(row => row.length !== report.columns.length))
     throw new Error("بنية التقرير لا تسمح بإنشاء الملفات.");
   if (report.sections?.some(section => !section.columns.length ||
-      section.rows.some(row => row.length !== section.columns.length)))
+      section.rows.some(row => row.length !== section.columns.length) ||
+      section.pdfRows?.some(row => row.length !== section.columns.length)))
     throw new Error("بنية تفاصيل التقرير غير صالحة.");
-  const [pdf, workbook] = await Promise.all([renderToBuffer(<PdfReport report={report} />),
-    Promise.resolve(excelReport(report))]);
+}
+
+export async function createPdfReportFile(report: ReportExport) {
+  validateReportFile(report);
+  const pdf = await renderToBuffer(<PdfReport report={report} />);
+  if (!pdf.length) throw new Error("تعذر إنشاء PDF.");
+  return { fileName: `${reportFileBase(report)}.pdf`, mimeType: "application/pdf", bytes: pdf };
+}
+
+export async function createExcelReportFile(report: ReportExport) {
+  validateReportFile(report);
+  const workbook = excelReport(report);
   const excel = Buffer.from(await workbook.xlsx.writeBuffer());
-  if (!pdf.length || !excel.length) throw new Error("تعذر إنشاء ملفات التقرير.");
-  const base = reportFileBase(report);
-  return { pdf: { fileName: `${base}.pdf`, mimeType: "application/pdf", bytes: pdf },
-    excel: { fileName: `${base}.xlsx`,
-      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes: excel } };
+  if (!excel.length) throw new Error("تعذر إنشاء Excel.");
+  return { fileName: `${reportFileBase(report)}.xlsx`,
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes: excel };
+}
+
+export async function createReportFiles(report: ReportExport) {
+  const excel = await createExcelReportFile(report);
+  const pdf = await createPdfReportFile(report);
+  return { pdf, excel };
 }

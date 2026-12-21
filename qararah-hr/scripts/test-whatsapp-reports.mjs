@@ -6,7 +6,7 @@ import { allowedReportCommands, canRunCommand, helpMenu, isHelpCommand, isNumeri
 import { customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
-import { publicReportError } from "../src/lib/whatsapp-report-errors.ts";
+import { publicReportError, ReportFileDeliveryError } from "../src/lib/whatsapp-report-errors.ts";
 
 const command = { phrase: "تقرير مدير فرع السبعة", branch_id: "sabaa", enabled: true };
 test("customer group debt date follows the last selected month and stops at today", () => {
@@ -170,6 +170,9 @@ test("public report errors explain input and data failures without exposing inte
   assert.match(publicReportError(new Error("اختر شهرًا صحيحًا ليس في المستقبل.")), /شهرًا صحيحًا/);
   assert.match(publicReportError(new Error("إجمالي الربحية لا يطابق التفاصيل")), /تحتاج مراجعة/);
   assert.doesNotMatch(publicReportError(new Error("secret_token=abc")), /secret_token/);
+  assert.match(publicReportError(new ReportFileDeliveryError("Excel", new Error("secret_token=abc"))), /Excel/);
+  assert.match(publicReportError(new ReportFileDeliveryError("PDF", new Error("secret_token=abc"))), /PDF/);
+  assert.doesNotMatch(publicReportError(new ReportFileDeliveryError("PDF", new Error("secret_token=abc"))), /secret_token/);
 });
 test("customer-group rankings exclude tree rollups and separate profit currencies", () => {
   const sales = customerGroupSalesRanking([

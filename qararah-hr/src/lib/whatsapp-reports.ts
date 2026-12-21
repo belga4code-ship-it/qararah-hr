@@ -3,7 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { tripoliDate } from "@/lib/qararah-exchange";
 import { fetchSalesReport } from "@/lib/erpnext-sales";
-import { combineCustomerGroupSalesAndDebts } from "@/lib/customer-group-sales";
+import { combineCustomerGroupSalesAndDebts, customerGroupPdfHighlights } from "@/lib/customer-group-sales";
 import { fetchProfitReport } from "@/lib/qararah-profit-report";
 import { fetchDebts } from "@/lib/erpnext-debts";
 import { fetchPayables } from "@/lib/erpnext-payables";
@@ -16,6 +16,7 @@ import { customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, custom
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
 import type { ReportExport, ReportCell } from "@/lib/whatsapp-report-export";
+import { ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
 
 export { normalizePhone, normalizeCommand } from "@/lib/whatsapp-report-policy";
 
@@ -82,11 +83,17 @@ async function customerGroupSalesDetails(branch: string, from: string, to: strin
     customer.group, customer.name, customer.code, customer.sales, customer.balance,
     customer.overdue, customer.credits, customer.currency,
   ]);
+  const pdfCustomerRows: ReportCell[][] = customerGroupPdfHighlights(combined).map(customer => [
+    customer.group, customer.name, customer.code, customer.sales, customer.balance,
+    customer.overdue, customer.credits, customer.currency,
+  ]);
   const sections = [
     { title: "مديونية مجموعات العملاء", columns: ["مجموعة العميل", "صافي المبيعات بعملة الشركة",
       "المديونية", "منها متأخر", "أرصدة دائنة", "عملة الذمم"], rows: groupDebtRows },
     { title: "تفاصيل العملاء", columns: ["مجموعة العميل", "العميل", "رمز العميل",
-      "صافي المبيعات بعملة الشركة", "المديونية", "منها متأخر", "أرصدة دائنة", "عملة الذمم"], rows: customerRows },
+      "صافي المبيعات بعملة الشركة", "المديونية", "منها متأخر", "أرصدة دائنة", "عملة الذمم"],
+      rows: customerRows, pdfRows: pdfCustomerRows,
+      pdfNote: `يعرض PDF أبرز ${pdfCustomerRows.length} صفًا من ${customerRows.length} صف عميل. جميع العملاء وتفاصيلهم في Excel.` },
   ];
   const lines = combined.groups.slice(0, 5).map((group, index) => {
     const debtsText = group.debts.length ? group.debts.map(row =>
@@ -96,10 +103,12 @@ async function customerGroupSalesDetails(branch: string, from: string, to: strin
     return `${index + 1}. ${group.name}: صافي مبيعات ${money(group.sales)} بعملة الشركة · ${debtsText}`;
   });
   if (combined.groups.length > 5) lines.push(`تفاصيل ${combined.groups.length - 5} مجموعات أخرى في الملفين.`);
+  lines.push("كل العملاء في Excel؛ PDF يبرز أهم العملاء بكل مجموعة.");
   const notes = [`الذمم حتى ${debtDate} من ${debts.source} (تحديث ${debts.savedAt})؛ قد تشمل سنوات سابقة.`,
     "صافي المبيعات كما يعرضه Sales Analytics بعملة الشركة؛ المديونية والمتأخر والدائن منفصلة حسب عملة الحساب.",
     "المجموعات الرئيسية محسوبة مباشرة دون جمع مبيعات مجموعاتها الفرعية مرتين.",
     "ربط العميل بالمجموعة حسب دليل العملاء الحالي في ERPNext.",
+    "تفاصيل جميع العملاء في Excel؛ PDF يعرض أبرز العملاء فقط لتناسب ذاكرة الخدمة.",
     ...(debts.data.agingAvailable ? [] : ["أعمار الذمم غير متاحة؛ المتأخر غير محسوب."])];
   const customerTotal = customerSales.reduce((sum, row) => sum + row.amount, 0);
   return { combined, sections, lines, notes, customerTotal,
@@ -577,13 +586,13 @@ export async function sendWhatsAppText(to: string, body: string) {
 }
 
 export async function sendWhatsAppReport(to: string, body: string, report?: ReportExport) {
-  const files = report ? await import("@/lib/whatsapp-report-files").then(module => module.createReportFiles(report)) : null;
   await sendWhatsAppText(to, body);
-  if (!files) return;
+  if (!report) return;
+  const { createExcelReportFile, createPdfReportFile } = await import("@/lib/whatsapp-report-files");
   const token = process.env.WHATSAPP_CLOUD_TOKEN;
   const id = process.env.WHATSAPP_PHONE_NUMBER_ID;
   if (!token || !id) throw new Error("بيانات WhatsApp Cloud API غير مكتملة.");
-  for (const file of [files.pdf, files.excel]) {
+  const sendFile = async (file: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
     const form = new FormData();
     form.set("messaging_product", "whatsapp");
     form.set("file", new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }), file.fileName);
@@ -601,5 +610,9 @@ export async function sendWhatsAppReport(to: string, body: string, report?: Repo
       cache: "no-store", signal: AbortSignal.timeout(30000),
     });
     if (!sent.ok) throw new Error(`تعذر إرسال ملف التقرير عبر واتساب (HTTP ${sent.status}).`);
-  }
+  };
+  try { await sendFile(await createExcelReportFile(report)); }
+  catch (error) { throw new ReportFileDeliveryError("Excel", error); }
+  try { await sendFile(await createPdfReportFile(report)); }
+  catch (error) { throw new ReportFileDeliveryError("PDF", error); }
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { combineCustomerGroupSalesAndDebts, rankCustomerGroupSales,
+import { combineCustomerGroupSalesAndDebts, customerGroupPdfHighlights, rankCustomerGroupSales,
   summarizeCustomerGroupDebts } from "../src/lib/customer-group-sales.ts";
 
 test("customer group ranking counts parent sales only once", () => {
@@ -74,4 +74,29 @@ test("WhatsApp group sales refuses incomplete customer mapping and keeps unknown
   assert.throws(() => combineCustomerGroupSalesAndDebts({ ...input, groupSales: [{ name: "السبعة", amount: 12 }] }),
     /لا تطابق/);
   assert.throws(() => combineCustomerGroupSalesAndDebts({ ...input, directory: [] }), /دليل العملاء/);
+});
+
+test("PDF highlights stay bounded while Excel keeps every customer", () => {
+  const customers = Array.from({ length: 100 }, (_, index) => ({ code: `C${index}`, name: `عميل ${index}`,
+    group: "السبعة", sales: index, currency: "LYD", balance: 100 - index,
+    overdue: null, credits: index === 50 ? 200 : 0 }));
+  const report = { groups: [{ name: "السبعة", sales: 4950, debts: [] }], customers };
+  const selected = customerGroupPdfHighlights(report);
+  assert.equal(report.customers.length, 100);
+  assert(selected.length <= 30);
+  assert(selected.some(row => row.code === "C99"));
+  assert(selected.some(row => row.code === "C0"));
+  assert(selected.some(row => row.code === "C50"));
+});
+
+test("PDF customer detail never exceeds 30 rows across many groups", () => {
+  const groups = Array.from({ length: 8 }, (_, index) => ({ name: `G${index}`, sales: 1000, debts: [] }));
+  const customers = groups.flatMap(group => Array.from({ length: 30 }, (_, index) => ({
+    code: `${group.name}-${index}`, name: `عميل ${index}`, group: group.name,
+    sales: 100 - index, currency: "LYD", balance: index, overdue: null, credits: 0,
+  })));
+  const selected = customerGroupPdfHighlights({ groups, customers });
+  assert.equal(selected.length, 30);
+  assert.equal(new Set(selected.map(row => row.group)).size, 8);
+  assert.equal(customers.length, 240);
 });

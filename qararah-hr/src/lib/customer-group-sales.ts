@@ -78,6 +78,29 @@ export type CustomerGroupCombined = {
     currency: string; balance: number; overdue: number | null; credits: number }[];
 };
 
+export function customerGroupPdfHighlights(report: CustomerGroupCombined) {
+  const byGroup: CustomerGroupCombined["customers"][] = [];
+  for (const group of report.groups) {
+    const members = report.customers.filter(customer => customer.group === group.name);
+    const chosen = new Map<string, (typeof members)[number]>();
+    for (const field of ["sales", "balance", "credits"] as const) {
+      const count = field === "credits" ? 3 : 5;
+      for (const customer of [...members].filter(row => row[field] > 0)
+        .sort((a, b) => b[field] - a[field]).slice(0, count))
+        chosen.set(`${customer.code}\u0000${customer.currency}`, customer);
+    }
+    if (!chosen.size && members[0]) chosen.set(`${members[0].code}\u0000${members[0].currency}`, members[0]);
+    byGroup.push([...chosen.values()]);
+  }
+  const selected: CustomerGroupCombined["customers"] = [];
+  for (let index = 0; selected.length < 30 && byGroup.some(group => index < group.length); index++)
+    for (const group of byGroup) {
+      if (selected.length >= 30) break;
+      if (group[index]) selected.push(group[index]);
+    }
+  return selected;
+}
+
 export function combineCustomerGroupSalesAndDebts(input: {
   groupSales: { name: string; amount: number }[];
   customerSales: { code: string; amount: number }[];
