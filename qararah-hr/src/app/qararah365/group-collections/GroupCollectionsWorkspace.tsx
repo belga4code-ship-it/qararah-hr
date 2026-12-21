@@ -53,17 +53,24 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
       summary.addRow(["الفرع", report.branch, "السنة", report.year, "البيانات حتى", report.asOf,
         "المصدر", reportSourceLabel(report._cache)]);
       summary.addRow(["مجموعة العميل", "العملة", "دين أول السنة", "مبيعات مفوترة خلال السنة",
-        "مقبوضات السنة من إيصالات القبض", "دين آخر تاريخ", "رصيد دائن آخر تاريخ"]);
-      for (const row of report.rows) summary.addRow([row.group, row.currency, row.openingDebt,
-        row.totalInvoiced, row.totalCashReceived ?? "غير متاح", row.closingDebt, row.closingCredit]);
+        "مقبوضات السنة من إيصالات القبض", "دين آخر تاريخ", "رصيد دائن آخر تاريخ", "ملاحظات"]);
+      for (const row of report.rows) {
+        const line = summary.addRow([row.group, row.currency, row.openingDebt,
+          row.totalInvoiced, row.totalCashReceived ?? "غير متاح", row.closingDebt, row.closingCredit,
+          row.notes.join("\n")]);
+        line.height = Math.min(120, Math.max(26, row.notes.length * 19));
+      }
       const months = book.addWorksheet("التحصيل الشهري", { views: [{ rightToLeft: true }] });
       months.addRow(["مجموعة العميل", "العملة", "الشهر", "حتى", "دين أول الشهر", "مبيعات مفوترة", "إيصالات قبض الشهر",
         "دين آخر الشهر", "المدفوع في كشف الذمم", "مرتجعات", "تسويات أخرى",
-        "صافي رصيد البداية", "صافي رصيد النهاية", "رصيد دائن آخر الشهر"]);
-      for (const row of report.rows) for (const month of row.months) months.addRow([row.group, row.currency,
-        month.month, month.to, month.openingDebt, month.invoiced, month.cashReceived ?? "غير متاح", month.closingDebt,
-        month.ledgerPaid, month.returned, month.otherChanges,
-        month.openingNet, month.closingNet, month.closingCredit]);
+        "صافي رصيد البداية", "صافي رصيد النهاية", "رصيد دائن آخر الشهر", "ملاحظات"]);
+      for (const row of report.rows) for (const month of row.months) {
+        const line = months.addRow([row.group, row.currency,
+          month.month, month.to, month.openingDebt, month.invoiced, month.cashReceived ?? "غير متاح", month.closingDebt,
+          month.ledgerPaid, month.returned, month.otherChanges,
+          month.openingNet, month.closingNet, month.closingCredit, month.notes.join("\n")]);
+        line.height = Math.min(120, Math.max(26, month.notes.length * 19));
+      }
       const notes = book.addWorksheet("ملاحظات المصدر", { views: [{ rightToLeft: true }] });
       notes.addRow(["المقبوضات من Payment Entry · Receive · Customer بعملة حساب العميل، وتشمل السلف وقد تختلف عن تخفيض الذمم."]);
       notes.addRow(["دين البداية والنهاية من Garrara Customer Ledger Summary؛ أرصدة العملاء الدائنة منفصلة."]);
@@ -72,6 +79,10 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
         sheet.columns.forEach(column => { column.width = 24; });
         sheet.getRow(sheet === summary ? 2 : 1).font = { bold: true, color: { argb: "FFFFFFFF" } };
         sheet.getRow(sheet === summary ? 2 : 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF176E65" } };
+      }
+      for (const [sheet, column] of [[summary, 8], [months, 15]] as const) {
+        sheet.getColumn(column).width = 72;
+        sheet.getColumn(column).alignment = { vertical: "top", wrapText: true };
       }
       const blob = new Blob([new Uint8Array(await book.xlsx.writeBuffer())],
         { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -111,7 +122,7 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
         {exporting ? "جارٍ تجهيز Excel…" : "تصدير Excel"}</button><ReportPrintButtons /></div>
       <p className="gc-guide">اضغط اسم المجموعة لعرض الشهور تحت سطر السنة مباشرة. الأرقام بعملة حساب العملاء؛ لا نجمع عملات مختلفة.</p>
       <div className="bi-table report-responsive gc-table"><table><thead><tr><th>المجموعة أو الشهر</th>
-        <th>دين البداية</th><th>مبيعات مفوترة</th><th>إيصالات قبض</th><th>دين النهاية</th></tr></thead>
+        <th>دين البداية</th><th>مبيعات مفوترة</th><th>إيصالات قبض</th><th>دين النهاية</th><th>ملاحظات</th></tr></thead>
         {report.rows.map(row => { const rowKey = key(row.group, row.currency); return <tbody key={rowKey}>
           <tr className="gc-year-row"><td data-label="المجموعة أو الشهر"><button type="button" className="gc-group-link"
             aria-expanded={selected === rowKey} onClick={() => setSelected(selected === rowKey ? "" : rowKey)}>
@@ -121,14 +132,16 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
             <td data-label="مبيعات مفوترة">{reportNumber(row.totalInvoiced)}</td>
             <td data-label="إيصالات قبض">{row.totalCashReceived === null ? "غير متاح" : reportNumber(row.totalCashReceived)}</td>
             <td data-label="دين النهاية">{reportNumber(row.closingDebt)}{row.closingCredit > 0 &&
-              <small>رصيد دائن: {reportNumber(row.closingCredit)}</small>}</td></tr>
+              <small>رصيد دائن: {reportNumber(row.closingCredit)}</small>}</td>
+            <td data-label="ملاحظات" className="gc-explanation">{row.notes.map((note, index) => <span key={index}>{note}</span>)}</td></tr>
           {row.months.map(month => <tr key={month.month} className={`gc-month-row${selected === rowKey ? " gc-month-visible" : ""}`}>
             <td data-label="الشهر">{month.month}{month.to.slice(8) !== new Date(Date.UTC(Number(month.month.slice(0, 4)), Number(month.month.slice(5)), 0)).toISOString().slice(8) ? ` · حتى ${month.to}` : ""}</td>
             <td data-label="دين البداية">{reportNumber(month.openingDebt)}</td>
             <td data-label="مبيعات مفوترة">{reportNumber(month.invoiced)}</td>
             <td data-label="إيصالات قبض">{month.cashReceived === null ? "غير متاح" : reportNumber(month.cashReceived)}</td>
             <td data-label="دين النهاية">{reportNumber(month.closingDebt)}{month.closingCredit > 0 &&
-              <small>رصيد دائن: {reportNumber(month.closingCredit)}</small>}</td></tr>)}
+              <small>رصيد دائن: {reportNumber(month.closingCredit)}</small>}</td>
+            <td data-label="ملاحظات" className="gc-explanation">{month.notes.map((note, index) => <span key={index}>{note}</span>)}</td></tr>)}
         </tbody>; })}</table></div>
       <p className="gc-note">دين النهاية هو الرصيد الرسمي من ERPNext. ممكن يختلف عن «دين البداية + المبيعات − المقبوض» بسبب المرتجعات والتسويات والدفعات المقدمة. المقبوض هنا من إيصالات Payment Entry فقط، ولا يشمل بيع POS أو قيود قبض بلا إيصال مستقل.</p>
       {((simpleDifference !== null && Math.abs(simpleDifference) > 0.01) || report.warnings.length > 0) &&
