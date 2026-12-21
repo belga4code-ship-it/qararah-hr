@@ -89,7 +89,8 @@ export default function DebtWorkspace({ branches }: { branches: { id: string; na
     } catch { setError("تعذر تصدير Excel."); }
   }
   return <main className="bi-page page-content" dir="rtl">
-    <header><p className="bi-eyebrow">قرارة 365 — ذكاء الأعمال</p><h1>متابعة المديونيات</h1></header>
+    <header><p className="bi-eyebrow">قرارة 365 — ذكاء الأعمال</p><h1>متابعة المديونيات</h1>
+      <a className="bi-report-link" href="/qararah365/group-collections">مديونية وتحصيل مجموعات العملاء</a></header>
     <form className="bi-filters" onSubmit={run}>
       <label>الفرع<select value={branch} onChange={event => setBranch(event.target.value)}>{branches.map(item => <option key={item.id} value={item.id} disabled={!item.configured}>{item.name}</option>)}</select></label>
       <label>تاريخ التقرير<input type="date" required value={date} onChange={event => setDate(event.target.value)} /></label>

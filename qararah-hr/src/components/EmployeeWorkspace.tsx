@@ -19,6 +19,7 @@ const navigation = [
   { label: "إدارة المخزون", href: "/qararah365/stock", icon: "▦", breadcrumb: "إدارة المخزون" },
   { label: "تحليل المخزون والتوصيات", href: "/qararah365/inventory-analysis", icon: "◫", breadcrumb: "تحليل المخزون والتوصيات" },
   { label: "متابعة المديونيات", href: "/qararah365/debts", icon: "▤", breadcrumb: "متابعة المديونيات" },
+  { label: "مديونية وتحصيل مجموعات العملاء", href: "/qararah365/group-collections", icon: "▤", breadcrumb: "مديونية وتحصيل مجموعات العملاء" },
   { label: "تحليل المبيعات", href: "/qararah365", icon: "▥", breadcrumb: "تحليل المبيعات" },
   { label: "الرئيسية", href: "/", icon: "⌂", breadcrumb: "الرئيسية" },
   { label: "كتالوج قرارة", href: catalogAdminUrl, icon: "▦" },

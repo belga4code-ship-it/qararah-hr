@@ -3,6 +3,7 @@
 .bi-page{font-size:17px;line-height:1.7}
 .bi-page h1{font-size:34px;font-weight:800}
 .bi-page h2{font-size:23px;margin:24px 0 10px}
+.bi-report-link{display:inline-block;padding:8px 13px;border:1px solid #176e65;border-radius:8px;color:#176e65;text-decoration:none;background:white}
 .bi-filters label,.bi-tools label{font-weight:700;font-size:17px}
 .bi-table th,.bi-table td{font-size:16px;padding:13px 18px}
 .bi-tools{display:flex;align-items:center;flex-wrap:wrap;gap:16px;margin:20px 0;padding:16px;background:#eef5f4;border-radius:12px}

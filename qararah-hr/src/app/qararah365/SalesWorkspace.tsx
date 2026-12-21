@@ -137,7 +137,8 @@ export default function SalesWorkspace({ connections }: { connections: { id: str
   }
   return <main className="bi-page page-content" dir="rtl">
     <header><p className="bi-eyebrow">قرارة 365 — ذكاء الأعمال</p><h1>تحليل المبيعات</h1>
-      <p>فواتير المبيعات من ERPNext · {connection.company}</p></header>
+      <p>فواتير المبيعات من ERPNext · {connection.company}</p>
+      <a className="bi-report-link" href="/qararah365/group-collections">مديونية وتحصيل مجموعات العملاء</a></header>
     {!connection.configured && <p role="status" className="bi-error">الربط ينتظر إعداد مفاتيح ERPNext على سيرفر HR.</p>}
     <form ref={formRef} onSubmit={run} className="bi-filters">
       <label>الفرع<select name="branch" value={branch} disabled={busy} onChange={event => { requestId.current++;
