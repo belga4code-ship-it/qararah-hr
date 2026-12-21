@@ -7,6 +7,9 @@
 .gc-group-link:focus-visible { outline: 2px solid #176e65; outline-offset: 3px; }
 .gc-year-row { font-weight: 700; background: #f0f7f5; }
 .gc-table td small { display: block; color: #526777; font-weight: 400; }
+.gc-table th:first-child, .gc-table td:first-child { position: sticky; right: 0; z-index: 1; background: white; }
+.gc-table th:first-child { z-index: 3; background: #eaf1f2; }
+.gc-year-row td:first-child { background: #f0f7f5; }
 .gc-table .gc-explanation { min-width: 330px; max-width: 460px; white-space: normal; font-weight: 400; line-height: 1.55; }
 .gc-explanation span { display: block; margin: 2px 0; }
 .gc-month-row { display: none; }
@@ -18,7 +21,7 @@
 .gc-notes summary { cursor: pointer; color: #176e65; font-weight: 700; }
 @media screen and (max-width: 700px) {
   .group-collections .gc-table { overflow-x: auto; border: 0; }
-  .group-collections .gc-table table { display: table; min-width: 940px; white-space: nowrap; }
+  .group-collections .gc-table table { display: table; min-width: 1240px; white-space: nowrap; }
   .group-collections .gc-table thead { display: table-header-group; }
   .group-collections .gc-table tbody { display: table-row-group; }
   .group-collections .gc-table tr { display: table-row; border: 0; border-radius: 0; margin: 0; padding: 0; }
@@ -30,6 +33,7 @@
 }
 @media print {
   .group-collections .report-brief { display: block; }
+  .gc-table th:first-child, .gc-table td:first-child { position: static; }
   .gc-links, .gc-guide, .gc-notes { display: none !important; }
   .bi-page button.gc-group-link { display: inline !important; color: #173f4c; text-decoration: none; }
   .group-collections .gc-table .gc-month-row { display: none !important; }

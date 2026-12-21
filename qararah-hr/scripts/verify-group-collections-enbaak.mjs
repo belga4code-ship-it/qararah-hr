@@ -51,7 +51,8 @@ async function resource(kind, fields, filters) {
 }
 const [customers, payments] = await Promise.all([
   resource("Customer", ["name", "customer_group"]),
-  resource("Payment%20Entry", ["name", "party", "posting_date", "paid_amount", "paid_from_account_currency"],
+  resource("Payment%20Entry", ["name", "party", "posting_date", "paid_amount", "paid_from_account_currency",
+    "total_allocated_amount"],
     [["company", "=", company], ["posting_date", ">=", first], ["posting_date", "<=", to],
       ["payment_type", "=", "Receive"], ["party_type", "=", "Customer"], ["docstatus", "=", 1]]),
 ]);
@@ -64,7 +65,8 @@ const groups = new Map(customers.filter(row => row.name && row.customer_group)
   .map(row => [String(row.name), String(row.customer_group)]));
 const receipts = payments.map(row => ({ name: String(row.name), party: String(row.party),
   posting_date: String(row.posting_date), paid_amount: Number(row.paid_amount),
-  paid_from_account_currency: String(row.paid_from_account_currency || "") }));
+  paid_from_account_currency: String(row.paid_from_account_currency || ""),
+  total_allocated_amount: row.total_allocated_amount == null ? null : Number(row.total_allocated_amount) }));
 const result = analyzeCustomerGroupCollections(snapshots, receipts, groups);
 const otherChanges = result.rows.filter(row => row.months.some(month => Math.abs(month.otherChanges) > 0.01)).length;
 console.log(JSON.stringify({ branch: "enbaak", period, to, months: snapshots.length,

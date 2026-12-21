@@ -67,7 +67,7 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
     for (let offset = 0; offset < 30000; offset += 500) {
       const url = new URL("/api/resource/Payment%20Entry", base);
       url.searchParams.set("fields", JSON.stringify(["name", "party", "posting_date", "paid_amount",
-        "paid_from_account_currency", "docstatus"]));
+        "paid_from_account_currency", "total_allocated_amount", "docstatus"]));
       url.searchParams.set("filters", JSON.stringify([["company", "=", company],
         ["posting_date", ">=", `${year}-01-01`], ["posting_date", "<=", asOf],
         ["payment_type", "=", "Receive"], ["party_type", "=", "Customer"], ["docstatus", "=", 1]]));
@@ -81,8 +81,11 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
         const date = String(row.posting_date || "");
         if (!row.name || !row.party || !/^20\d{2}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(paid))
           throw new Error("إيصال قبض يحتوي بيانات ناقصة؛ لا يُستخدم مجموع تحصيل غير موثوق.");
+        const allocated = row.total_allocated_amount === null || row.total_allocated_amount === undefined ? null :
+          Number(row.total_allocated_amount);
         rows.push({ name: String(row.name), party: String(row.party), posting_date: date,
-          paid_amount: paid, paid_from_account_currency: String(row.paid_from_account_currency || "") });
+          paid_amount: paid, paid_from_account_currency: String(row.paid_from_account_currency || ""),
+          total_allocated_amount: allocated });
       }
       if (body.data.length < 500) return rows;
     }
@@ -104,7 +107,8 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
   const analyzed = analyzeCustomerGroupCollections(snapshots, receiptResult.data, groups);
   if (receiptResult.error) analyzed.warnings.push(receiptResult.error);
   analyzed.warnings.push("تجميع المجموعة حسب دليل العملاء الحالي؛ تغيير مجموعة العميل تاريخيًا قد يغير المقارنة.");
-  analyzed.warnings.push("إيصالات القبض تشمل الدفعات المقدمة؛ قد تختلف عن تخفيض الذمم في كشف العملاء.");
+  analyzed.warnings.push("القبض غير المخصص = مبلغ الإيصال ناقص المبلغ المخصص في مراجع Payment Entry عند استخراج التقرير. قد يتغير تخصيص إيصال شهر قديم لاحقًا؛ ولا يعني عدم ربط الإيصال بفاتورة أن رصيد العميل لم يُسوَّ على مستوى الحساب.");
+  analyzed.warnings.push("صافي الفروقات والقيود والخصومات قيمة مطابقة مشتقة من كشف الذمم وإيصالات القبض؛ قد يشمل حركات أخرى ويحتاج مراجعة المستندات لتحديد نوع كل حركة.");
   return { ...analyzed, branch: config.name, branchId: branch, company, year, asOf,
     fetchedAt: new Date().toISOString(), receiptsAvailable: receiptResult.data !== null,
     receiptSource: "Payment Entry · Receive · Customer" };
