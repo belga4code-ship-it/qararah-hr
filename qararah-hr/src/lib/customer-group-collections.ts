@@ -1,21 +1,21 @@
 export type CollectionLedgerRow = Record<string, unknown>;
 export type CollectionReceipt = {
   name: string; party: string; posting_date: string; paid_amount: number;
-  paid_from_account_currency: string; total_allocated_amount: number | null;
+  paid_from_account_currency: string;
 };
 export type CollectionMonthInput = { month: string; to: string; rows: CollectionLedgerRow[] };
 export type CollectionMonth = {
   month: string; to: string; openingDebt: number; closingDebt: number;
   openingCredit: number; closingCredit: number; openingNet: number; closingNet: number;
   invoiced: number; ledgerPaid: number; returned: number; otherChanges: number;
-  cashReceived: number | null; unallocatedCash: number | null;
+  cashReceived: number | null;
   nonCashAdjustments: number | null; receiptCount: number; notes: string[];
 };
 export type CollectionGroupRow = {
   group: string; currency: string; months: CollectionMonth[];
   openingDebt: number; closingDebt: number; openingCredit: number; closingCredit: number;
   totalInvoiced: number; totalCashReceived: number | null;
-  totalUnallocatedCash: number | null; totalNonCashAdjustments: number | null; notes: string[];
+  totalNonCashAdjustments: number | null; notes: string[];
 };
 export type CollectionAnalysis = { rows: CollectionGroupRow[]; warnings: string[] };
 
@@ -30,8 +30,8 @@ type AccountBalance = { party: string; opening: number; invoiced: number; paid: 
 const money = (value: number) => new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 }).format(value);
 
 function balanceNotes(period: Pick<CollectionMonth, "closingDebt" | "closingCredit" | "ledgerPaid" |
-  "cashReceived" | "unallocatedCash" | "otherChanges" | "returned">,
-  accounts: Map<string, AccountBalance>, monthly = false): string[] {
+  "cashReceived" | "otherChanges" | "returned">,
+  accounts: Map<string, AccountBalance>): string[] {
   const notes: string[] = [];
   const values = [...accounts.values()];
   const debtors = values.filter(item => item.closing > 0.01).sort((a, b) => b.closing - a.closing);
@@ -44,12 +44,6 @@ function balanceNotes(period: Pick<CollectionMonth, "closingDebt" | "closingCred
     const shown = creditors.slice(0, 2).map(item => `${item.party} ${money(-item.closing)}`);
     notes.push(`رصيد دائن منفصل ${money(period.closingCredit)}؛ منه ${shown.join("، ")}${creditors.length > 2 ? `، و${creditors.length - 2} آخرين` : ""}. لا يُخصم من دين عميل آخر.`);
   }
-  if (monthly) {
-    const withoutInvoices = creditors.filter(item => Math.abs(item.opening) < 0.01 &&
-      Math.abs(item.invoiced) < 0.01 && item.paid > 0.01);
-    if (withoutInvoices.length) notes.push(`سداد لعميل دون فواتير أو رصيد أول الشهر: ${withoutInvoices.slice(0, 2)
-      .map(item => `${item.party} ${money(item.paid)}`).join("، ")}. راجع تخصيص الإيصال.`);
-  }
   if (period.closingDebt > 0.01 && period.closingCredit > 0.01) {
     const net = period.closingDebt - period.closingCredit;
     notes.push(`الصافي بعد المقارنة ${money(Math.abs(net))} ${net < 0 ? "دائن" : "دين"}؛ المعروض في عمود الدين هو مجموع ديون العملاء فقط.`);
@@ -61,8 +55,6 @@ function balanceNotes(period: Pick<CollectionMonth, "closingDebt" | "closingCred
       ? `سداد كشف الذمم أعلى من إيصالات القبض بـ${money(paidDifference)}؛ راجع الفروقات السعرية والقيود.`
       : `إيصالات القبض أعلى من السداد في كشف الذمم بـ${money(-paidDifference)}؛ قد تشمل دفعات مقدمة.`);
   }
-  if (period.unallocatedCash !== null && period.unallocatedCash > 0.01)
-    notes.push(`قبض غير مخصص في مراجع الإيصالات حاليًا: ${money(period.unallocatedCash)}؛ لا يعني وحده أن دين العميل ما زال مفتوحًا.`);
   if (period.returned > 0.01) notes.push(`مرتجعات خفّضت الدين بـ${money(period.returned)}.`);
   if (Math.abs(period.otherChanges) > 0.01) notes.push(`تسويات أو خصومات أخرى ${period.otherChanges < 0 ? "خفّضت" : "زادت"} الدين بـ${money(Math.abs(period.otherChanges))}.`);
   return notes.length ? notes : ["لا توجد أرصدة أو فروقات تحتاج شرحًا في هذه الفترة."];
@@ -82,11 +74,11 @@ export function analyzeCustomerGroupCollections(
       month: item.month, to: item.to, openingDebt: 0, closingDebt: 0, openingCredit: 0,
       closingCredit: 0, openingNet: 0, closingNet: 0, invoiced: 0, ledgerPaid: 0,
       returned: 0, otherChanges: 0, cashReceived: receipts ? 0 : null,
-      unallocatedCash: receipts ? 0 : null, nonCashAdjustments: receipts ? 0 : null,
+      nonCashAdjustments: receipts ? 0 : null,
       receiptCount: 0, notes: [],
     })), openingDebt: 0, closingDebt: 0, openingCredit: 0, closingCredit: 0,
       totalInvoiced: 0, totalCashReceived: receipts ? 0 : null,
-      totalUnallocatedCash: receipts ? 0 : null, totalNonCashAdjustments: receipts ? 0 : null, notes: [] });
+      totalNonCashAdjustments: receipts ? 0 : null, notes: [] });
     const groupRow = output.get(key)!;
     return { groupRow, monthRow: groupRow.months.find(item => item.month === month)! };
   };
@@ -144,8 +136,6 @@ export function analyzeCustomerGroupCollections(
     const seen = new Set<string>();
     let missingCurrency = 0;
     let unknownReceiptGroups = 0;
-    let missingAllocation = 0;
-    let invalidAllocation = 0;
     for (const receipt of receipts) {
       if (seen.has(receipt.name)) continue;
       seen.add(receipt.name);
@@ -158,22 +148,10 @@ export function analyzeCustomerGroupCollections(
       if (currency === "عملة غير محددة") missingCurrency++;
       const { monthRow } = monthAt(group, currency, month);
       monthRow.cashReceived = (monthRow.cashReceived ?? 0) + receipt.paid_amount;
-      if (receipt.total_allocated_amount === null || !Number.isFinite(receipt.total_allocated_amount)) {
-        monthRow.unallocatedCash = null;
-        missingAllocation++;
-      } else if (receipt.total_allocated_amount < -0.01 ||
-        receipt.total_allocated_amount > receipt.paid_amount + 0.01) {
-        monthRow.unallocatedCash = null;
-        invalidAllocation++;
-      } else if (monthRow.unallocatedCash !== null) {
-        monthRow.unallocatedCash += Math.max(0, receipt.paid_amount - receipt.total_allocated_amount);
-      }
       monthRow.receiptCount++;
     }
     if (missingCurrency) warnings.push(`${missingCurrency} إيصال قبض بلا عملة حساب مؤكدة.`);
     if (unknownReceiptGroups) warnings.push(`${unknownReceiptGroups} إيصال قبض دون مجموعة عميل مؤكدة.`);
-    if (missingAllocation) warnings.push(`${missingAllocation} إيصال قبض بلا قيمة تخصيص مؤكدة؛ عمود القبض غير المخصص لا يُعرض جزئيًا.`);
-    if (invalidAllocation) warnings.push(`${invalidAllocation} إيصال قبض قيمة تخصيصه لا تطابق المبلغ المدفوع؛ عمود القبض غير المخصص يحتاج مراجعة العملة والمستند.`);
   } else warnings.push("تعذر قراءة إيصالات القبض؛ التحصيل غير متاح، ولا يُعرض صفرًا.");
   if (unknownGroups) warnings.push(`${unknownGroups} صف حساب دون مجموعة عميل مؤكدة؛ راجع دليل العملاء.`);
   const rows = [...output.values()].map(groupRow => {
@@ -181,7 +159,7 @@ export function analyzeCustomerGroupCollections(
       monthRow.nonCashAdjustments = monthRow.cashReceived === null ? null :
         monthRow.ledgerPaid - monthRow.cashReceived - monthRow.otherChanges;
       monthRow.notes = balanceNotes(monthRow,
-        balancesByGroupMonth.get(`${groupRow.group}\u0000${groupRow.currency}\u0000${monthRow.month}`) || new Map(), true);
+        balancesByGroupMonth.get(`${groupRow.group}\u0000${groupRow.currency}\u0000${monthRow.month}`) || new Map());
     }
     groupRow.openingDebt = groupRow.months[0].openingDebt;
     groupRow.openingCredit = groupRow.months[0].openingCredit;
@@ -189,15 +167,12 @@ export function analyzeCustomerGroupCollections(
     groupRow.closingCredit = groupRow.months.at(-1)!.closingCredit;
     groupRow.totalInvoiced = groupRow.months.reduce((sum, month) => sum + month.invoiced, 0);
     groupRow.totalCashReceived = receipts ? groupRow.months.reduce((sum, month) => sum + (month.cashReceived ?? 0), 0) : null;
-    groupRow.totalUnallocatedCash = groupRow.months.some(month => month.unallocatedCash === null) ? null :
-      groupRow.months.reduce((sum, month) => sum + (month.unallocatedCash ?? 0), 0);
     groupRow.totalNonCashAdjustments = groupRow.months.some(month => month.nonCashAdjustments === null) ? null :
       groupRow.months.reduce((sum, month) => sum + (month.nonCashAdjustments ?? 0), 0);
     const last = groupRow.months.at(-1)!;
     groupRow.notes = balanceNotes({ closingDebt: groupRow.closingDebt, closingCredit: groupRow.closingCredit,
       ledgerPaid: groupRow.months.reduce((sum, month) => sum + month.ledgerPaid, 0),
       cashReceived: groupRow.totalCashReceived,
-      unallocatedCash: groupRow.totalUnallocatedCash,
       otherChanges: groupRow.months.reduce((sum, month) => sum + month.otherChanges, 0),
       returned: groupRow.months.reduce((sum, month) => sum + month.returned, 0) },
     balancesByGroupMonth.get(`${groupRow.group}\u0000${groupRow.currency}\u0000${last.month}`) || new Map());
