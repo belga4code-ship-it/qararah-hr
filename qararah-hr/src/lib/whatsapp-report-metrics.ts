@@ -96,6 +96,11 @@ export function customerGroupMonths(today: string, year: number | null, selected
   return { year: selectedYear, months, endMonth };
 }
 
+export function customerGroupDebtDate(today: string, year: number, selectedMonths: number[] | null) {
+  return selectedMonths?.length ? customerGroupPeriod(today, year, Math.max(...selectedMonths)).to :
+    customerGroupPeriod(today, year).to;
+}
+
 export function customerGroupSalesMatrix(rows: Record<string, string | number | null>[],
   fields: { month: number; field: string }[], displayedMonths: number[]) {
   const groups = new Map<string, { name: string; values: Map<number, number> }>();

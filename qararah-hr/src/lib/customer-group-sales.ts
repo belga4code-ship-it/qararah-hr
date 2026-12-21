@@ -35,8 +35,10 @@ export function summarizeCustomerGroupDebts(
     const entry = get(row.group, row.currency);
     entry.balance += row.balance;
     entry.customers++;
-    if (entry.overdue !== null && row.overdue !== null && Number.isFinite(row.overdue))
-      entry.overdue += row.overdue;
+    if (entry.overdue !== null) {
+      if (row.overdue === null || !Number.isFinite(row.overdue)) entry.overdue = null;
+      else entry.overdue += row.overdue;
+    }
   }
   for (const credit of credits) {
     if (!Number.isFinite(credit.balance) || credit.balance <= 0) continue;
@@ -68,4 +70,91 @@ export function rankCustomerGroupSales(rows: Record<string, string | number | nu
     salesWithChildren: group.salesWithChildren, hasChildren: group.hasChildren }))
     .sort((a, b) => b.directSales - a.directSales || b.salesWithChildren - a.salesWithChildren ||
       a.name.localeCompare(b.name, "ar"));
+}
+
+export type CustomerGroupCombined = {
+  groups: { name: string; sales: number; debts: CustomerGroupDebt[] }[];
+  customers: { code: string; name: string; group: string; sales: number;
+    currency: string; balance: number; overdue: number | null; credits: number }[];
+};
+
+export function combineCustomerGroupSalesAndDebts(input: {
+  groupSales: { name: string; amount: number }[];
+  customerSales: { code: string; amount: number }[];
+  directory: { code: string; name: string; group: string }[];
+  debts: { customerCode: string; name: string; group: string; currency: string;
+    balance: number; overdue: number | null }[];
+  credits: { id: string; name: string; group: string; currency: string; balance: number }[];
+  agingAvailable: boolean;
+}): CustomerGroupCombined {
+  const directory = new Map(input.directory.map(customer => [customer.code, customer]));
+  if (!directory.size || directory.size !== input.directory.length)
+    throw new Error("دليل العملاء غير مكتمل أو يحتوي على رموز مكررة.");
+  const sales = new Map<string, number>();
+  for (const row of input.customerSales) {
+    if (!row.code || !Number.isFinite(row.amount)) throw new Error("مبيعات العملاء غير مكتملة.");
+    if (!directory.has(row.code)) throw new Error("عميل مبيعات غير موجود في دليل العملاء.");
+    sales.set(row.code, (sales.get(row.code) || 0) + row.amount);
+  }
+  const groupSales = new Map(input.groupSales.map(row => [row.name, row.amount]));
+  const details = new Map<string, { code: string; name: string; group: string; sales: number;
+    currency: string; balance: number; overdue: number | null; credits: number }>();
+  const keyOf = (code: string, currency: string) => `${code}\u0000${currency}`;
+  const ensure = (code: string, currency: string, name: string, group: string) => {
+    const key = keyOf(code, currency);
+    let row = details.get(key);
+    if (!row) {
+      row = { code, name, group, sales: 0, currency, balance: 0,
+        overdue: input.agingAvailable ? 0 : null, credits: 0 };
+      details.set(key, row);
+    }
+    return row;
+  };
+  for (const row of input.debts) {
+    if (!Number.isFinite(row.balance) || row.balance < 0) throw new Error("رصيد عميل غير صالح.");
+    const customer = directory.get(row.customerCode);
+    if (!customer) throw new Error("عميل ذمم غير موجود في دليل العملاء.");
+    const detail = ensure(row.customerCode, row.currency, customer.name || row.name, customer.group || row.group);
+    detail.balance += row.balance;
+    if (detail.overdue !== null) {
+      if (row.overdue === null || !Number.isFinite(row.overdue)) detail.overdue = null;
+      else detail.overdue += row.overdue;
+    }
+  }
+  for (const row of input.credits) {
+    if (!Number.isFinite(row.balance) || row.balance < 0) throw new Error("رصيد دائن غير صالح.");
+    const code = row.id.endsWith(`|${row.currency}`) ? row.id.slice(0, -(row.currency.length + 1)) : "";
+    const customer = directory.get(code);
+    if (!customer) throw new Error("عميل رصيد دائن غير موجود في دليل العملاء.");
+    ensure(code, row.currency, customer.name || row.name, customer.group || row.group).credits += row.balance;
+  }
+  for (const customer of input.directory) {
+    if (!customer.group || customer.group === "غير محدد")
+      throw new Error("مجموعة عميل غير محددة في دليل العملاء.");
+    const existing = [...details.values()].filter(row => row.code === customer.code);
+    const first = existing[0] || ensure(customer.code, "—", customer.name, customer.group);
+    first.sales = sales.get(customer.code) || 0;
+  }
+  const groupedSales = new Map<string, number>();
+  for (const customer of input.directory)
+    groupedSales.set(customer.group, (groupedSales.get(customer.group) || 0) + (sales.get(customer.code) || 0));
+  for (const [group, amount] of groupedSales) {
+    const source = groupSales.get(group) || 0;
+    if (Math.abs(source - amount) > 0.01)
+      throw new Error(`مبيعات عملاء المجموعة لا تطابق تقرير المجموعات: ${group}.`);
+  }
+  for (const [group, amount] of groupSales)
+    if (!groupedSales.has(group) && Math.abs(amount) > 0.01)
+      throw new Error(`مجموعة المبيعات غير موجودة في دليل العملاء: ${group}.`);
+  const debtGroups = summarizeCustomerGroupDebts(input.debts.map(row => ({ group: row.group,
+    currency: row.currency, balance: row.balance, overdue: row.overdue })),
+  input.credits.map(row => ({ group: row.group, currency: row.currency, balance: row.balance })),
+  input.agingAvailable);
+  const groups = [...new Set([...groupSales.keys(), ...groupedSales.keys(), ...debtGroups.keys()])]
+    .map(name => ({ name, sales: groupSales.get(name) || 0, debts: debtGroups.get(name) || [] }))
+    .sort((a, b) => b.sales - a.sales || a.name.localeCompare(b.name, "ar"));
+  const groupOrder = new Map(groups.map((group, index) => [group.name, index]));
+  return { groups, customers: [...details.values()].sort((a, b) =>
+    (groupOrder.get(a.group) ?? Infinity) - (groupOrder.get(b.group) ?? Infinity) ||
+    b.sales - a.sales || a.name.localeCompare(b.name, "ar")) };
 }

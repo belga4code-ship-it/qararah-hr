@@ -42,6 +42,15 @@ const annual = { key: "customer_group_sales", branchId: "enbaak",
   columns: ["مجموعة العميل", "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو",
     "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر", "الإجمالي"],
   rows: Array.from({ length: 55 }, (_, index) => [`مجموعة ${index + 1}`, ...Array(12).fill(10), 120]),
+  sections: [
+    { title: "مديونية مجموعات العملاء", columns: ["مجموعة العميل", "المبيعات بعملة الشركة",
+      "المديونية", "منها متأخر", "أرصدة دائنة", "عملة الذمم"],
+      rows: [["مجموعة 1", 120, 30, null, 5, "LYD"]] },
+    { title: "تفاصيل العملاء", columns: ["مجموعة العميل", "العميل", "رمز العميل",
+      "المبيعات بعملة الشركة", "المديونية", "منها متأخر", "أرصدة دائنة", "عملة الذمم"],
+      rows: Array.from({ length: 50 }, (_, index) => ["مجموعة 1", `عميل ${index + 1}`,
+        `C${index + 1}`, 120, 30, null, 0, "LYD"]) },
+  ],
   audit: { sourceReport: "ERPNext · Sales Analytics", method: "مجموع الشهور المباشرة لكل مجموعة",
     checks: [{ period: "2026-01", sourceTotal: 550, calculatedTotal: 550, difference: 0, currency: "LYD" }],
     notes: ["المطابقة مع المصدر تحتاج مراجعة محاسبية."] } };
@@ -50,6 +59,8 @@ assert.equal(annualFiles.pdf.bytes.subarray(0, 4).toString(), "%PDF");
 const annualBook = new ExcelJS.Workbook();
 await annualBook.xlsx.load(annualFiles.excel.bytes);
 assert(annualBook.getWorksheet("مراجعة الأرقام"));
+assert.equal(annualBook.getWorksheet("مديونية مجموعات العملاء").getCell("D2").value, "");
+assert.equal(annualBook.getWorksheet("تفاصيل العملاء").rowCount, 51);
 assert.equal(annualBook.getWorksheet("التقرير").getColumn(1).values.filter(value =>
   /^مجموعة \d+$/.test(String(value))).length, 55);
 writeFileSync(path.join(output, "annual-sample.pdf"), annualFiles.pdf.bytes);

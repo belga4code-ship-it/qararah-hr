@@ -4,8 +4,10 @@ export function publicReportError(error: unknown) {
       message.includes("اختر شهرين مختلفين")) return `${message} أرسل «مساعدة» لأمثلة الأوامر.`;
   if (message.includes("لا توجد مبيعات") || message.includes("لا توجد بيانات ربحية"))
     return `${message} جرّب فترة أخرى أو تواصل مع الإدارة.`;
-  if (message.includes("لا يطابق") || message.includes("غير مكتمل") ||
-      message.includes("لا تغطي الفترة"))
+  if (message.includes("لا يطابق") || message.includes("لا تطابق") || message.includes("غير مكتمل") ||
+      message.includes("لا تغطي الفترة") || message.includes("دليل العملاء غير متاح") ||
+      message.includes("غير موجود في دليل العملاء") || message.includes("مجموعة عميل غير محددة") ||
+      message.includes("قيمة شهرية ناقصة"))
     return "أوقفنا التقرير لأن البيانات أو الإجماليات تحتاج مراجعة. تواصل مع الإدارة قبل الاعتماد عليه.";
   if (message.includes("يلزم إعداد ربط ERPNext"))
     return "اتصال بيانات هذا الفرع غير مهيأ حاليًا. تواصل مع الإدارة.";

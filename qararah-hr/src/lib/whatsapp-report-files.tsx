@@ -88,6 +88,23 @@ function PdfReport({ report }: { report: ReportExport }) {
       <Text fixed style={styles.footer} render={({ pageNumber, totalPages }) =>
         `قرارة HR · صفحة ${pageNumber} من ${totalPages} · التقرير مخصص للمستخدم المصرح له`} />
     </Page>
+    {report.sections?.map((section, sectionIndex) => {
+      const widths = section.columns.length === 8 ? [20, 20, 14, 12, 10, 10, 10, 4] :
+        section.columns.map((_, index) => index === 0 ? 25 : 75 / (section.columns.length - 1));
+      return <Page key={sectionIndex} size="A3" orientation="landscape" style={styles.page} wrap>
+        <View style={styles.header}><Image src={logo} style={styles.logo} />
+          <View style={{ flex: 1 }}><Text style={styles.brand}>قرارة · التقارير الإدارية</Text>
+            <Text style={styles.title}>{section.title}</Text></View></View>
+        <Text style={styles.metadata}>{report.branch} · {arabicDates(report.period)} · {report.source}</Text>
+        <View style={[styles.row, styles.tableHead]} fixed>{section.columns.map((column, index) =>
+          <Text key={index} style={[styles.cell, styles.headCell, { width: `${widths[index]}%` }]}>{column}</Text>)}</View>
+        {section.rows.map((row, rowIndex) => <View key={rowIndex} style={styles.row} wrap={false}>
+          {section.columns.map((_, index) => <Text key={index} style={[styles.cell, { width: `${widths[index]}%` }]}>
+            {String(display(row[index] ?? null))}</Text>)}</View>)}
+        <Text fixed style={styles.footer} render={({ pageNumber, totalPages }) =>
+          `قرارة HR · صفحة ${pageNumber} من ${totalPages} · التقرير مخصص للمستخدم المصرح له`} />
+      </Page>;
+    })}
   </Document>;
 }
 
@@ -147,6 +164,21 @@ function excelReport(report: ReportExport) {
     sheet.mergeCells(row.number, 1, row.number, width);
     row.getCell(1).font = { name: "Arial", italic: true, color: { argb: "FF8C4E16" } };
   }
+  for (const section of report.sections || []) {
+    const extra = workbook.addWorksheet(section.title.slice(0, 31),
+      { views: [{ state: "frozen", ySplit: 1, rightToLeft: true }] });
+    const extraHeader = extra.addRow(section.columns);
+    extraHeader.eachCell(cell => { cell.font = { name: "Arial", bold: true, color: { argb: "FF164B49" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDDEFEA" } }; });
+    for (const values of section.rows) {
+      const row = extra.addRow(values.map(value => value ?? ""));
+      row.eachCell(cell => { cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
+        if (typeof cell.value === "number") cell.numFmt = "#,##0.00;[Red](#,##0.00)"; });
+    }
+    extra.columns.forEach((column, index) => { column.width = index < 3 ? 28 : 18; });
+    if (section.rows.length) extra.autoFilter = { from: { row: 1, column: 1 },
+      to: { row: section.rows.length + 1, column: section.columns.length } };
+  }
   if (report.audit) {
     const audit = workbook.addWorksheet("مراجعة الأرقام", { views: [{ rightToLeft: true }] });
     audit.addRow(["مصدر التقرير", report.audit.sourceReport]);
@@ -174,6 +206,9 @@ function excelReport(report: ReportExport) {
 export async function createReportFiles(report: ReportExport) {
   if (!report.columns.length || report.rows.some(row => row.length !== report.columns.length))
     throw new Error("بنية التقرير لا تسمح بإنشاء الملفات.");
+  if (report.sections?.some(section => !section.columns.length ||
+      section.rows.some(row => row.length !== section.columns.length)))
+    throw new Error("بنية تفاصيل التقرير غير صالحة.");
   const [pdf, workbook] = await Promise.all([renderToBuffer(<PdfReport report={report} />),
     Promise.resolve(excelReport(report))]);
   const excel = Buffer.from(await workbook.xlsx.writeBuffer());

@@ -3,12 +3,17 @@ import test from "node:test";
 import { allowedReportCommands, canRunCommand, helpMenu, isHelpCommand, isNumericReportCommand, isReportAlias,
   needsBranchSelection, normalizeCommand, normalizePhone, parseCustomerGroupCommand, resolveReportCommand,
   topDebtorsByCurrency } from "../src/lib/whatsapp-report-policy.ts";
-import { customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
+import { customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
 import { publicReportError } from "../src/lib/whatsapp-report-errors.ts";
 
 const command = { phrase: "تقرير مدير فرع السبعة", branch_id: "sabaa", enabled: true };
+test("customer group debt date follows the last selected month and stops at today", () => {
+  assert.equal(customerGroupDebtDate("2026-12-21", 2026, [8, 11]), "2026-11-30");
+  assert.equal(customerGroupDebtDate("2026-12-21", 2026, [8, 12]), "2026-12-21");
+  assert.equal(customerGroupDebtDate("2026-12-21", 2025, null), "2025-12-31");
+});
 test("unregistered and wrong-branch numbers cannot request a report", () => {
   assert.equal(canRunCommand(null, command), false);
   assert.equal(canRunCommand({ enabled: true, branch_id: "enbaak", allowed_commands: [command.phrase] }, command), false);

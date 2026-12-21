@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rankCustomerGroupSales, summarizeCustomerGroupDebts } from "../src/lib/customer-group-sales.ts";
+import { combineCustomerGroupSalesAndDebts, rankCustomerGroupSales,
+  summarizeCustomerGroupDebts } from "../src/lib/customer-group-sales.ts";
 
 test("customer group ranking counts parent sales only once", () => {
   const groups = rankCustomerGroupSales([
@@ -39,4 +40,38 @@ test("missing aging is unavailable, not zero overdue", () => {
     { group: "محمد الشبة", currency: "LYD", balance: 120, overdue: null },
   ], [], false);
   assert.equal(groups.get("محمد الشبة")?.[0].overdue, null);
+});
+
+test("WhatsApp group sales join uses customer sales and independent ledger balances", () => {
+  const result = combineCustomerGroupSalesAndDebts({
+    groupSales: [{ name: "محمد الشبة", amount: 300 }, { name: "فرعية", amount: 50 }],
+    customerSales: [{ code: "C1", amount: 300 }, { code: "C2", amount: 50 }],
+    directory: [{ code: "C1", name: "عميل 1", group: "محمد الشبة" },
+      { code: "C2", name: "عميل 2", group: "فرعية" },
+      { code: "C3", name: "عميل 3", group: "محمد الشبة" }],
+    debts: [{ customerCode: "C1", name: "عميل 1", group: "محمد الشبة", currency: "LYD",
+      balance: 900, overdue: 200 }],
+    credits: [{ id: "C3|USD", name: "عميل 3", group: "محمد الشبة", currency: "USD", balance: 40 }],
+    agingAvailable: true,
+  });
+  assert.equal(result.groups.find(group => group.name === "محمد الشبة")?.sales, 300);
+  assert.equal(result.groups.find(group => group.name === "محمد الشبة")?.debts.find(row => row.currency === "LYD")?.balance, 900);
+  assert.equal(result.groups.find(group => group.name === "محمد الشبة")?.debts.find(row => row.currency === "USD")?.credits, 40);
+  assert.equal(result.customers.find(row => row.code === "C1")?.sales, 300);
+  assert.equal(result.customers.find(row => row.code === "C1")?.balance, 900);
+  assert.equal(result.customers.find(row => row.code === "C3")?.credits, 40);
+});
+
+test("WhatsApp group sales refuses incomplete customer mapping and keeps unknown aging null", () => {
+  const input = { groupSales: [{ name: "السبعة", amount: 10 }],
+    customerSales: [{ code: "C1", amount: 10 }],
+    directory: [{ code: "C1", name: "عميل", group: "السبعة" }],
+    debts: [{ customerCode: "C1", name: "عميل", group: "السبعة", currency: "LYD",
+      balance: 100, overdue: null }], credits: [], agingAvailable: false };
+  const result = combineCustomerGroupSalesAndDebts(input);
+  assert.equal(result.groups[0].debts[0].overdue, null);
+  assert.equal(result.customers[0].overdue, null);
+  assert.throws(() => combineCustomerGroupSalesAndDebts({ ...input, groupSales: [{ name: "السبعة", amount: 12 }] }),
+    /لا تطابق/);
+  assert.throws(() => combineCustomerGroupSalesAndDebts({ ...input, directory: [] }), /دليل العملاء/);
 });
