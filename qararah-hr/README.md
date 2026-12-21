@@ -2,7 +2,7 @@
 
 تطبيق Next.js بواجهة عربية RTL، وقاعدة بيانات Supabase. يتضمن تسجيل الدخول، لوحة معلومات من بيانات قاعدة Supabase، وصفحة موظفين مع معاينة واستيراد ملف Excel.
 
-للكودكس الذي يستلم المشروع: ابدأ بقراءة [ملف التسليم العربي](docs/CODEX_HANDOFF_AR.txt) ثم [دليل تقارير واتساب](docs/whatsapp-reports-pilot-ar.md).
+للكودكس الذي يستلم المشروع: ابدأ بقراءة [ملف التسليم العربي](docs/CODEX_HANDOFF_AR.txt)، ثم [حالة تحليل مجموعات العملاء والمخزون](docs/customer-group-collections-handoff-ar.md) و[دليل تقارير واتساب](docs/whatsapp-reports-pilot-ar.md).
 
 ## التشغيل المحلي
 
