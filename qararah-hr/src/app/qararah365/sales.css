@@ -49,6 +49,10 @@
 .bi-group-ranking .bi-table{max-height:none}
 .bi-group-ranking td small{display:block;color:#526777}
 .bi-group-ranking .bi-summary{margin-top:12px}
+.bi-group-link{border:0;background:none;padding:0;color:#176e65;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer;text-align:right}
+.bi-group-link:focus-visible{outline:2px solid #176e65;outline-offset:3px;border-radius:3px}
+.bi-group-customers{margin-top:16px;padding:14px;border:1px solid #d6e5e3;border-radius:12px;background:#f8fbfa}
+.bi-group-customers h3{margin:0 0 8px;color:#176e65}
 .report-detail>summary{cursor:pointer;color:#176e65;font-weight:700;margin:18px 0}
 .report-bar-row{display:grid;grid-template-columns:minmax(90px,1fr) minmax(50px,2fr) auto;align-items:center;gap:10px;margin:8px 0}
 .report-bar-row i{display:block;max-width:100%;height:12px;background:#258b80;border-radius:5px}
@@ -78,5 +82,6 @@
  body[data-qararah-print="full"] details.report-detail:not([open])>:not(summary){display:block!important}
  details.report-detail>summary{display:none!important}
  .bi-page button,.bi-page input,.bi-page select,.report-actions{display:none!important}
+ .bi-page button.bi-group-link{display:inline!important;color:#173f4c!important;text-decoration:none}
  .bi-table thead{display:table-header-group}
 }
