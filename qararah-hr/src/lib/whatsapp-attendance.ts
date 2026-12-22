@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { tripoliDate } from "@/lib/qararah-exchange";
 
 type Employee = { id: string; full_name: string | null; first_name: string; last_name: string | null;
-  employee_number: string; branch_id: string | null; hired_on: string | null };
+  employee_number: string; branch_id: string | null; hired_on: string | null; status: string };
 type Branch = { id: string; name: string; is_active: boolean };
 type Punch = { employee_id: string; branch_id: string | null; import_id: string | null; first_in: string | null; status: string };
 type Schedule = { branch_id: string; start_time: string | null };
@@ -15,12 +15,11 @@ const minutes = (value: string | null) => {
   return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 };
 
-export async function buildTodayAttendanceReport() {
+export async function buildTodayAttendanceReport(reportDate = tripoliDate()) {
   const db = createAdminClient();
   const today = tripoliDate();
-  const weekday = (new Date(`${today}T12:00:00Z`).getUTCDay() + 1) % 7;
-  const start = `${today}T00:00:00+02:00`;
-  const end = `${today}T23:59:59.999+02:00`;
+  const weekday = (new Date(`${reportDate}T12:00:00Z`).getUTCDay() + 1) % 7;
+  const start = `${reportDate}T00:00:00+02:00`;
 
   async function allPages<T>(query: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>) {
     const result: T[] = [];
@@ -34,23 +33,23 @@ export async function buildTodayAttendanceReport() {
   }
 
   const [employees, branches, punches, schedules, leaves, imports] = await Promise.all([
-    allPages<Employee>((from, to) => db.from("employees").select("id,full_name,first_name,last_name,employee_number,branch_id,hired_on")
-      .eq("status", "active").eq("attendance_required", true).order("id").range(from, to)),
+    allPages<Employee>((from, to) => db.from("employees").select("id,full_name,first_name,last_name,employee_number,branch_id,hired_on,status")
+      .eq("attendance_required", true).order("id").range(from, to)),
     allPages<Branch>((from, to) => db.from("branches").select("id,name,is_active").order("id").range(from, to)),
     allPages<Punch>((from, to) => db.from("attendance_records").select("employee_id,branch_id,import_id,first_in,status")
-      .eq("attendance_date", today).order("id").range(from, to)),
+      .eq("attendance_date", reportDate).order("id").range(from, to)),
     allPages<Schedule>((from, to) => db.from("branch_work_schedules").select("branch_id,start_time")
       .eq("weekday", weekday).order("branch_id").range(from, to)),
     allPages<Event>((from, to) => db.from("hr_events").select("employee_id,effective_date,end_date").eq("status", "approved")
-      .eq("event_type", "leave").lte("effective_date", today).or(`end_date.is.null,end_date.gte.${today}`)
+      .eq("event_type", "leave").lte("effective_date", reportDate).or(`end_date.is.null,end_date.gte.${reportDate}`)
       .order("id").range(from, to)),
     allPages<Import>((from, to) => db.from("attendance_imports").select("id,branch_id,imported_at")
-      .lte("period_start", today).gte("period_end", today).gte("imported_at", start).lte("imported_at", end)
+      .lte("period_start", reportDate).gte("period_end", reportDate).gte("imported_at", start)
       .order("id").range(from, to)),
   ]);
 
   const punchByEmployee = new Map(punches.map(punch => [punch.employee_id, punch]));
-  const approvedLeave = new Set(leaves.filter(leave => (leave.end_date || leave.effective_date) >= today)
+  const approvedLeave = new Set(leaves.filter(leave => (leave.end_date || leave.effective_date) >= reportDate)
     .map(leave => leave.employee_id));
   const scheduleByBranch = new Map(schedules.map(schedule => [schedule.branch_id, schedule.start_time]));
   const importsById = new Map(imports.map(item => [item.id, item.branch_id]));
@@ -60,7 +59,8 @@ export async function buildTodayAttendanceReport() {
   const grouped = new Map<string | null, Employee[]>();
   for (const branch of branches) if (branch.is_active) grouped.set(branch.id, []);
   for (const employee of employees) {
-    if (employee.hired_on && employee.hired_on > today) continue;
+    if ((employee.hired_on && employee.hired_on > reportDate) ||
+        (employee.status !== "active" && !punchByEmployee.has(employee.id))) continue;
     const group = grouped.get(employee.branch_id) || [];
     group.push(employee);
     grouped.set(employee.branch_id, group);
@@ -92,15 +92,18 @@ export async function buildTodayAttendanceReport() {
     lateCount += late.length; absentCount += absent.length; missingCount += missing.length;
     const uploaded = Boolean(branchId && importedBranches.has(branchId));
     if (!uploaded) uncoveredCount++;
-    const lines = [`📍 ${title}`, ...(uploaded ? [] : ["لم يُرفع تقرير اليوم لهذا الفرع. البيانات غير مكتملة."]),
+    const lines = [`📍 ${title}`, ...(uploaded ? [] : [reportDate === today ?
+      "لم يُرفع تقرير اليوم لهذا الفرع. البيانات غير مكتملة." :
+      `لم يُرفع تقرير يغطي ${reportDate} لهذا الفرع. البيانات غير مكتملة.`]),
       `المتأخرون (${late.length}):`, ...(late.length ? late : ["لا يوجد متأخرون مسجلون"]),
       `غياب مسجل (${absent.length}):`, ...(absent.length ? absent : ["لا يوجد غياب مسجل"]),
       `بلا بصمة (${missing.length}):`, ...(missing.length ? missing : ["لا يوجد"])];
     sections.push(lines.join("\n"));
   }
-  const text = [`حضور اليوم ${today} — جميع الفروع`,
+  const text = [`حضور ${reportDate} — جميع الفروع`,
     `المتأخرون: ${lateCount} | غياب مسجل: ${absentCount} | بلا بصمة: ${missingCount}`,
-    `فروع لم يُرفع تقرير اليوم لها: ${uncoveredCount}`,
-    "التأخير بعد 15 دقيقة سماح. الإجازة المعتمدة مستثناة من الغياب وبلا بصمة.", ...sections].join("\n\n");
+    `فروع لم يُرفع تقرير يغطي التاريخ لها: ${uncoveredCount}`,
+    "التأخير بعد 15 دقيقة سماح حسب جدول الفرع الحالي. الإجازة المعتمدة مستثناة من الغياب وبلا بصمة.",
+    "الأسماء وفق سجلات الموظفين الحالية والموظفين الذين لهم سجل في التاريخ المطلوب.", ...sections].join("\n\n");
   return { text, source: "Supabase HR" };
 }

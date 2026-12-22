@@ -11,7 +11,7 @@ import { fetchStock } from "@/lib/erpnext-stock";
 import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
-import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
+import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceCommand, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
 import { customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
@@ -559,7 +559,7 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     return { status: "denied" as const, userName: user.name, reportKey: command.report_key, branch: command.branch_id, source: null, text: "" };
   const groupPeriod = parseCustomerGroupCommand(commandText);
   if (command.report_key === "attendance_today") {
-    const result = await buildTodayAttendanceReport();
+    const result = await buildTodayAttendanceReport(parseAttendanceCommand(commandText, tripoliDate()));
     return { status: "success" as const, userName: user.name, reportKey: command.report_key,
       branch: command.branch_id, source: result.source, text: result.text };
   }

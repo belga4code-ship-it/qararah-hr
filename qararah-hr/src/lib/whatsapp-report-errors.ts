@@ -13,6 +13,7 @@ export function publicReportError(error: unknown) {
       "وصل ملخص التقرير، لكن تعذر تجهيز أو إرسال Excel؛ لم نرسل PDF. حاول لاحقًا أو تواصل مع الإدارة." :
       "وصل ملخص التقرير وExcel، لكن تعذر تجهيز أو إرسال PDF. تفاصيل جميع العملاء موجودة في Excel.";
   const message = error instanceof Error ? error.message : "";
+  if (message.startsWith("صيغة الحضور غير صحيحة.") || message === "اختر يومًا صحيحًا مضى أو اليوم من السنة الحالية.") return message;
   if (message.includes("اختر شهرًا صحيحًا") || message.includes("اختر سنة صحيحة") ||
       message.includes("اختر شهرين مختلفين")) return `${message} أرسل «مساعدة» لأمثلة الأوامر.`;
   if (message.includes("لا توجد مبيعات") || message.includes("لا توجد بيانات ربحية"))

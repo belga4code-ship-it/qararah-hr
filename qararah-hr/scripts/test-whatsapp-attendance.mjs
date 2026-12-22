@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { PGlite } from "@electric-sql/pglite";
-import { canRunCommand, helpMenu, isNumericReportCommand, resolveReportCommand, splitWhatsAppText } from "../src/lib/whatsapp-report-policy.ts";
+import { canRunCommand, helpMenu, isNumericReportCommand, parseAttendanceCommand, resolveReportCommand, splitWhatsAppText } from "../src/lib/whatsapp-report-policy.ts";
 
 test("attendance command requires an explicit management permission", () => {
   const command = { phrase: "حضور اليوم", report_key: "attendance_today", branch_id: "holding", enabled: true };
@@ -12,6 +12,8 @@ test("attendance command requires an explicit management permission", () => {
   assert.equal(isNumericReportCommand("0"), true);
   assert.equal(isNumericReportCommand("٠"), true);
   assert.equal(resolveReportCommand(manager, "٠", [command]), command);
+  assert.equal(resolveReportCommand(manager, "0 16 9", [command]), command);
+  assert.equal(isNumericReportCommand("٠ ١٦ ٩"), true);
   assert.equal(resolveReportCommand(manager, "0", [command]), command);
   assert.equal(canRunCommand(manager, command), true);
   assert.equal(canRunCommand({ ...manager, allowed_commands: [] }, command), false);
@@ -19,6 +21,17 @@ test("attendance command requires an explicit management permission", () => {
   assert.equal(resolveReportCommand(branch, "0", [command]), null);
   assert.match(helpMenu(manager, [command]), /0\. حضور اليوم/);
   assert.doesNotMatch(helpMenu(branch, [command]), /حضور اليوم/);
+});
+
+test("attendance date supports current day, day in month and day in a chosen month", () => {
+  assert.equal(parseAttendanceCommand("0", "2026-12-22"), "2026-12-22");
+  assert.equal(parseAttendanceCommand("0 16", "2026-12-22"), "2026-12-16");
+  assert.equal(parseAttendanceCommand("٠ ١٦ ٩", "2026-12-22"), "2026-09-16");
+  assert.equal(parseAttendanceCommand("حضور اليوم", "2026-12-22"), "2026-12-22");
+  for (const phrase of ["0 0", "0 32", "0 30 2", "0 23", "0 4 13", "0 abc", "0 1 1 2025"])
+    assert.throws(() => parseAttendanceCommand(phrase, "2026-12-22"));
+  assert.throws(() => parseAttendanceCommand("0 1 12", "2026-09-22"));
+  assert.equal(parseAttendanceCommand("0 29 2", "2024-03-01"), "2024-02-29");
 });
 
 test("migration grants only existing management-wide recipients and is repeatable", async () => {
@@ -54,10 +67,10 @@ test("long reports retain all lines when split into WhatsApp messages", () => {
 test("attendance distinguishes uploaded branches, missing punches, lateness and approved leave", async () => {
   const fixtures = {
     employees: [
-      { id: "late", full_name: "موظف متأخر", employee_number: "1", branch_id: "a", hired_on: null },
-      { id: "absent", full_name: "موظف غائب", employee_number: "2", branch_id: "a", hired_on: null },
-      { id: "leave", full_name: "موظف بإجازة", employee_number: "3", branch_id: "a", hired_on: null },
-      { id: "no-punch", full_name: "موظف بلا بصمة", employee_number: "4", branch_id: "b", hired_on: null },
+      { id: "late", full_name: "موظف متأخر", employee_number: "1", branch_id: "a", hired_on: null, status: "active" },
+      { id: "absent", full_name: "موظف غائب", employee_number: "2", branch_id: "a", hired_on: null, status: "active" },
+      { id: "leave", full_name: "موظف بإجازة", employee_number: "3", branch_id: "a", hired_on: null, status: "active" },
+      { id: "no-punch", full_name: "موظف بلا بصمة", employee_number: "4", branch_id: "b", hired_on: null, status: "active" },
     ],
     branches: [{ id: "a", name: "فرع أ", is_active: true }, { id: "b", name: "فرع ب", is_active: true },
       { id: "c", name: "فرع ج", is_active: true }],
@@ -70,9 +83,13 @@ test("attendance distinguishes uploaded branches, missing punches, lateness and 
     hr_events: [{ employee_id: "leave", effective_date: "2026-12-22", end_date: null }],
     attendance_imports: [{ id: "import-a", branch_id: "a", imported_at: "2026-12-22T08:00:00Z" }],
   };
+  const calls = [];
   const query = name => {
     const chain = {};
-    for (const method of ["select", "eq", "order", "lte", "gte", "or"]) chain[method] = () => chain;
+    for (const method of ["select", "eq", "order", "lte", "gte", "or"]) chain[method] = (...args) => {
+      calls.push({ name, method, args });
+      return chain;
+    };
     chain.range = async (start, end) => ({ data: fixtures[name].slice(start, end + 1), error: null });
     return chain;
   };
@@ -93,4 +110,14 @@ test("attendance distinguishes uploaded branches, missing punches, lateness and 
   assert.match(result.text, /موظف بلا بصمة \(4\)/);
   assert.match(result.text, /فرع ج: لا يوجد موظفون نشطون/);
   assert.doesNotMatch(result.text, /موظف بإجازة/);
+  calls.length = 0;
+  const earlier = await module.exports.buildTodayAttendanceReport("2026-12-16");
+  assert.match(earlier.text, /حضور 2026-12-16/);
+  assert.match(earlier.text, /لم يُرفع تقرير يغطي 2026-12-16/);
+  assert(calls.some(call => call.name === "attendance_records" && call.method === "eq" &&
+    call.args[0] === "attendance_date" && call.args[1] === "2026-12-16"));
+  assert(calls.some(call => call.name === "attendance_imports" && call.method === "gte" &&
+    call.args[0] === "imported_at" && call.args[1].startsWith("2026-12-16")));
+  assert(!calls.some(call => call.name === "attendance_imports" && call.method === "lte" &&
+    call.args[0] === "imported_at"));
 });

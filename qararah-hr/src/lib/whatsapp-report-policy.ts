@@ -6,6 +6,20 @@ export const normalizeCommand = (value: string) => value.normalize("NFKC").repla
   .replace(/\s+/g, " ").trim();
 export const isHelpCommand = (value: string) => ["مساعدة", "قائمة"].includes(normalizeCommand(value));
 
+export function parseAttendanceCommand(phrase: string, today: string) {
+  const digits = "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹";
+  const normalized = normalizeCommand(phrase).replace(/[٠-٩۰-۹]/g, digit => String(digits.indexOf(digit) % 10));
+  if (normalized === "حضور اليوم" || normalized === "0") return today;
+  const match = /^0 (\d{1,2})(?: (\d{1,2}))?$/.exec(normalized);
+  if (!match) throw new Error("صيغة الحضور غير صحيحة. أرسل 0 لليوم، أو 0 16 ليوم 16، أو 0 16 9 ليوم 16 سبتمبر.");
+  const month = match[2] || today.slice(5, 7);
+  const date = `${today.slice(0, 4)}-${month.padStart(2, "0")}-${match[1].padStart(2, "0")}`;
+  const parsed = new Date(`${date}T12:00:00Z`);
+  if (!Number(match[1]) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date || date > today)
+    throw new Error("اختر يومًا صحيحًا مضى أو اليوم من السنة الحالية.");
+  return date;
+}
+
 export function splitWhatsAppText(text: string, limit = 3500) {
   const chunks: string[] = [];
   let remaining = text;
@@ -75,7 +89,7 @@ export function parseCustomerGroupCommand(phrase: string) {
 
 export function numericReportCommand(user: ReportUser | null, phrase: string, commands: ReportCommand[]) {
   if (!user?.enabled) return null;
-  if (["0", "٠", "۰"].includes(normalizeCommand(phrase))) {
+  if (/^[0٠۰](?:\s|$)/.test(normalizeCommand(phrase))) {
     if (user.branch_id !== "holding") return null;
     return commands.find(item => item.report_key === "attendance_today" && item.branch_id === "holding" &&
       normalizeCommand(item.phrase) === "حضور اليوم") || null;
@@ -104,7 +118,7 @@ export function numericReportCommand(user: ReportUser | null, phrase: string, co
     normalizeCommand(item.phrase) === normalizeCommand(canonicalReportPhrase(report.key, branch.id))) || null;
 }
 
-export const isNumericReportCommand = (phrase: string) => ["0", "٠", "۰"].includes(normalizeCommand(phrase)) || /^([1-9])(?:\s+.+)?$/.test(normalizeCommand(phrase)) ||
+export const isNumericReportCommand = (phrase: string) => /^[0٠۰](?:\s|$)/.test(normalizeCommand(phrase)) || /^([1-9])(?:\s+.+)?$/.test(normalizeCommand(phrase)) ||
   /^[89]-\d{4}$/.test(normalizeCommand(phrase));
 export function reportAlias(phrase: string) {
   const match = /^(المخزون|مخزون|المديونية|مديونية|التقرير|تقرير)(?:\s+(.+))?$/.exec(normalizeCommand(phrase));
@@ -148,7 +162,7 @@ export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
     else lines.push(...entries.map(entry => `${entry.number}. ${entry.label}`));
   }
   if (user.branch_id === "holding" && commands.some(command => command.report_key === "attendance_today" && canRunCommand(user, command)))
-    lines.unshift("0. حضور اليوم والتأخير والغياب لكل الفروع");
+    lines.unshift("0. حضور اليوم لكل الفروع، 0 16 ليوم 16 هذا الشهر، أو 0 16 9 ليوم 16 سبتمبر");
   if (user.branch_id === "holding" && commands.some(command => command.report_key === "branch_comparison" && canRunCommand(user, command)))
     lines.push("7. مقارنة الفروع");
   if (lines.length && ["customer_group_sales", "customer_group_profit"].some(key =>
