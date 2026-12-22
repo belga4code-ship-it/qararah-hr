@@ -11,12 +11,13 @@ import { fetchStock } from "@/lib/erpnext-stock";
 import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
-import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseCustomerGroupCommand, resolveReportCommand, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
+import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
 import { customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
 import type { ReportExport, ReportCell } from "@/lib/whatsapp-report-export";
 import { ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
+import { buildTodayAttendanceReport } from "@/lib/whatsapp-attendance";
 
 export { normalizePhone, normalizeCommand } from "@/lib/whatsapp-report-policy";
 
@@ -557,6 +558,11 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
   if (!canRunCommand(user, command))
     return { status: "denied" as const, userName: user.name, reportKey: command.report_key, branch: command.branch_id, source: null, text: "" };
   const groupPeriod = parseCustomerGroupCommand(commandText);
+  if (command.report_key === "attendance_today") {
+    const result = await buildTodayAttendanceReport();
+    return { status: "success" as const, userName: user.name, reportKey: command.report_key,
+      branch: command.branch_id, source: result.source, text: result.text };
+  }
   const result = command.report_key === "branch_manager" ? await buildBranchManagerReport(command.branch_id) :
     command.report_key === "stock" ? await buildStockReport(command.branch_id) :
     command.report_key === "receivables" ? await buildReceivablesReport(command.branch_id) :
@@ -586,7 +592,7 @@ export async function sendWhatsAppText(to: string, body: string) {
 }
 
 export async function sendWhatsAppReport(to: string, body: string, report?: ReportExport) {
-  await sendWhatsAppText(to, body);
+  for (const chunk of splitWhatsAppText(body)) await sendWhatsAppText(to, chunk);
   if (!report) return;
   const { createExcelReportFile, createPdfReportFile } = await import("@/lib/whatsapp-report-files");
   const token = process.env.WHATSAPP_CLOUD_TOKEN;

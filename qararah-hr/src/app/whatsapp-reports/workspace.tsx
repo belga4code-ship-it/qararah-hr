@@ -35,7 +35,7 @@ export default function WhatsAppReportsWorkspace() {
   const [name, setName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [testPhone, setTestPhone] = useState("");
-  const [selectedReports, setSelectedReports] = useState<string[]>(reportTypes.map(report => report.key));
+  const [selectedReports, setSelectedReports] = useState<string[]>(reportTypes.filter(report => report.key !== "attendance_today").map(report => report.key));
   const [branch, setBranch] = useState("sabaa");
   const [commandBranch, setCommandBranch] = useState("sabaa");
   const [phrase, setPhrase] = useState("");
@@ -87,7 +87,9 @@ export default function WhatsAppReportsWorkspace() {
       if (typeof result.text === "string") setPreview(result.text);
       if (input.action === "preview" || input.action === "send_test") setPreviewAudit(result.audit || null);
       if (input.action === "preview") setTestResult("✓ وصل الطلب · ✓ استُخرج التقرير · معاينة فقط، لم يُرسل الرد");
-      if (input.action === "send_test") setTestResult("✓ استُخرج التقرير · ✓ قُبل إرسال الملخص وملفي PDF وExcel؛ تحقق من وصولها على الهاتف");
+      if (input.action === "send_test") setTestResult(result.hasDocument ?
+        "✓ استُخرج التقرير · ✓ قُبل إرسال الملخص وملفي PDF وExcel؛ تحقق من وصولها على الهاتف" :
+        "✓ استُخرج التقرير · ✓ قُبل إرسال الرسالة؛ تحقق من وصولها على الهاتف");
       if (input.action === "connection_test") setConnectionStatus(`متصل بـMeta · ${result.phone || "رقم غير معروض"}`);
       if (input.action === "settings") setNotice(input.enabled ? "البوت يعمل الآن." : "أُوقف البوت.");
       if (input.action === "user") setNotice("حُفظ الرقم وصلاحياته.");
@@ -242,7 +244,7 @@ export default function WhatsAppReportsWorkspace() {
           <label>الفرع<select value={branch} onChange={e => setBranch(e.target.value)}>{branches.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>
           <fieldset className={styles.reportChoices}><legend>التقارير المسموحة</legend><div className={styles.choiceGrid}>
             {reportTypes.map(report => <label key={report.key} className={styles.choice}>
-              <input type="checkbox" checked={selectedReports.includes(report.key)}
+              <input type="checkbox" disabled={report.key === "attendance_today" && branch !== "holding"} checked={selectedReports.includes(report.key) && (report.key !== "attendance_today" || branch === "holding")}
                 onChange={e => setSelectedReports(current => e.target.checked ? [...current, report.key] : current.filter(key => key !== report.key))} />
               <span>{report.label}</span></label>)}
           </div></fieldset>
@@ -258,7 +260,7 @@ export default function WhatsAppReportsWorkspace() {
             <i />{user.enabled ? "مفعّل" : "متوقف"}</span><span className={styles.chevron}>⌄</span></summary>
           <div className={styles.userDetails}><p>الفرع: <strong>{branchLabel(user.branch_id)}</strong></p>
             <div className={styles.choiceGrid}>{reportTypes.map(report => <label key={report.key} className={styles.choice}>
-              <input type="checkbox" disabled={busy} checked={data.commands.some(command => command.report_key === report.key &&
+              <input type="checkbox" disabled={busy || (report.key === "attendance_today" && user.branch_id !== "holding")} checked={data.commands.some(command => command.report_key === report.key &&
                 (user.branch_id === "holding" || user.branch_id === command.branch_id) && user.allowed_commands.includes(command.phrase))}
                 onChange={e => void act({ action: "permissions", phone: user.phone, report_key: report.key, enabled: e.target.checked })} />
               <span>{report.label}</span></label>)}</div>
@@ -276,9 +278,9 @@ export default function WhatsAppReportsWorkspace() {
           <p>اربط عبارة قصيرة بتقرير وفرع. تظهر فقط للمستخدم الذي يملك صلاحيتها.</p></div></div>
         <form className={styles.form} onSubmit={e => { e.preventDefault(); void act({ action: "command", phrase: newCommand, branch_id: commandBranch, report_key: newCommandReport }); }}>
           <label>الأمر النصي<input placeholder="مثال: مخزون السبعة" value={newCommand} onChange={e => setNewCommand(e.target.value)} required /></label>
-          <label>نوع التقرير<select value={newCommandReport} onChange={e => { setNewCommandReport(e.target.value); if (e.target.value === "branch_comparison") setCommandBranch("holding"); }}>
+          <label>نوع التقرير<select value={newCommandReport} onChange={e => { setNewCommandReport(e.target.value); if (["branch_comparison", "attendance_today"].includes(e.target.value)) setCommandBranch("holding"); }}>
             {reportTypes.map(report => <option key={report.key} value={report.key}>{report.label}</option>)}</select></label>
-          <label>الفرع<select value={commandBranch} onChange={e => setCommandBranch(e.target.value)} disabled={newCommandReport === "branch_comparison"}>
+          <label>الفرع<select value={commandBranch} onChange={e => setCommandBranch(e.target.value)} disabled={["branch_comparison", "attendance_today"].includes(newCommandReport)}>
             {branches.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>
           <button className={styles.primaryButton} disabled={busy}>حفظ الأمر</button>
         </form>
@@ -287,7 +289,7 @@ export default function WhatsAppReportsWorkspace() {
       <section className={styles.panel}>
         <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>الدليل</span><h2>الأوامر الجاهزة</h2>
           <p>القائمة المختصرة التي يستخدمها المديرون من واتساب.</p></div></div>
-        <div className={styles.menuList}>{reportTypes.map((report, index) => <div key={report.key}><span>{index + 1}</span><strong>{report.label}</strong></div>)}</div>
+        <div className={styles.menuList}>{reportTypes.map(report => <div key={report.key}><span>{report.number}</span><strong>{report.label}</strong></div>)}</div>
         <details className={styles.commandDetails}><summary>عرض جميع الأوامر المسجلة ({data?.commands.length || 0})</summary>
           <div className={styles.commandList}>{data?.commands.map(command => <div key={command.phrase}>
             <strong>{command.phrase}</strong><small>{reportTypes.find(report => report.key === command.report_key)?.label || command.report_key} · {branchLabel(command.branch_id)} · {command.enabled ? "مفعّل" : "متوقف"}</small>

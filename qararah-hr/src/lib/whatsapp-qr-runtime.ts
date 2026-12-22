@@ -4,7 +4,7 @@ import pino from "pino";
 import makeWASocket, { DisconnectReason, type WASocket, type WAMessage } from "@whiskeysockets/baileys";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/whatsapp-reports";
-import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand } from "@/lib/whatsapp-report-policy";
+import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand, splitWhatsAppText } from "@/lib/whatsapp-report-policy";
 import { clearQrAuthState, readQrAuthState } from "@/lib/whatsapp-qr-auth";
 import { createExcelReportFile, createPdfReportFile } from "@/lib/whatsapp-report-files";
 import { publicReportError, ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
@@ -28,7 +28,7 @@ export async function sendQrText(phone: string, body: string) {
 }
 
 async function sendQrReportToJid(socket: WASocket, jid: string, text: string, report?: ReportExport) {
-  await socket.sendMessage(jid, { text });
+  for (const chunk of splitWhatsAppText(text)) await socket.sendMessage(jid, { text: chunk });
   if (!report) return;
   try {
     const excel = await createExcelReportFile(report);

@@ -78,7 +78,8 @@ export async function POST(request: Request) {
     if (!phone || !name || name.length > 100 || !["holding","gr","enbaak","tameer","sabaa","ain_zara","wadi_al_rabee"].includes(branch))
       return Response.json({ error: "بيانات المستخدم غير صالحة. أدخل الرقم بصيغة دولية." }, { status: 400 });
     const requested = Array.isArray(input.report_keys) ? input.report_keys.filter((key: unknown) =>
-      typeof key === "string" && reportTypes.some(report => report.key === key)) : reportTypes.map(report => report.key);
+      typeof key === "string" && reportTypes.some(report => report.key === key)) :
+      reportTypes.filter(report => report.key !== "attendance_today").map(report => report.key);
     const { data: available, error: commandError } = await db.from("whatsapp_report_commands")
       .select("phrase,report_key,branch_id").eq("enabled", true);
     if (commandError) return Response.json({ error: commandError.message }, { status: 500 });
@@ -107,6 +108,8 @@ export async function POST(request: Request) {
     const { data: user, error: userError } = await db.from("whatsapp_report_users")
       .select("branch_id,allowed_commands").eq("phone", phone).single();
     if (userError || !user) return Response.json({ error: "المستخدم غير موجود." }, { status: 404 });
+    if (key === "attendance_today" && user.branch_id !== "holding")
+      return Response.json({ error: "تقرير الحضور العام متاح للإدارة العامة فقط." }, { status: 403 });
     const { data: commands, error: commandError } = await db.from("whatsapp_report_commands")
       .select("phrase,branch_id").eq("report_key", key).eq("enabled", true);
     if (commandError) return Response.json({ error: commandError.message }, { status: 500 });
@@ -122,7 +125,7 @@ export async function POST(request: Request) {
     const branch = String(input.branch_id || "");
     const reportKey = String(input.report_key || "branch_manager");
     if (!phrase || phrase.length > 100 || !reportTypes.some(report => report.key === reportKey) ||
-      (reportKey === "branch_comparison" && branch !== "holding") ||
+      (["branch_comparison", "attendance_today"].includes(reportKey) && branch !== "holding") ||
       !["holding","gr","enbaak","tameer","sabaa","ain_zara","wadi_al_rabee"].includes(branch))
       return Response.json({ error: "الأمر أو الفرع غير صالح." }, { status: 400 });
     const { error } = await db.from("whatsapp_report_commands").upsert({ phrase, branch_id: branch,
@@ -170,6 +173,7 @@ export async function POST(request: Request) {
       }
       return Response.json({ text: result.text, source: result.source,
         audit: "document" in result ? result.document?.audit || null : null,
+        hasDocument: "document" in result && Boolean(result.document),
         sent: input.action === "send_test" });
     } catch (error) {
       if (input.action === "send_test") await db.from("whatsapp_report_logs").insert({ sender,
