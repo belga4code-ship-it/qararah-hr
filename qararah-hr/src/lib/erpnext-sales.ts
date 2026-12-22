@@ -46,7 +46,9 @@ function environmentConnections(): ErpConnection[] {
     { id: "sabaa", name: "السبعة وVIP", company: process.env.ERPNEXT_SABAA_COMPANY || "شركة قرارة فرع السبعة VIP",
       url: process.env.ERPNEXT_SABAA_URL || "https://al-sabaa.garrara.ly",
       key: process.env.ERPNEXT_SABAA_API_KEY, secret: process.env.ERPNEXT_SABAA_API_SECRET },
-    { id: "ain_zara", name: "عين زارة", company: "", url: "", key: undefined, secret: undefined },
+    { id: "ain_zara", name: "عين زارة", company: process.env.ERPNEXT_AIN_ZARA_COMPANY || "",
+      url: process.env.ERPNEXT_AIN_ZARA_URL || "https://ain-zara.garrara.ly",
+      key: process.env.ERPNEXT_AIN_ZARA_API_KEY, secret: process.env.ERPNEXT_AIN_ZARA_API_SECRET },
     { id: "wadi_al_rabee", name: "وادي الربيع", company: process.env.ERPNEXT_WADI_COMPANY || "شركة قرارة فرع وادي الربيع",
       url: process.env.ERPNEXT_WADI_URL || "https://wadi-al-rabie.garrara.ly",
       key: process.env.ERPNEXT_WADI_API_KEY, secret: process.env.ERPNEXT_WADI_API_SECRET },
@@ -65,6 +67,8 @@ function mergeConnections(records: StoredErpConnection[]) {
 }
 
 export async function branchConnections() {
+  if (!process.env.SUPABASE_SECRET_KEY) return environmentConnections();
+
   try { return mergeConnections(await readStoredErpConnections()); }
   catch (error) {
     // Existing Render environment connections keep working before the migration is applied.
