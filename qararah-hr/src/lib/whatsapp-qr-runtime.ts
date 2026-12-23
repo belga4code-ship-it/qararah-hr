@@ -7,6 +7,7 @@ import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/w
 import { canRunCommand, isHelpCommand, isRetryPdfCommand, isNumericReportCommand, isReportAlias, resolveReportCommand, splitWhatsAppText } from "@/lib/whatsapp-report-policy";
 import { clearQrAuthState, readQrAuthState } from "@/lib/whatsapp-qr-auth";
 import { createExcelReportFile, createPdfReportFile } from "@/lib/whatsapp-report-files";
+import { branchChoice, branchDetailRequest, isBranchDetailMenu } from "@/lib/whatsapp-branch-dialogue-policy";
 import { parseGroupInteraction } from "@/lib/whatsapp-group-interaction";
 import { publicReportError, ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
 import { savePdfRetry, finishPdfRetry, claimPdfRetry } from "@/lib/whatsapp-pdf-retry";
@@ -97,7 +98,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
   const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-  if (!parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+  if (!branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
     !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
   const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",

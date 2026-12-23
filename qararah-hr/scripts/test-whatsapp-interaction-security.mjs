@@ -23,6 +23,8 @@ test("interaction rechecks sender, current command permission and branch before 
   const mocks = {
     "server-only": {}, "node:crypto": nativeRequire("node:crypto"),
     "@/lib/supabase/admin": { createAdminClient: () => db }, "@/lib/whatsapp-report-policy": policy,
+    "@/lib/whatsapp-branch-dialogue": { handleBranchDialogue: async () => null },
+    "@/lib/whatsapp-branch-dialogue-store": { cancelBranchDialogue: async () => {} },
     "@/lib/whatsapp-group-interaction": interaction, "@/lib/whatsapp-group-collections": groups,
     "@/lib/whatsapp-report-metrics": metrics, "@/lib/qararah-exchange": { tripoliDate: () => "2026-12-12" },
     "@/lib/whatsapp-group-context": { readGroupContext: async sender => { lastSender = sender; return context; }, saveGroupContext: async value => { savedContext = value; return true; } },

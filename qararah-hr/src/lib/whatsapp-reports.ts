@@ -6,6 +6,8 @@ import { fetchSalesReport } from "@/lib/erpnext-sales";
 import { combineCustomerGroupSalesAndDebts, customerGroupPdfHighlights } from "@/lib/customer-group-sales";
 import { fetchProfitReport } from "@/lib/qararah-profit-report";
 import { fetchCustomerGroupCollections } from "@/lib/erpnext-group-collections";
+import { handleBranchDialogue } from "@/lib/whatsapp-branch-dialogue";
+import { cancelBranchDialogue } from "@/lib/whatsapp-branch-dialogue-store";
 import { parseGroupInteraction, comparisonDates, buildGroupDetailsDocument, formatGroupComparison, type ReportContext } from "@/lib/whatsapp-group-interaction";
 import { saveGroupContext, readGroupContext } from "@/lib/whatsapp-group-context";
 import { formatGroupCollections } from "@/lib/whatsapp-group-collections";
@@ -15,7 +17,7 @@ import { fetchStock } from "@/lib/erpnext-stock";
 import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
-import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceRequest, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
+import { reportBranches, branchComparisonScope, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceRequest, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
 import { sortStockRows, customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
@@ -403,11 +405,11 @@ export async function buildStagnantStockReport(branch: string) {
   return { text: lines.join("\n"), source, document };
 }
 
-export async function buildBranchComparisonReport() {
+export async function buildBranchComparisonReport(selectedBranches?: string[]) {
   assertErpAccess();
   const today = tripoliDate();
   const from = `${today.slice(0, 7)}-01`;
-  const branches = reportBranches.filter(branch => branch.id !== "holding");
+  const branches = reportBranches.filter(branch => selectedBranches ? selectedBranches.includes(branch.id) : branch.id !== "holding");
   const results = await Promise.allSettled(branches.map(branch => salesPeriod(branch.id, from, today)));
   const lines = [`📊 مقارنة مبيعات الفروع`, `الفترة نفسها لكل الفروع: ${from} إلى ${today}`];
   const sources = new Set<string>();
@@ -547,6 +549,23 @@ export async function buildBranchManagerReport(branch: string) {
   return { text: lines.join("\n"), source, document };
 }
 
+async function runWhatsAppBranchReport(reportKey: string, branchId: string, requestText: string) {
+  const groupPeriod = parseCustomerGroupCommand(requestText);
+  return reportKey === "branch_manager" ? await buildBranchManagerReport(branchId) :
+    reportKey === "stock" ? await buildStockReport(branchId) :
+    reportKey === "receivables" ? await buildReceivablesReport(branchId) :
+    reportKey === "sales_today" ? await buildSalesTodayReport(branchId) :
+    reportKey === "sales_month" ? await buildSalesMonthReport(branchId) :
+    reportKey === "stagnant_stock" ? await buildStagnantStockReport(branchId) :
+    reportKey === "branch_comparison" ? await buildBranchComparisonReport(normalizeCommand(requestText) === "مقارنة الفروع" ? undefined : [branchId]) :
+    reportKey === "customer_group_collections" ? await buildCustomerGroupCollectionsReport(branchId,
+      groupPeriod?.year ?? null, groupPeriod?.month ?? null) :
+    reportKey === "customer_group_sales" ? await buildCustomerGroupSalesReport(branchId,
+      groupPeriod?.year ?? null, groupPeriod?.month ?? null, groupPeriod?.months ?? null) :
+    reportKey === "customer_group_profit" ? await buildCustomerGroupProfitReport(branchId,
+      groupPeriod?.year ?? null, groupPeriod?.month ?? null, groupPeriod?.months ?? null) : null;
+}
+
 export async function evaluateReportRequest(sender: string, phrase: string, options: { saveInteraction?: boolean } = {}) {
   const db = createAdminClient();
   const phone = normalizePhone(sender);
@@ -562,6 +581,8 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
     const text = helpMenu(user, commands || []);
     return { status: "success" as const, userName: user.name, reportKey: "help", branch: null, source: null, text };
   }
+  const dialogue = await handleBranchDialogue(phone, commandText, user, commands || [], Boolean(options.saveInteraction), runWhatsAppBranchReport);
+  if (dialogue) return dialogue;
   const interaction = parseGroupInteraction(commandText);
   if (interaction) {
     let context;
@@ -619,7 +640,7 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
   if (!command) return { status: "ignored" as const, userName: user.name, reportKey: null, branch: null, source: null, text: "" };
   if (!canRunCommand(user, command))
     return { status: "denied" as const, userName: user.name, reportKey: command.report_key, branch: command.branch_id, source: null, text: "" };
-  const groupPeriod = parseCustomerGroupCommand(commandText);
+  if (options.saveInteraction) try { await cancelBranchDialogue(phone); } catch { /* existing dialogue expires */ }
   if (command.report_key === "attendance_today") {
     const request = parseAttendanceRequest(commandText, tripoliDate());
     const result = request.menu ? { text: await attendanceOptionsMenu(), source: "Supabase HR" } :
@@ -627,19 +648,8 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
     return { status: "success" as const, userName: user.name, reportKey: command.report_key,
       branch: command.branch_id, source: result.source, text: result.text };
   }
-  const result = command.report_key === "branch_manager" ? await buildBranchManagerReport(command.branch_id) :
-    command.report_key === "stock" ? await buildStockReport(command.branch_id) :
-    command.report_key === "receivables" ? await buildReceivablesReport(command.branch_id) :
-    command.report_key === "sales_today" ? await buildSalesTodayReport(command.branch_id) :
-    command.report_key === "sales_month" ? await buildSalesMonthReport(command.branch_id) :
-    command.report_key === "stagnant_stock" ? await buildStagnantStockReport(command.branch_id) :
-    command.report_key === "branch_comparison" ? await buildBranchComparisonReport() :
-    command.report_key === "customer_group_collections" ? await buildCustomerGroupCollectionsReport(command.branch_id,
-      groupPeriod?.year ?? null, groupPeriod?.month ?? null) :
-    command.report_key === "customer_group_sales" ? await buildCustomerGroupSalesReport(command.branch_id,
-      groupPeriod?.year ?? null, groupPeriod?.month ?? null, groupPeriod?.months ?? null) :
-    command.report_key === "customer_group_profit" ? await buildCustomerGroupProfitReport(command.branch_id,
-      groupPeriod?.year ?? null, groupPeriod?.month ?? null, groupPeriod?.months ?? null) : null;
+  const effectiveBranch = command.report_key === "branch_comparison" ? branchComparisonScope(commandText)?.id || command.branch_id : command.branch_id;
+  const result = await runWhatsAppBranchReport(command.report_key, effectiveBranch, commandText);
   if (!result) throw new Error("نوع التقرير غير مدعوم.");
   let text = result.text + (result.document && command.report_key !== "customer_group_collections" ? "\nالأرقام معروضة بدون كسور بحذف الجزء العشري؛ القيم الأصلية محفوظة في النظام." : "");
   if (options.saveInteraction && "interactionContext" in result && result.interactionContext) {
@@ -649,7 +659,7 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
       "\nتعذر تفعيل التفاعل لهذا التقرير. حاول طلب 10 لاحقًا.";
   }
   return { status: "success" as const, userName: user.name, reportKey: command.report_key,
-    branch: command.branch_id, source: result.source, text, document: result.document };
+    branch: effectiveBranch, source: result.source, text, document: result.document };
 }
 
 export async function sendWhatsAppText(to: string, body: string) {

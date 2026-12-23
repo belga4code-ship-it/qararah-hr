@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppReport, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand } from "@/lib/whatsapp-report-policy";
+import { branchChoice, branchDetailRequest, isBranchDetailMenu } from "@/lib/whatsapp-branch-dialogue-policy";
 import { parseGroupInteraction } from "@/lib/whatsapp-group-interaction";
 import { publicReportError, ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
 
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
     const sender = normalizePhone(message.from);
     const phrase = normalizeCommand(message.text.body);
     const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-    if (!parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+    if (!branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
       !commands?.some(item => normalizeCommand(item.phrase) === phrase)) continue;
     const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
       message_id: message.id, sender: sender || "invalid", command_text: phrase.slice(0, 500), status: "received",

@@ -16,6 +16,7 @@ export type ReportExport = {
   updatedAt: string;
   summary: string[];
   formats?: ("excel" | "pdf")[];
+  retryPermissions?: string[];
   columns: string[];
   rows: ReportCell[][];
   sections?: { title: string; columns: string[]; rows: ReportCell[][];

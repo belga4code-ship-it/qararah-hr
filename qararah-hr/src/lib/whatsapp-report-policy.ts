@@ -53,6 +53,14 @@ export const reportBranches = [
   { id: "ain_zara", name: "عين زارا" }, { id: "wadi_al_rabee", name: "وادي الربيع" },
   { id: "holding", name: "قرارة القابضة" },
 ] as const;
+function findReportBranch(value: string) {
+  const normalized = normalizeCommand(value).replace(/[أإآ]/g, "ا").toLowerCase();
+  const aliases: Record<string, string> = { "الرئيسي": "holding", "القابضة": "holding", "قرارة القابضة": "holding",
+    "الجي ار": "gr", "جي ار": "gr", "gr": "gr", "الحامية": "gr", "النباك": "enbaak",
+    "عين زارة": "ain_zara", "السبعه": "sabaa" };
+  const id = aliases[normalized];
+  return reportBranches.find(branch => branch.id === id || normalizeCommand(branch.name).replace(/[أإآ]/g, "ا").toLowerCase() === normalized) || null;
+}
 export const reportTypes = [
   { number: "0", key: "attendance_today", label: "حضور اليوم والتأخير والغياب", phrase: "حضور اليوم" },
   { number: "1", key: "stock", label: "المخزون", phrase: "مخزون" },
@@ -100,9 +108,23 @@ export function parseCustomerGroupCommand(phrase: string) {
   }
   if (parts.includes("شهر") || parts.includes("شهور")) return null;
   const branchText = parts.join(" ");
-  const branch = branchText ? reportBranches.find(item => normalizeCommand(item.name) === branchText) : null;
+  const branch = branchText ? findReportBranch(branchText) : null;
   if (branchText && !branch) return null;
   return { number: match[1], branchId: branch?.id || null, year, month, months };
+}
+
+export function branchlessReportRequest(phrase: string) {
+  const digits = "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹";
+  const text = normalizeCommand(phrase).replace(/[٠-٩۰-۹]/g, digit => String(digits.indexOf(digit) % 10));
+  const bare = /^(?:[1-9]|10)$/.exec(text);
+  if (bare) return reportTypes.find(report => report.number === text) || null;
+  const group = parseCustomerGroupCommand(text);
+  return group && !group.branchId ? reportTypes.find(report => report.number === group.number) || null : null;
+}
+
+export function branchComparisonScope(phrase: string) {
+  const match = /^7\s+(.+)$/.exec(normalizeCommand(phrase));
+  return match ? findReportBranch(match[1]) : null;
 }
 
 export function numericReportCommand(user: ReportUser | null, phrase: string, commands: ReportCommand[]) {
@@ -124,12 +146,12 @@ export function numericReportCommand(user: ReportUser | null, phrase: string, co
   if (!match) return null;
   const report = reportTypes.find(item => item.number === match[1]);
   if (report?.key === "branch_comparison") {
-    if (match[2] || user.branch_id !== "holding") return null;
+    if (user.branch_id !== "holding" || (match[2] && !findReportBranch(match[2]))) return null;
     return commands.find(item => item.report_key === report.key && item.branch_id === "holding" &&
       normalizeCommand(item.phrase) === report.phrase) || null;
   }
   const branchText = match[2]?.trim();
-  const branch = branchText ? reportBranches.find(item => normalizeCommand(item.name) === branchText) :
+  const branch = branchText ? findReportBranch(branchText) :
     reportBranches.find(item => item.id === user.branch_id && item.id !== "holding");
   if (!report || !branch) return null;
   return commands.find(item => item.report_key === report.key && item.branch_id === branch.id &&
@@ -142,7 +164,7 @@ export function reportAlias(phrase: string) {
   const match = /^(المخزون|مخزون|المديونية|مديونية|التقرير|تقرير)(?:\s+(.+))?$/.exec(normalizeCommand(phrase));
   if (!match) return null;
   const reportKey = match[1].includes("مخزون") ? "stock" : match[1].includes("مديونية") ? "receivables" : "branch_manager";
-  const branch = match[2] ? reportBranches.find(item => normalizeCommand(item.name) === match[2]) : null;
+  const branch = match[2] ? findReportBranch(match[2]) : null;
   if (match[2] && !branch) return null;
   return { reportKey, branchId: branch?.id || null };
 }
@@ -192,7 +214,7 @@ export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
   }
   if (commands.some(command => command.report_key === "customer_group_collections" && canRunCommand(user, command)))
     lines.push(user.branch_id === "holding" ? `للتحصيل: 10 السبعة للشهر الحالي، 10 السبعة شهر ${month} أو 10 السبعة ${year}.` : `للتحصيل: 10 للشهر الحالي، 10 شهر ${month} أو 10 ${year}.`);
-  return lines.length ? `الأوامر المتاحة لك:\n${lines.join("\n")}\n\nأرسل الرقم أو الأمر كما هو. في اتصال QR، لإعادة ملف فشل إرساله: إعادة PDF.` :
+  return lines.length ? `الأوامر المتاحة لك:\n${lines.join("\n")}\n\nأرسل رقم التقرير ثم اختر الفرع من القائمة، أو اكتب الرقم واسم الفرع مباشرة. في اتصال QR، لإعادة ملف فشل إرساله: إعادة PDF.` :
     "لا توجد تقارير مفعّلة لهذا الرقم حاليًا.";
 }
 

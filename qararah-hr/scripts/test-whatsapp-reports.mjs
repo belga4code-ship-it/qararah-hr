@@ -84,7 +84,7 @@ test("options four through seven preserve branch boundaries", () => {
   assert.equal(canRunCommand({ ...manager, allowed_commands: [...manager.allowed_commands, "مقارنة خاطئة"] },
     { phrase: "مقارنة خاطئة", report_key: "branch_comparison", branch_id: "sabaa", enabled: true }), false);
   assert.equal(resolveReportCommand(owner, "7", commands)?.report_key, "branch_comparison");
-  assert.equal(resolveReportCommand(owner, "7 السبعة", commands), null);
+  assert.equal(resolveReportCommand(owner, "7 السبعة", commands)?.report_key, "branch_comparison");
   assert.match(helpMenu(owner, commands), /7\. مقارنة الفروع/);
   assert.doesNotMatch(helpMenu(manager, commands), /مقارنة الفروع/);
 });

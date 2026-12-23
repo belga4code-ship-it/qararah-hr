@@ -31,7 +31,11 @@ export async function claimPdfRetry(sender: string) {
     db.from("whatsapp_report_users").select("enabled,branch_id,allowed_commands").eq("phone", sender).maybeSingle(),
     db.from("whatsapp_report_commands").select("phrase,report_key,branch_id,enabled"),
   ]);
-  if (!canRunCommand(user, resolveReportCommand(user, row.command_text, commands || []))) return null;
+  const extra = row.report_payload?.retryPermissions;
+  if (extra !== undefined && (!Array.isArray(extra) || !extra.length || extra.length > 8 ||
+      extra.some((value: unknown) => typeof value !== "string" || !value))) return null;
+  const required: string[] = [...new Set<string>([row.command_text, ...(extra || [])])];
+  if (!required.every(phrase => canRunCommand(user, resolveReportCommand(user, phrase, commands || [])))) return null;
   const { data: claimed, error: claimError } = await db.from("whatsapp_pdf_retries")
     .update({ state: "pending", lease_until: new Date(Date.now() + 3 * 60 * 1000).toISOString() })
     .eq("id", row.id).eq("sender", sender).eq("state", "failed").or(`lease_until.is.null,lease_until.lt.${now}`).select("id").maybeSingle();

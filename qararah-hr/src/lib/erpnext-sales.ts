@@ -77,6 +77,23 @@ export async function branchConnections() {
   }
 }
 
+export async function fetchBranchCompanyCurrency(branch: string): Promise<string | null> {
+  const config = (await branchConnections()).find(item => item.id === branch);
+  if (!config?.url || !config.company || !config.key || !config.secret) return null;
+  try {
+    const base = new URL(config.url);
+    if (base.protocol !== "https:" || base.username || base.password) return null;
+    const url = new URL(`/api/resource/Company/${encodeURIComponent(config.company)}`, base);
+    url.searchParams.set("fields", JSON.stringify(["default_currency"]));
+    const response = await fetch(url, { headers: { Authorization: `token ${config.key}:${config.secret}` },
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12000) });
+    if (!response.ok) return null;
+    const body = await response.json();
+    const currency = String(body.data?.default_currency || "").trim();
+    return /^[A-Za-z]{3}$/.test(currency) ? currency.toUpperCase() : null;
+  } catch { return null; }
+}
+
 function publicConnections(connections: ErpConnection[]) {
   return connections.map(({ id, name, company, url, key, secret, source, updatedAt }) => ({
     id, name, company, url, configured: Boolean(url && company && key && secret), source, updatedAt,
