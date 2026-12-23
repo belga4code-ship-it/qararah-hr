@@ -20,6 +20,7 @@ const nextConfig: NextConfig = {
   /* config options here */
   experimental: {
     agentUpgrade: "security",
+    proxyClientMaxBodySize: "21mb",
   },
   cacheComponents: true,
   partialPrefetching: true,
