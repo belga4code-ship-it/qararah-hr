@@ -174,6 +174,7 @@ export async function POST(request: Request) {
       return Response.json({ text: result.text, source: result.source,
         audit: "document" in result ? result.document?.audit || null : null,
         hasDocument: "document" in result && Boolean(result.document),
+        formats: "document" in result && result.document ? result.document.formats || ["excel", "pdf"] : [],
         sent: input.action === "send_test" });
     } catch (error) {
       if (input.action === "send_test") await db.from("whatsapp_report_logs").insert({ sender,

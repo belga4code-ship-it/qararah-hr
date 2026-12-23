@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseGroupInteraction, comparisonDates, formatGroupDetails, formatGroupComparison } from "../src/lib/whatsapp-group-interaction.ts";
+import { parseGroupInteraction, comparisonDates, formatGroupDetails, formatGroupComparison, buildGroupDetailsDocument } from "../src/lib/whatsapp-group-interaction.ts";
 import { analyzeCustomerCollectionDetails } from "../src/lib/customer-group-detail.ts";
 import { analyzeCustomerGroupCollections } from "../src/lib/customer-group-collections.ts";
 
@@ -55,4 +55,13 @@ test("a numbered comparison selects only the requested group and currency", () =
   const previous = { branch: "السبعة", rows: [group("أ"), group("ب")], warnings: [] };
   const text = formatGroupComparison(current, previous, comparisonDates("2026-12-16"), { group: "أ", currency: "LYD" });
   assert.match(text, /• أ /); assert.doesNotMatch(text, /• ب /);
+});
+
+test("group details document includes all customers in descending sales and requests PDF only", () => {
+  const customers = Array.from({ length: 230 }, (_, i) => ({ group: "أ", currency: "LYD", code: String(i), name: "عميل " + i, invoiced: i + .9, cashReceived: i === 0 ? null : i, closingDebt: 1, closingCredit: 0 }));
+  customers.push({ group: "ب", currency: "LYD", code: "B", name: "آخر", invoiced: 9999, cashReceived: 1, closingDebt: 0, closingCredit: 0 });
+  const result = buildGroupDetailsDocument("sabaa", "السبعة", "2026-12-01", "2026-12-23", { group: "أ", currency: "LYD" }, customers, [], "2026-12-23T10:00:00Z");
+  assert.deepEqual(result.document.formats, ["pdf"]); assert.equal(result.document.rows.length, 230);
+  assert.equal(result.document.rows[0][1], "229"); assert.equal(result.document.rows.at(-1)[3], null);
+  assert.match(result.text, /PDF/); assert.doesNotMatch(result.text, /عميل 229/);
 });

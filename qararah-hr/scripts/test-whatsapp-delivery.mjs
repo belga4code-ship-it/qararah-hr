@@ -29,3 +29,11 @@ test("retry command accepts Arabic variants and rejects other text", () => {
   assert.equal(isRetryPdfCommand("اعادة pdf"), true);
   assert.equal(isRetryPdfCommand("إعادة Excel"), false);
 });
+
+test("PDF-only reports never create or send Excel", async () => {
+  const attempts = [];
+  const { delivery, errors } = await deliverIndependentFiles({ kinds: ["pdf"],
+    generate: async kind => { attempts.push(kind); return kind; }, send: async () => {}, record: async () => {} });
+  assert.deepEqual(attempts, ["pdf"]); assert.equal(delivery.excel.generate, "skipped");
+  assert.equal(delivery.pdf.upload_send, "success"); assert.deepEqual(errors, {});
+});

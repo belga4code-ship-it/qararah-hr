@@ -88,7 +88,9 @@ export default function WhatsAppReportsWorkspace() {
       if (input.action === "preview" || input.action === "send_test") setPreviewAudit(result.audit || null);
       if (input.action === "preview") setTestResult("✓ وصل الطلب · ✓ استُخرج التقرير · معاينة فقط، لم يُرسل الرد");
       if (input.action === "send_test") setTestResult(result.hasDocument ?
-        "✓ استُخرج التقرير · ✓ قُبل إرسال الملخص وملفي PDF وExcel؛ تحقق من وصولها على الهاتف" :
+        (result.formats?.length === 1 && result.formats[0] === "pdf" ?
+          "✓ استُخرج التقرير · ✓ قُبل إرسال الملخص وPDF؛ تحقق من وصوله على الهاتف" :
+          "✓ استُخرج التقرير · ✓ قُبل إرسال الملخص وملفي PDF وExcel؛ تحقق من وصولها على الهاتف") :
         "✓ استُخرج التقرير · ✓ قُبل إرسال الرسالة؛ تحقق من وصولها على الهاتف");
       if (input.action === "connection_test") setConnectionStatus(`متصل بـMeta · ${result.phone || "رقم غير معروض"}`);
       if (input.action === "settings") setNotice(input.enabled ? "البوت يعمل الآن." : "أُوقف البوت.");
@@ -354,7 +356,7 @@ export default function WhatsAppReportsWorkspace() {
         <div className={styles.logMeta}><span>{dateLabel(row.requested_at)}</span><span>{row.user_name || row.sender}</span>
           <span dir="ltr">{row.sender}</span><span>{row.source || "المصدر غير متاح"}</span>
           <span>{row.send_status === "sent" ? "أُرسل الرد" : row.send_status === "failed" ? "فشل الإرسال" : "لم يُرسل"}</span></div>
-        {row.file_delivery && Object.entries(row.file_delivery).map(([file, stages]) => <div className={styles.logMeta} key={file}><span>{file === "pdf" ? "PDF" : "Excel"}</span><span>التجهيز: {({ pending: "ينتظر", running: "جارٍ", success: "نجح", failed: "فشل" } as Record<string, string>)[stages.generate || ""] || "غير متاح"}</span><span>الرفع والإرسال: {({ pending: "ينتظر", running: "جارٍ", success: "قُبل الإرسال", failed: "فشل" } as Record<string, string>)[stages.upload_send || ""] || "غير متاح"}</span></div>)}
+        {row.file_delivery && Object.entries(row.file_delivery).map(([file, stages]) => <div className={styles.logMeta} key={file}><span>{file === "pdf" ? "PDF" : "Excel"}</span><span>التجهيز: {({ pending: "ينتظر", running: "جارٍ", success: "نجح", failed: "فشل", skipped: "غير مطلوب" } as Record<string, string>)[stages.generate || ""] || "غير متاح"}</span><span>الرفع والإرسال: {({ pending: "ينتظر", running: "جارٍ", success: "قُبل الإرسال", failed: "فشل", skipped: "غير مطلوب" } as Record<string, string>)[stages.upload_send || ""] || "غير متاح"}</span></div>)}
         {row.error && <p className={styles.warning}>{row.error}</p>}
       </article>) : <p className={styles.empty}>لا توجد رسائل مسجلة بعد.</p>}</div>
     </section>}

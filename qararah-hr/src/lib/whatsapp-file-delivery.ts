@@ -1,13 +1,17 @@
 export type FileStage = { generate: string; upload_send: string };
 export type FileDelivery = Record<"excel" | "pdf", FileStage>;
 export async function deliverIndependentFiles<T>(operations: {
+  kinds?: ("excel" | "pdf")[];
   generate: (kind: "excel" | "pdf") => Promise<T>;
   send: (file: T) => Promise<void>;
   record: (delivery: FileDelivery) => Promise<void>;
 }) {
-  const delivery: FileDelivery = { excel: { generate: "pending", upload_send: "pending" }, pdf: { generate: "pending", upload_send: "pending" } };
+  const kinds = operations.kinds ?? ["excel", "pdf"];
+  const stage = (kind: "excel" | "pdf") => kinds.includes(kind) ? "pending" : "skipped";
+  const delivery: FileDelivery = { excel: { generate: stage("excel"), upload_send: stage("excel") }, pdf: { generate: stage("pdf"), upload_send: stage("pdf") } };
   const errors: Partial<Record<"excel" | "pdf", unknown>> = {};
   for (const kind of ["excel", "pdf"] as const) {
+    if (!kinds.includes(kind)) continue;
     try {
       delivery[kind].generate = "running"; await operations.record(delivery);
       const file = await operations.generate(kind);

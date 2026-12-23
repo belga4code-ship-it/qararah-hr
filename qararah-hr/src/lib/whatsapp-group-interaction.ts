@@ -1,4 +1,5 @@
 import type { CustomerGroupCollectionsReport } from "./erpnext-group-collections";
+import type { ReportExport } from "./whatsapp-report-export";
 import type { CustomerCollectionDetail } from "./customer-group-detail";
 
 export type ReportContext = { sender: string; command_phrase: string; branch_id: string;
@@ -44,6 +45,22 @@ export function formatGroupDetails(branch: string, from: string, to: string, sel
     "الأرقام بدون كسور؛ مجموعة العميل من الدليل الحالي.");
   if (warnings.length) lines.push(`تنبيهات: ${warnings.join(" ؛ ")}`);
   return lines.join("\n");
+}
+export function buildGroupDetailsDocument(branchId: string, branch: string, from: string, to: string,
+  selected: { group: string; currency: string }, customers: CustomerCollectionDetail[], warnings: string[], fetchedAt: string) {
+  const rows = customers.filter(row => row.group === selected.group && row.currency === selected.currency)
+    .sort((a, b) => b.invoiced - a.invoiced || a.name.localeCompare(b.name, "ar"));
+  const document: ReportExport = { key: "customer_group_details", branchId, title: "تفاصيل مجموعة العملاء",
+    branch, period: `${from} — ${to}`, source: "ERPNext", updatedAt: fetchedAt, formats: ["pdf"],
+    summary: [`المجموعة: ${selected.group} · العملة: ${selected.currency}`, `عدد سجلات العملاء: ${rows.length}`],
+    columns: ["العميل", "رمز العميل", "المبيعات", "التحصيل", "المديونية", "رصيد دائن"],
+    rows: rows.map(row => [row.name, row.code, row.invoiced, row.cashReceived, row.closingDebt, row.closingCredit]),
+    notes: ["الترتيب حسب المبيعات. المديونية حتى نهاية الفترة وتشمل أرصدة سابقة.",
+      "التحصيل من إيصالات القبض وقد يشمل دفعات مقدمة؛ الرمز — يعني غير متاح.",
+      "أعيد جلب البيانات من ERPNext وقد تختلف عن التقرير السابق إذا عُدلت القيود.",
+      "مجموعة العميل حسب الدليل الحالي. المبالغ معروضة بدون كسور.", ...warnings] };
+  const text = `تفاصيل ${selected.group} (${selected.currency}) — ${branch}\nالفترة: ${from} إلى ${to}\nعدد سجلات العملاء: ${rows.length}\nجارٍ إرسال التفاصيل في ملف PDF.`;
+  return { text, document };
 }
 export function formatGroupComparison(current: CustomerGroupCollectionsReport, previous: CustomerGroupCollectionsReport,
   dates: ReturnType<typeof comparisonDates>, selected?: { group: string; currency: string }) {

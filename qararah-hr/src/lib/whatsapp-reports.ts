@@ -6,7 +6,7 @@ import { fetchSalesReport } from "@/lib/erpnext-sales";
 import { combineCustomerGroupSalesAndDebts, customerGroupPdfHighlights } from "@/lib/customer-group-sales";
 import { fetchProfitReport } from "@/lib/qararah-profit-report";
 import { fetchCustomerGroupCollections } from "@/lib/erpnext-group-collections";
-import { parseGroupInteraction, comparisonDates, formatGroupDetails, formatGroupComparison, type ReportContext } from "@/lib/whatsapp-group-interaction";
+import { parseGroupInteraction, comparisonDates, buildGroupDetailsDocument, formatGroupComparison, type ReportContext } from "@/lib/whatsapp-group-interaction";
 import { saveGroupContext, readGroupContext } from "@/lib/whatsapp-group-context";
 import { formatGroupCollections } from "@/lib/whatsapp-group-collections";
 import { fetchDebts } from "@/lib/erpnext-debts";
@@ -583,9 +583,10 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
         const year = Number(context.from_date.slice(0, 4));
         const month = context.from_date.slice(5, 7) === "01" && context.as_of.slice(5, 7) !== "01" ? null : Number(context.from_date.slice(5, 7));
         const data = await fetchCustomerGroupCollections(context.branch_id, year, month, { asOf: context.as_of, includeCustomers: true });
+        const detail = buildGroupDetailsDocument(context.branch_id, data.branch, context.from_date, data.asOf,
+          selected, data.customerDetails || [], data.warnings, data.fetchedAt);
         return { status: "success" as const, userName: user.name, reportKey: "customer_group_collections", branch: context.branch_id,
-          source: "ERPNext", text: formatGroupDetails(data.branch, context.from_date, data.asOf, selected, data.customerDetails || [], data.warnings) +
-            `\nأُعيد جلب البيانات من ERPNext في ${data.fetchedAt}؛ قد تختلف عن التقرير السابق إذا عُدّلت القيود.` };
+          source: "ERPNext", text: detail.text, document: detail.document, retryCommand: permission!.phrase };
       }
       const selected = interaction.index === undefined ? undefined : context.groups[interaction.index - 1];
       if (interaction.index !== undefined && !selected) return { status: "success" as const, userName: user.name, reportKey: "help", branch: context.branch_id, source: null,
@@ -690,9 +691,9 @@ export async function sendWhatsAppReport(to: string, body: string, report?: Repo
     if (!sent.ok) throw new Error(`تعذر إرسال ملف التقرير عبر واتساب (HTTP ${sent.status}).`);
   };
   let excelError: unknown;
-  try { await sendFile(await createExcelReportFile(report)); }
+  if (!report.formats || report.formats.includes("excel")) try { await sendFile(await createExcelReportFile(report)); }
   catch (error) { excelError = error; }
-  try { await sendFile(await createPdfReportFile(report)); }
+  if (!report.formats || report.formats.includes("pdf")) try { await sendFile(await createPdfReportFile(report)); }
   catch (error) { throw new ReportFileDeliveryError("PDF", error); }
   if (excelError) throw new ReportFileDeliveryError("Excel", excelError);
 }

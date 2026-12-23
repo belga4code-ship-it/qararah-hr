@@ -55,6 +55,7 @@ async function sendQrReportToJid(socket: WASocket, jid: string, text: string, re
   let retryId: string | null = null;
   if (context) try { retryId = await savePdfRetry(context.sender, context.command, report); } catch { console.error("PDF retry snapshot unavailable"); }
   const { errors } = await deliverIndependentFiles({
+    kinds: report.formats,
     generate: kind => kind === "excel" ? createExcelReportFile(report) : createPdfReportFile(report),
     send: file => sendQrFile(jid, file),
     record: async delivery => { if (context) try {
@@ -103,6 +104,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
   if (logError || !logged || logged.status !== "received") return;
   let sendStarted = false;
+  let authorizedCommandPhrase = phrase;
   try {
     if (isRetryPdfCommand(phrase)) {
       const retry = await claimPdfRetry(found.phone);
@@ -128,9 +130,10 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
     let sendStatus = "not_sent";
     if (result.status === "success") {
       sendStarted = "document" in result;
+      if ("retryCommand" in result && typeof result.retryCommand === "string") authorizedCommandPhrase = result.retryCommand;
       await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey, branch_id: result.branch, source: result.source }).eq("id", logged.id);
       await sendQrReportToJid(socket, found.jid, result.text,
-        "document" in result ? result.document : undefined, { sender: found.phone, command: phrase, logId: logged.id });
+        "document" in result ? result.document : undefined, { sender: found.phone, command: authorizedCommandPhrase, logId: logged.id });
       sendStatus = "sent";
     }
     await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey,
@@ -141,7 +144,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       db.from("whatsapp_report_users").select("enabled,branch_id,allowed_commands").eq("phone", found.phone).maybeSingle(),
         db.from("whatsapp_report_commands").select("phrase,report_key,branch_id,enabled"),
     ]);
-    const command = resolveReportCommand(user, phrase, commands || []);
+    const command = resolveReportCommand(user, authorizedCommandPhrase, commands || []);
     if (canRunCommand(user, command || null)) {
       try {
         await socket.sendMessage(found.jid, { text: sendStarted && !(error instanceof ReportFileDeliveryError) ?

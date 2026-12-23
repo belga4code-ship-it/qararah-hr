@@ -41,7 +41,9 @@ test("interaction rechecks sender, current command permission and branch before 
     assert.equal(lastSender, "+218900000000");
     user = { ...user, allowed_commands: [phrase] };
     const allowed = await module.exports.evaluateReportRequest("+218900000000", "تفاصيل 1");
-    assert.equal(allowed.status, "success"); assert.equal(lookups, 1); assert.match(allowed.text, /عميل/);
+    assert.equal(allowed.status, "success"); assert.equal(lookups, 1); assert.match(allowed.text, /PDF/);
+    assert.equal(allowed.retryCommand, phrase); assert.deepEqual(allowed.document.formats, ["pdf"]);
+    assert.equal(allowed.document.rows[0][0], "عميل");
     context = { ...context, branch_id: "enbaak" };
     const wrongBranch = await module.exports.evaluateReportRequest("+218900000000", "تفاصيل 1");
     assert.equal(wrongBranch.status, "denied"); assert.equal(lookups, 1);

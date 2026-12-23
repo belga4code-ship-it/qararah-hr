@@ -23,7 +23,7 @@ assert.equal(wholeReportNumber(88.9), 88);
 assert.equal(wholeReportNumber(-88.9), -88);
 assert.equal(wholeReportNumber(-0.5), 0);
 const generator = compile("whatsapp-report-files.tsx", "generator.mjs");
-const { createReportFiles } = await import(pathToFileURL(generator).href);
+const { createReportFiles, createPdfReportFile } = await import(pathToFileURL(generator).href);
 const report = { key: "stagnant_stock", branchId: "sabaa", title: "الأصناف الراكدة",
   branch: "السبعة", period: "2026-06-20 — 2026-12-20", source: "ERPNext",
   updatedAt: "2026-12-20T10:00:00Z", summary: ["عدد الأصناف: 2"],
@@ -83,6 +83,12 @@ const collectionsColumn = collectionsBook.getWorksheet("التقرير").getColu
 const amountRow = collectionsColumn.values.findIndex(value => value === 88);
 assert(amountRow > 0);
 assert.equal(collectionsColumn.worksheet.getCell(amountRow, 3).numFmt, "#,##0;[Red](#,##0)");
+const detailReport = { ...collections, key: "customer_group_details", title: "تفاصيل العملاء", formats: ["pdf"],
+  columns: ["العميل", "رمز العميل", "المبيعات", "التحصيل", "المديونية", "رصيد دائن"],
+  rows: Array.from({ length: 230 }, (_, index) => [`عميل ${index + 1}`, `CUST${String(index + 1).padStart(4, "0")}`, 1000 - index, 1, 2, 0]) };
+const detailPdf = await createPdfReportFile(detailReport);
+assert.equal(detailPdf.bytes.subarray(0, 4).toString(), "%PDF");
+writeFileSync(path.join(output, "details-many.pdf"), detailPdf.bytes);
 writeFileSync(path.join(output, "annual-sample.pdf"), annualFiles.pdf.bytes);
 writeFileSync(path.join(output, "annual-sample.xlsx"), annualFiles.excel.bytes);
 writeFileSync(path.join(output, "sample.pdf"), files.pdf.bytes);

@@ -35,11 +35,13 @@ export async function POST(request: Request) {
     }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
     if (logError || !logged || logged.status !== "received") continue;
     let sendingReport = false;
+    let authorizedCommandPhrase = phrase;
     try {
       const result = await evaluateReportRequest(sender, phrase, { saveInteraction: true });
       let sendStatus = "not_sent";
       if (result.status === "success") {
         sendingReport = "document" in result;
+        if ("retryCommand" in result && typeof result.retryCommand === "string") authorizedCommandPhrase = result.retryCommand;
         await sendWhatsAppReport(sender, result.text, "document" in result ? result.document : undefined);
         sendStatus = "sent";
       }
@@ -51,7 +53,7 @@ export async function POST(request: Request) {
         db.from("whatsapp_report_users").select("enabled,branch_id,allowed_commands").eq("phone", sender).maybeSingle(),
         db.from("whatsapp_report_commands").select("phrase,report_key,branch_id,enabled"),
       ]);
-      const command = resolveReportCommand(user, phrase, commands || []);
+      const command = resolveReportCommand(user, authorizedCommandPhrase, commands || []);
       if (canRunCommand(user, command || null)) {
         try {
           await sendWhatsAppText(sender, sendingReport && !(error instanceof ReportFileDeliveryError) ?
