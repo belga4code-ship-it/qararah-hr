@@ -7,6 +7,7 @@ import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/w
 import { canRunCommand, isHelpCommand, isRetryPdfCommand, isNumericReportCommand, isReportAlias, resolveReportCommand, splitWhatsAppText } from "@/lib/whatsapp-report-policy";
 import { clearQrAuthState, readQrAuthState } from "@/lib/whatsapp-qr-auth";
 import { createExcelReportFile, createPdfReportFile } from "@/lib/whatsapp-report-files";
+import { parseGroupInteraction } from "@/lib/whatsapp-group-interaction";
 import { publicReportError, ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
 import { savePdfRetry, finishPdfRetry, claimPdfRetry } from "@/lib/whatsapp-pdf-retry";
 import { deliverIndependentFiles } from "@/lib/whatsapp-file-delivery";
@@ -95,7 +96,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
   const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-  if (!isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+  if (!parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
     !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
   const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",
@@ -123,7 +124,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       }
       return;
     }
-    const result = await evaluateReportRequest(found.phone, phrase);
+    const result = await evaluateReportRequest(found.phone, phrase, { saveInteraction: true });
     let sendStatus = "not_sent";
     if (result.status === "success") {
       sendStarted = "document" in result;

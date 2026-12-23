@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { PGlite } from "@electric-sql/pglite";
-import { canRunCommand, helpMenu, isNumericReportCommand, parseAttendanceCommand, resolveReportCommand, splitWhatsAppText } from "../src/lib/whatsapp-report-policy.ts";
+import { canRunCommand, helpMenu, isNumericReportCommand, parseAttendanceCommand, parseAttendanceRequest, resolveReportCommand, splitWhatsAppText } from "../src/lib/whatsapp-report-policy.ts";
 
 test("attendance command requires an explicit management permission", () => {
   const command = { phrase: "حضور اليوم", report_key: "attendance_today", branch_id: "holding", enabled: true };
@@ -91,6 +91,7 @@ test("attendance distinguishes uploaded branches, missing punches, lateness and 
       return chain;
     };
     chain.range = async (start, end) => ({ data: fixtures[name].slice(start, end + 1), error: null });
+    chain.then = (resolve, reject) => Promise.resolve({ data: fixtures[name], error: null }).then(resolve, reject);
     return chain;
   };
   const code = ts.transpileModule(readFileSync(new URL("../src/lib/whatsapp-attendance.ts", import.meta.url), "utf8"),
@@ -102,6 +103,9 @@ test("attendance distinguishes uploaded branches, missing punches, lateness and 
     "@/lib/qararah-exchange": { tripoliDate: () => "2026-12-22" },
   };
   new Function("module", "exports", "require", code)(module, module.exports, name => dependencies[name]);
+  const menu = await module.exports.attendanceOptionsMenu();
+  assert.match(menu, /0 فرع السبعة 16 9/);
+  assert.match(menu, /فرع أ/);
   const result = await module.exports.buildTodayAttendanceReport();
   assert.match(result.text, /المتأخرون: 1 \| غياب مسجل: 1 \| بلا بصمة: 1/);
   assert.match(result.text, /موظف متأخر \(1\).*20 دقيقة/);
@@ -111,6 +115,11 @@ test("attendance distinguishes uploaded branches, missing punches, lateness and 
   assert.match(result.text, /فرع ج: لا يوجد موظفون نشطون/);
   assert.doesNotMatch(result.text, /موظف بإجازة/);
   calls.length = 0;
+  const oneBranch = await module.exports.buildTodayAttendanceReport("2026-12-22", "فرع ب");
+  assert.match(oneBranch.text, /حضور 2026-12-22 — فرع ب/);
+  assert.match(oneBranch.text, /موظف بلا بصمة/);
+  assert.doesNotMatch(oneBranch.text, /موظف متأخر|فرع أ/);
+  await assert.rejects(module.exports.buildTodayAttendanceReport("2026-12-22", "فرع غير موجود"), /اسم فرع الحضور غير واضح/);
   const earlier = await module.exports.buildTodayAttendanceReport("2026-12-16");
   assert.match(earlier.text, /حضور 2026-12-16/);
   assert.match(earlier.text, /لم يُرفع تقرير يغطي 2026-12-16/);
@@ -120,4 +129,13 @@ test("attendance distinguishes uploaded branches, missing punches, lateness and 
     call.args[0] === "imported_at" && call.args[1].startsWith("2026-12-16")));
   assert(!calls.some(call => call.name === "attendance_imports" && call.method === "lte" &&
     call.args[0] === "imported_at"));
+});
+
+test("attendance options parse exact branch and preserve day and month syntax", () => {
+  assert.equal(parseAttendanceRequest("0 خيارات", "2026-12-22").menu, true);
+  assert.deepEqual(parseAttendanceRequest("٠ فرع السبعة ١٦ ٩", "2026-12-22"), { menu: false, date: "2026-09-16", branchName: "السبعة" });
+  assert.deepEqual(parseAttendanceRequest("0 فرع عين زارة", "2026-12-22"), { menu: false, date: "2026-12-22", branchName: "عين زارة" });
+  assert.equal(parseAttendanceRequest("0 16 9", "2026-12-22").date, "2026-09-16");
+  assert.throws(() => parseAttendanceRequest("0 فرع 16", "2026-12-22"));
+  assert.throws(() => parseAttendanceRequest("0 فرع السبعة 16 9 1", "2026-12-22"));
 });

@@ -157,7 +157,7 @@ export async function POST(request: Request) {
     if (!sender) return Response.json({ error: "رقم غير صالح." }, { status: 400 });
     let evaluated: Awaited<ReturnType<typeof evaluateReportRequest>> | null = null;
     try {
-      const result = evaluated = await evaluateReportRequest(sender, String(input.phrase || ""));
+      const result = evaluated = await evaluateReportRequest(sender, String(input.phrase || ""), { saveInteraction: input.action === "send_test" });
       if (result.status !== "success") return Response.json({ error: result.status === "denied" ? "الرقم أو الأمر غير مصرح له." : "الأمر غير معروف." }, { status: 403 });
       if (input.action === "send_test") {
         const { data: settings } = await db.from("whatsapp_report_settings").select("provider,enabled").eq("id", true).single();

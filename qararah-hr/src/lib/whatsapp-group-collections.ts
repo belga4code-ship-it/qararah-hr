@@ -14,9 +14,9 @@ export function formatGroupCollections(report: CustomerGroupCollectionsReport, f
   const sorted = sortCollectionsBySales(report.rows);
   const lines = [`📊 ${title} — ${report.branch}`, `الفترة: ${from} إلى ${report.asOf}`];
   if (!report.rows.length) lines.push("لا توجد مجموعات ظاهرة في هذه الفترة.");
-  for (const row of sorted) {
+  for (const [index, row] of sorted.entries()) {
     const receipts = row.totalCashReceived === null ? "غير متاح" : amount(row.totalCashReceived);
-    lines.push(`\n• ${row.group} (${row.currency})`, `المبيعات المفوترة: ${amount(row.totalInvoiced)}`,
+    lines.push(`\n• ${index + 1}. ${row.group} (${row.currency})`, `المبيعات المفوترة: ${amount(row.totalInvoiced)}`,
       `إيصالات القبض: ${receipts}`, `المديونية المتبقية: ${amount(row.closingDebt)}`,
       ...(row.closingCredit > 0.01 ? [`رصيد دائن منفصل: ${amount(row.closingCredit)}`] : []));
   }
@@ -35,5 +35,7 @@ export function formatGroupCollections(report: CustomerGroupCollectionsReport, f
       "المديونية حتى نهاية الفترة وتشمل أرصدة سابقة. الدائن منفصل عن ديون العملاء الآخرين.",
       "التحصيل من إيصالات القبض وقد يشمل دفعات مقدمة. لا تجمع العملات المختلفة.",
       "المجموعات حسب دليل العملاء الحالي. راجع المحاسبين لمطابقة الأرقام.", ...report.warnings] };
-  return { text: lines.join("\n"), source: "ERPNext", document };
+  return { text: lines.join("\n"), source: "ERPNext", document,
+    interactionContext: { branch_id: report.branchId, from_date: from, as_of: report.asOf,
+      groups: sorted.map(row => ({ group: row.group, currency: row.currency })) } };
 }

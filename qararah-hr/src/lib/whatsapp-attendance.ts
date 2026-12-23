@@ -15,7 +15,17 @@ const minutes = (value: string | null) => {
   return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 };
 
-export async function buildTodayAttendanceReport(reportDate = tripoliDate()) {
+export async function attendanceOptionsMenu() {
+  const { data, error } = await createAdminClient().from("branches").select("name,is_active").eq("is_active", true).order("name");
+  if (error || !data) throw new Error("تعذر قراءة فروع الحضور.");
+  const names = data.map(item => String(item.name)).filter(Boolean);
+  return ["خيارات تقرير الحضور:", "أرسل 0 لكل الفروع اليوم.", "لاختيار فرع اكتب اسمه كما يظهر:",
+    ...names.map(name => `• ${name}`),
+    "مثال: 0 فرع السبعة لليوم، 0 فرع السبعة 16 ليوم 16 هذا الشهر، أو 0 فرع السبعة 16 9 ليوم 16 سبتمبر.",
+    "ويمكنك إرسال 0 16 9 لعرض كل الفروع في هذا التاريخ."].join("\n");
+}
+
+export async function buildTodayAttendanceReport(reportDate = tripoliDate(), requestedBranch: string | null = null) {
   const db = createAdminClient();
   const today = tripoliDate();
   const weekday = (new Date(`${reportDate}T12:00:00Z`).getUTCDay() + 1) % 7;
@@ -48,6 +58,15 @@ export async function buildTodayAttendanceReport(reportDate = tripoliDate()) {
       .order("id").range(from, to)),
   ]);
 
+  let selectedBranch: Branch | null = null;
+  if (requestedBranch) {
+    const active = branches.filter(branch => branch.is_active);
+    const exact = active.filter(branch => branch.name === requestedBranch);
+    const folded = active.filter(branch => branch.name.toLocaleLowerCase() === requestedBranch.toLocaleLowerCase());
+    const matches = exact.length ? exact : folded;
+    if (matches.length !== 1) throw new Error("اسم فرع الحضور غير واضح. أرسل 0 خيارات واكتب الاسم كما يظهر.");
+    selectedBranch = matches[0];
+  }
   const punchByEmployee = new Map(punches.map(punch => [punch.employee_id, punch]));
   const approvedLeave = new Set(leaves.filter(leave => (leave.end_date || leave.effective_date) >= reportDate)
     .map(leave => leave.employee_id));
@@ -57,8 +76,9 @@ export async function buildTodayAttendanceReport(reportDate = tripoliDate()) {
     importsById.get(punch.import_id) === punch.branch_id).map(punch => punch.branch_id));
   const branchNames = new Map(branches.map(branch => [branch.id, branch.name]));
   const grouped = new Map<string | null, Employee[]>();
-  for (const branch of branches) if (branch.is_active) grouped.set(branch.id, []);
+  for (const branch of branches) if (branch.is_active && (!selectedBranch || branch.id === selectedBranch.id)) grouped.set(branch.id, []);
   for (const employee of employees) {
+    if (selectedBranch && employee.branch_id !== selectedBranch.id) continue;
     if ((employee.hired_on && employee.hired_on > reportDate) ||
         (employee.status !== "active" && !punchByEmployee.has(employee.id))) continue;
     const group = grouped.get(employee.branch_id) || [];
@@ -100,7 +120,7 @@ export async function buildTodayAttendanceReport(reportDate = tripoliDate()) {
       `بلا بصمة (${missing.length}):`, ...(missing.length ? missing : ["لا يوجد"])];
     sections.push(lines.join("\n"));
   }
-  const text = [`حضور ${reportDate} — جميع الفروع`,
+  const text = [`حضور ${reportDate} — ${selectedBranch?.name || "جميع الفروع"}`,
     `المتأخرون: ${lateCount} | غياب مسجل: ${absentCount} | بلا بصمة: ${missingCount}`,
     `فروع لم يُرفع تقرير يغطي التاريخ لها: ${uncoveredCount}`,
     "التأخير بعد 15 دقيقة سماح حسب جدول الفرع الحالي. الإجازة المعتمدة مستثناة من الغياب وبلا بصمة.",

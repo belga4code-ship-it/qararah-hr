@@ -6,6 +6,8 @@ import { fetchSalesReport } from "@/lib/erpnext-sales";
 import { combineCustomerGroupSalesAndDebts, customerGroupPdfHighlights } from "@/lib/customer-group-sales";
 import { fetchProfitReport } from "@/lib/qararah-profit-report";
 import { fetchCustomerGroupCollections } from "@/lib/erpnext-group-collections";
+import { parseGroupInteraction, comparisonDates, formatGroupDetails, formatGroupComparison, type ReportContext } from "@/lib/whatsapp-group-interaction";
+import { saveGroupContext, readGroupContext } from "@/lib/whatsapp-group-context";
 import { formatGroupCollections } from "@/lib/whatsapp-group-collections";
 import { fetchDebts } from "@/lib/erpnext-debts";
 import { fetchPayables } from "@/lib/erpnext-payables";
@@ -13,13 +15,13 @@ import { fetchStock } from "@/lib/erpnext-stock";
 import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
-import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceCommand, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
+import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceRequest, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
 import { sortStockRows, customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
 import { formatWhatsAppNumber, type ReportExport, type ReportCell } from "@/lib/whatsapp-report-export";
 import { ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
-import { buildTodayAttendanceReport } from "@/lib/whatsapp-attendance";
+import { buildTodayAttendanceReport, attendanceOptionsMenu } from "@/lib/whatsapp-attendance";
 
 export { normalizePhone, normalizeCommand } from "@/lib/whatsapp-report-policy";
 
@@ -545,7 +547,7 @@ export async function buildBranchManagerReport(branch: string) {
   return { text: lines.join("\n"), source, document };
 }
 
-export async function evaluateReportRequest(sender: string, phrase: string) {
+export async function evaluateReportRequest(sender: string, phrase: string, options: { saveInteraction?: boolean } = {}) {
   const db = createAdminClient();
   const phone = normalizePhone(sender);
   const commandText = normalizeCommand(phrase);
@@ -559,6 +561,46 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
   if (isHelpCommand(commandText)) {
     const text = helpMenu(user, commands || []);
     return { status: "success" as const, userName: user.name, reportKey: "help", branch: null, source: null, text };
+  }
+  const interaction = parseGroupInteraction(commandText);
+  if (interaction) {
+    let context;
+    try { context = await readGroupContext(phone); }
+    catch { return { status: "success" as const, userName: user.name, reportKey: "help", branch: null, source: null,
+      text: "تعذر قراءة سياق التقرير. حاول لاحقًا أو أعد طلب 10." }; }
+    if (!context) return { status: "success" as const, userName: user.name, reportKey: "help", branch: null, source: null,
+      text: "انتهت جلسة التقرير أو لا يوجد تقرير 10 لهذا الرقم. أعد طلب 10 أولًا." };
+    const permission = (commands || []).find(item => item.phrase === context.command_phrase &&
+      item.branch_id === context.branch_id && item.report_key === "customer_group_collections");
+    if (!canRunCommand(user, permission || null))
+      return { status: "denied" as const, userName: user.name, reportKey: "customer_group_collections", branch: context.branch_id, source: null, text: "" };
+    try {
+      assertErpAccess();
+      if (interaction.kind === "details") {
+        const selected = context.groups[interaction.index - 1];
+        if (!selected) return { status: "success" as const, userName: user.name, reportKey: "help", branch: context.branch_id, source: null,
+          text: "رقم المجموعة غير موجود في آخر تقرير. اختر رقمًا ظاهرًا في التقرير." };
+        const year = Number(context.from_date.slice(0, 4));
+        const month = context.from_date.slice(5, 7) === "01" && context.as_of.slice(5, 7) !== "01" ? null : Number(context.from_date.slice(5, 7));
+        const data = await fetchCustomerGroupCollections(context.branch_id, year, month, { asOf: context.as_of, includeCustomers: true });
+        return { status: "success" as const, userName: user.name, reportKey: "customer_group_collections", branch: context.branch_id,
+          source: "ERPNext", text: formatGroupDetails(data.branch, context.from_date, data.asOf, selected, data.customerDetails || [], data.warnings) +
+            `\nأُعيد جلب البيانات من ERPNext في ${data.fetchedAt}؛ قد تختلف عن التقرير السابق إذا عُدّلت القيود.` };
+      }
+      const selected = interaction.index === undefined ? undefined : context.groups[interaction.index - 1];
+      if (interaction.index !== undefined && !selected) return { status: "success" as const, userName: user.name, reportKey: "help", branch: context.branch_id, source: null,
+        text: "رقم المجموعة غير موجود في آخر تقرير. اختر رقمًا ظاهرًا في التقرير." };
+      const dates = comparisonDates(context.as_of);
+      const [current, previous] = await Promise.all([
+        fetchCustomerGroupCollections(context.branch_id, Number(dates.currentFrom.slice(0, 4)), Number(dates.currentFrom.slice(5, 7)), { asOf: dates.currentTo }),
+        fetchCustomerGroupCollections(context.branch_id, Number(dates.previousFrom.slice(0, 4)), Number(dates.previousFrom.slice(5, 7)), { asOf: dates.previousTo }),
+      ]);
+      return { status: "success" as const, userName: user.name, reportKey: "customer_group_collections", branch: context.branch_id,
+        source: "ERPNext", text: formatGroupComparison(current, previous, dates, selected) };
+    } catch {
+      return { status: "success" as const, userName: user.name, reportKey: "help", branch: context.branch_id, source: null,
+        text: "تعذر جلب تفاصيل المجموعة أو المقارنة من ERPNext. حاول لاحقًا أو تواصل مع الإدارة." };
+    }
   }
   const command = resolveReportCommand(user, commandText, commands || []);
   if (!command && needsBranchSelection(user, commandText))
@@ -578,7 +620,9 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     return { status: "denied" as const, userName: user.name, reportKey: command.report_key, branch: command.branch_id, source: null, text: "" };
   const groupPeriod = parseCustomerGroupCommand(commandText);
   if (command.report_key === "attendance_today") {
-    const result = await buildTodayAttendanceReport(parseAttendanceCommand(commandText, tripoliDate()));
+    const request = parseAttendanceRequest(commandText, tripoliDate());
+    const result = request.menu ? { text: await attendanceOptionsMenu(), source: "Supabase HR" } :
+      await buildTodayAttendanceReport(request.date, request.branchName);
     return { status: "success" as const, userName: user.name, reportKey: command.report_key,
       branch: command.branch_id, source: result.source, text: result.text };
   }
@@ -596,10 +640,15 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     command.report_key === "customer_group_profit" ? await buildCustomerGroupProfitReport(command.branch_id,
       groupPeriod?.year ?? null, groupPeriod?.month ?? null, groupPeriod?.months ?? null) : null;
   if (!result) throw new Error("نوع التقرير غير مدعوم.");
+  let text = result.text + (result.document && command.report_key !== "customer_group_collections" ? "\nالأرقام معروضة بدون كسور بحذف الجزء العشري؛ القيم الأصلية محفوظة في النظام." : "");
+  if (options.saveInteraction && "interactionContext" in result && result.interactionContext) {
+    let saved = false;
+    try { saved = await saveGroupContext({ sender: phone, command_phrase: command.phrase, ...(result.interactionContext as Omit<ReportContext, "expires_at" | "sender" | "command_phrase">) }); } catch { /* report is still available */ }
+    text += saved ? "\nللتفاصيل أرسل «تفاصيل 1»، ولمقارنة مجموعة أرسل «قارن 1»، أو «قارن بالشهر الماضي» لكل المجموعات. الجلسة متاحة 30 دقيقة." :
+      "\nتعذر تفعيل التفاعل لهذا التقرير. حاول طلب 10 لاحقًا.";
+  }
   return { status: "success" as const, userName: user.name, reportKey: command.report_key,
-    branch: command.branch_id, source: result.source,
-    text: result.text + (result.document && command.report_key !== "customer_group_collections" ? "\nالأرقام معروضة بدون كسور بحذف الجزء العشري؛ القيم الأصلية محفوظة في النظام." : ""),
-    document: result.document };
+    branch: command.branch_id, source: result.source, text, document: result.document };
 }
 
 export async function sendWhatsAppText(to: string, body: string) {

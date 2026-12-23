@@ -65,6 +65,6 @@ test("text and document share descending sales order within each currency", () =
   const report = { branch: "السبعة", branchId: "sabaa", company: "c", year: 2026, asOf: "2026-12-23", fetchedAt: "2026-12-23T10:00:00Z", receiptsAvailable: true, receiptSource: "Payment Entry", warnings: [], rows: [row("أقل", 10.1), row("أعلى", 20.9)] };
   const output = formatGroupCollections(report, "2026-12-01");
   assert.deepEqual(output.document.rows.map(row => row[0]), ["أعلى", "أقل"]);
-  assert.ok(output.text.indexOf("• أعلى") < output.text.indexOf("• أقل"));
+  assert.ok(output.text.indexOf("1. أعلى") < output.text.indexOf("2. أقل"));
   assert.doesNotMatch(output.text, /20\.9|10\.1/);
 });

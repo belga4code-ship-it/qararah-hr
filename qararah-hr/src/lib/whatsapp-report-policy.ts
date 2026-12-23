@@ -21,6 +21,19 @@ export function parseAttendanceCommand(phrase: string, today: string) {
   return date;
 }
 
+export function parseAttendanceRequest(phrase: string, today: string) {
+  const digits = "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹";
+  const value = normalizeCommand(phrase).replace(/[٠-٩۰-۹]/g, digit => String(digits.indexOf(digit) % 10));
+  if (value === "0 خيارات") return { menu: true as const, date: today, branchName: null };
+  if (!value.startsWith("0 فرع ")) return { menu: false as const, date: parseAttendanceCommand(value, today), branchName: null };
+  const parts = value.slice("0 فرع ".length).trim().split(" ");
+  const dates: string[] = [];
+  while (parts.length && /^\d{1,2}$/.test(parts.at(-1) || "")) dates.unshift(parts.pop()!);
+  const branchName = parts.join(" ").trim();
+  if (!branchName || dates.length > 2) throw new Error("صيغة الحضور غير صحيحة. أرسل 0 خيارات لعرض الفروع وأمثلة التاريخ.");
+  return { menu: false as const, date: parseAttendanceCommand(["0", ...dates].join(" "), today), branchName };
+}
+
 export function splitWhatsAppText(text: string, limit = 3500) {
   const chunks: string[] = [];
   let remaining = text;
@@ -167,7 +180,7 @@ export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
     else lines.push(...entries.map(entry => `${entry.number}. ${entry.label}`));
   }
   if (user.branch_id === "holding" && commands.some(command => command.report_key === "attendance_today" && canRunCommand(user, command)))
-    lines.unshift("0. حضور اليوم لكل الفروع، 0 16 ليوم 16 هذا الشهر، أو 0 16 9 ليوم 16 سبتمبر");
+    lines.unshift("0. حضور اليوم لكل الفروع؛ 0 خيارات لاختيار الفرع والتاريخ، أو 0 16 9 ليوم 16 سبتمبر");
   if (user.branch_id === "holding" && commands.some(command => command.report_key === "branch_comparison" && canRunCommand(user, command)))
     lines.push("7. مقارنة الفروع");
   if (lines.length && ["customer_group_sales", "customer_group_profit"].some(key =>

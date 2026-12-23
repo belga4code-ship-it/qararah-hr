@@ -16,6 +16,7 @@ export function publicReportError(error: unknown) {
       error.retryAvailable ? "تعذر تجهيز أو إرسال PDF. أرسل «إعادة PDF» للمحاولة مجددًا، وتأكد أولًا أنه لم يصلك." :
       "تعذر تجهيز أو إرسال PDF، ولم تُحفظ نسخة للإعادة. أعد طلب التقرير أو تواصل مع الإدارة.";
   const message = error instanceof Error ? error.message : "";
+  if (message.startsWith("اسم فرع الحضور غير واضح.")) return message;
   if (message.startsWith("صيغة الحضور غير صحيحة.") || message === "اختر يومًا صحيحًا مضى أو اليوم من السنة الحالية.") return message;
   if (message.includes("اختر شهرًا صحيحًا") || message.includes("اختر سنة صحيحة") ||
       message.includes("اختر شهرين مختلفين")) return `${message} أرسل «مساعدة» لأمثلة الأوامر.`;

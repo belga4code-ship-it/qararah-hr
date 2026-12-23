@@ -1,16 +1,17 @@
 import "server-only";
 import { branchConnections } from "./erpnext-sales";
 import { tripoliDate } from "./qararah-exchange";
+import { analyzeCustomerCollectionDetails, type CustomerCollectionDetail } from "./customer-group-detail";
 import { customerGroupPeriod } from "./whatsapp-report-metrics";
 import { analyzeCustomerGroupCollections, type CollectionLedgerRow, type CollectionMonthInput,
   type CollectionReceipt } from "./customer-group-collections";
 
 export type CustomerGroupCollectionsReport = ReturnType<typeof analyzeCustomerGroupCollections> & {
   branch: string; branchId: string; company: string; year: number; asOf: string;
-  fetchedAt: string; receiptsAvailable: boolean; receiptSource: string;
+  fetchedAt: string; receiptsAvailable: boolean; receiptSource: string; customerDetails?: CustomerCollectionDetail[];
 };
 
-export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null): Promise<CustomerGroupCollectionsReport> {
+export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; includeCustomers?: boolean } = {}): Promise<CustomerGroupCollectionsReport> {
   const current = tripoliDate();
   const currentYear = Number(current.slice(0, 4));
   if (!Number.isInteger(year) || year < 2020 || year > currentYear) throw new Error("اختر سنة صحيحة حتى السنة الحالية.");
@@ -22,7 +23,10 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
   const authorization = `token ${config.key}:${config.secret}`;
   const company = config.company;
   const period = customerGroupPeriod(current, year, selectedMonth);
-  const asOf = period.to;
+  const asOf = options.asOf || period.to;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf) || Number.isNaN(Date.parse(asOf)) ||
+      new Date(`${asOf}T00:00:00Z`).toISOString().slice(0, 10) !== asOf || asOf < period.from || asOf > period.to)
+    throw new Error("تاريخ نهاية المقارنة غير صالح.");
   const months: { month: string; from: string; to: string }[] = [];
   for (let index = 0; index < 12; index++) {
     const month = `${year}-${String(index + 1).padStart(2, "0")}`;
@@ -108,7 +112,8 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
   if (receiptResult.error) analyzed.warnings.push(receiptResult.error);
   analyzed.warnings.push("تجميع المجموعة حسب دليل العملاء الحالي؛ تغيير مجموعة العميل تاريخيًا قد يغير المقارنة.");
   analyzed.warnings.push("الحركات الأخرى والفروقات قيم مشتقة للمطابقة وليست تصنيفًا للمستندات؛ راجع القيود لمعرفة نوع كل حركة.");
-  return { ...analyzed, branch: config.name, branchId: branch, company, year, asOf,
+  return { ...analyzed, ...(options.includeCustomers ? { customerDetails: analyzeCustomerCollectionDetails(snapshots, receiptResult.data, groups) } : {}),
+    branch: config.name, branchId: branch, company, year, asOf,
     fetchedAt: new Date().toISOString(), receiptsAvailable: receiptResult.data !== null,
     receiptSource: "Payment Entry · Receive · Customer" };
 }

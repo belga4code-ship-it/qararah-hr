@@ -1,3 +1,4 @@
+import { analyzeCustomerCollectionDetails } from "../src/lib/customer-group-detail.ts";
 import { analyzeCustomerGroupCollections } from "../src/lib/customer-group-collections.ts";
 
 const base = process.env.ERPNEXT_URL;
@@ -66,8 +67,18 @@ const receipts = payments.map(row => ({ name: String(row.name), party: String(ro
   posting_date: String(row.posting_date), paid_amount: Number(row.paid_amount),
   paid_from_account_currency: String(row.paid_from_account_currency || "") }));
 const result = analyzeCustomerGroupCollections(snapshots, receipts, groups);
+const detail = analyzeCustomerCollectionDetails(snapshots, receipts, groups);
+const mismatches = result.rows.filter(group => {
+  const rows = detail.filter(row => row.group === group.group && row.currency === group.currency);
+  const sum = key => rows.reduce((total, row) => total + (row[key] ?? 0), 0);
+  return Math.abs(sum("invoiced") - group.totalInvoiced) > 0.01 ||
+    Math.abs(sum("closingDebt") - group.closingDebt) > 0.01 ||
+    Math.abs(sum("closingCredit") - group.closingCredit) > 0.01 ||
+    Math.abs(sum("cashReceived") - (group.totalCashReceived ?? 0)) > 0.01;
+});
+if (mismatches.length) throw new Error("تفاصيل العملاء لا تطابق ملخص المجموعات.");
 const otherChanges = result.rows.filter(row => row.months.some(month => Math.abs(month.otherChanges) > 0.01)).length;
 console.log(JSON.stringify({ branch: "enbaak", period, to, months: snapshots.length,
   ledgerRows: snapshots.reduce((sum, item) => sum + item.rows.length, 0), receipts: receipts.length,
-  groupsAndCurrencies: result.rows.length, groupsWithOtherChanges: otherChanges,
+  groupsAndCurrencies: result.rows.length, customerDetailRows: detail.length, mismatchedGroups: mismatches.length, groupsWithOtherChanges: otherChanges,
   warnings: result.warnings }, null, 2));

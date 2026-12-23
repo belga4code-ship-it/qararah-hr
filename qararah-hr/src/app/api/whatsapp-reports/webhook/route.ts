@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppReport, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand } from "@/lib/whatsapp-report-policy";
+import { parseGroupInteraction } from "@/lib/whatsapp-group-interaction";
 import { publicReportError, ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
 
 export const maxDuration = 300;
@@ -27,7 +28,7 @@ export async function POST(request: Request) {
     const sender = normalizePhone(message.from);
     const phrase = normalizeCommand(message.text.body);
     const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-    if (!isHelpCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+    if (!parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
       !commands?.some(item => normalizeCommand(item.phrase) === phrase)) continue;
     const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
       message_id: message.id, sender: sender || "invalid", command_text: phrase.slice(0, 500), status: "received",
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
     if (logError || !logged || logged.status !== "received") continue;
     let sendingReport = false;
     try {
-      const result = await evaluateReportRequest(sender, phrase);
+      const result = await evaluateReportRequest(sender, phrase, { saveInteraction: true });
       let sendStatus = "not_sent";
       if (result.status === "success") {
         sendingReport = "document" in result;
