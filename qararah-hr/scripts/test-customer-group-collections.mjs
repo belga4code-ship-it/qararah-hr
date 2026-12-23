@@ -78,5 +78,5 @@ test("a group note explains separate customer debts, advances and ledger adjustm
   assert.ok(month.notes.some(note => note.includes("كمال") && note.includes("محمد") && note.includes("عبد العزيز")));
   assert.ok(month.notes.some(note => note.includes("عزام") && note.includes("رصيد دائن")));
   assert.ok(month.notes.some(note => note.includes("كشف الذمم") && note.includes("إيصالات القبض")));
-  assert.ok(month.notes.some(note => note.includes("تسويات أو خصومات")));
+  assert.ok(month.notes.some(note => note.includes("حركات أخرى غير مصنفة")));
 });

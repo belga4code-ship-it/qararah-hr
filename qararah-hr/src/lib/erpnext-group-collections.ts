@@ -104,7 +104,7 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
   const analyzed = analyzeCustomerGroupCollections(snapshots, receiptResult.data, groups);
   if (receiptResult.error) analyzed.warnings.push(receiptResult.error);
   analyzed.warnings.push("تجميع المجموعة حسب دليل العملاء الحالي؛ تغيير مجموعة العميل تاريخيًا قد يغير المقارنة.");
-  analyzed.warnings.push("صافي الفروقات والقيود والخصومات قيمة مطابقة مشتقة من كشف الذمم وإيصالات القبض؛ قد يشمل حركات أخرى ويحتاج مراجعة المستندات لتحديد نوع كل حركة.");
+  analyzed.warnings.push("الحركات الأخرى والفروقات قيم مشتقة للمطابقة وليست تصنيفًا للمستندات؛ راجع القيود لمعرفة نوع كل حركة.");
   return { ...analyzed, branch: config.name, branchId: branch, company, year, asOf,
     fetchedAt: new Date().toISOString(), receiptsAvailable: receiptResult.data !== null,
     receiptSource: "Payment Entry · Receive · Customer" };

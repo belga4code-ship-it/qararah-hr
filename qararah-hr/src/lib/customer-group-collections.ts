@@ -56,7 +56,7 @@ function balanceNotes(period: Pick<CollectionMonth, "closingDebt" | "closingCred
       : `إيصالات القبض أعلى من السداد في كشف الذمم بـ${money(-paidDifference)}؛ قد تشمل دفعات مقدمة.`);
   }
   if (period.returned > 0.01) notes.push(`مرتجعات خفّضت الدين بـ${money(period.returned)}.`);
-  if (Math.abs(period.otherChanges) > 0.01) notes.push(`تسويات أو خصومات أخرى ${period.otherChanges < 0 ? "خفّضت" : "زادت"} الدين بـ${money(Math.abs(period.otherChanges))}.`);
+  if (Math.abs(period.otherChanges) > 0.01) notes.push(`حركات أخرى غير مصنفة ${period.otherChanges < 0 ? "خفّضت" : "زادت"} صافي الرصيد بـ${money(Math.abs(period.otherChanges))}؛ راجع المستندات لمعرفة نوعها.`);
   return notes.length ? notes : ["لا توجد أرصدة أو فروقات تحتاج شرحًا في هذه الفترة."];
 }
 
