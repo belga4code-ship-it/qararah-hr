@@ -617,8 +617,10 @@ export async function sendWhatsAppReport(to: string, body: string, report?: Repo
     });
     if (!sent.ok) throw new Error(`تعذر إرسال ملف التقرير عبر واتساب (HTTP ${sent.status}).`);
   };
+  let excelError: unknown;
   try { await sendFile(await createExcelReportFile(report)); }
-  catch (error) { throw new ReportFileDeliveryError("Excel", error); }
+  catch (error) { excelError = error; }
   try { await sendFile(await createPdfReportFile(report)); }
   catch (error) { throw new ReportFileDeliveryError("PDF", error); }
+  if (excelError) throw new ReportFileDeliveryError("Excel", excelError);
 }

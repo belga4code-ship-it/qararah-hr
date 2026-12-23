@@ -4,6 +4,7 @@ export const normalizePhone = (value: string) => {
 };
 export const normalizeCommand = (value: string) => value.normalize("NFKC").replace(/[\u064B-\u065F\u0670]/g, "")
   .replace(/\s+/g, " ").trim();
+export const isRetryPdfCommand = (value: string) => /^(?:إعادة|اعادة) pdf$/i.test(normalizeCommand(value));
 export const isHelpCommand = (value: string) => ["مساعدة", "قائمة"].includes(normalizeCommand(value));
 
 export function parseAttendanceCommand(phrase: string, today: string) {
@@ -172,7 +173,7 @@ export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
       `لشهر: 8 السبعة ${month}. للسنة: 8 السبعة ${year}.${Number(month) > 1 ? ` للمقارنة: 8 السبعة شهور 1 ${month}.` : ""} (حسب صلاحياتك).` :
       `لشهر: 8 ${month} أو 9 شهر ${month}. للسنة: 8 ${year} أو 9-${year}.${compare} (حسب صلاحياتك).`);
   }
-  return lines.length ? `الأوامر المتاحة لك:\n${lines.join("\n")}\n\nأرسل الرقم أو الأمر كما هو.` :
+  return lines.length ? `الأوامر المتاحة لك:\n${lines.join("\n")}\n\nأرسل الرقم أو الأمر كما هو. في اتصال QR، لإعادة ملف فشل إرساله: إعادة PDF.` :
     "لا توجد تقارير مفعّلة لهذا الرقم حاليًا.";
 }
 

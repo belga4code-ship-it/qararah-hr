@@ -4,10 +4,13 @@ import pino from "pino";
 import makeWASocket, { DisconnectReason, type WASocket, type WAMessage } from "@whiskeysockets/baileys";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/whatsapp-reports";
-import { canRunCommand, isHelpCommand, isNumericReportCommand, isReportAlias, resolveReportCommand, splitWhatsAppText } from "@/lib/whatsapp-report-policy";
+import { canRunCommand, isHelpCommand, isRetryPdfCommand, isNumericReportCommand, isReportAlias, resolveReportCommand, splitWhatsAppText } from "@/lib/whatsapp-report-policy";
 import { clearQrAuthState, readQrAuthState } from "@/lib/whatsapp-qr-auth";
 import { createExcelReportFile, createPdfReportFile } from "@/lib/whatsapp-report-files";
 import { publicReportError, ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
+import { savePdfRetry, finishPdfRetry, claimPdfRetry } from "@/lib/whatsapp-pdf-retry";
+import { deliverIndependentFiles } from "@/lib/whatsapp-file-delivery";
+import { randomUUID } from "node:crypto";
 import type { ReportExport } from "@/lib/whatsapp-report-export";
 
 type QrRuntime = { socket: WASocket | null; status: "disconnected" | "connecting" | "qr" | "connected";
@@ -27,19 +30,44 @@ export async function sendQrText(phone: string, body: string) {
   await runtime.socket.sendMessage(`${normalized.slice(1)}@s.whatsapp.net`, { text: body });
 }
 
-async function sendQrReportToJid(socket: WASocket, jid: string, text: string, report?: ReportExport) {
+async function sendQrFile(jid: string, file: { bytes: Uint8Array; mimeType: string; fileName: string }) {
+  const messageId = randomUUID().replaceAll("-", "").toUpperCase();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) {
+      const until = Date.now() + 20000;
+      while (runtime.status !== "connected" && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    if (!runtime.socket || runtime.status !== "connected") throw new Error("اتصال واتساب غير متاح.");
+    try {
+      await runtime.socket.sendMessage(jid, { document: Buffer.from(file.bytes), mimetype: file.mimeType, fileName: file.fileName }, { messageId });
+      return;
+    } catch (error) {
+      if (attempt || !/connection|closed|disconnect|timed? ?out/i.test(error instanceof Error ? error.message : "")) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+  }
+}
+async function sendQrReportToJid(socket: WASocket, jid: string, text: string, report?: ReportExport,
+  context?: { sender: string; command: string; logId: string }) {
   for (const chunk of splitWhatsAppText(text)) await socket.sendMessage(jid, { text: chunk });
   if (!report) return;
-  try {
-    const excel = await createExcelReportFile(report);
-    await socket.sendMessage(jid, { document: excel.bytes, mimetype: excel.mimeType,
-      fileName: excel.fileName });
-  } catch (error) { throw new ReportFileDeliveryError("Excel", error); }
-  try {
-    const pdf = await createPdfReportFile(report);
-    await socket.sendMessage(jid, { document: pdf.bytes, mimetype: pdf.mimeType,
-      fileName: pdf.fileName });
-  } catch (error) { throw new ReportFileDeliveryError("PDF", error); }
+  let retryId: string | null = null;
+  if (context) try { retryId = await savePdfRetry(context.sender, context.command, report); } catch { console.error("PDF retry snapshot unavailable"); }
+  const { errors } = await deliverIndependentFiles({
+    generate: kind => kind === "excel" ? createExcelReportFile(report) : createPdfReportFile(report),
+    send: file => sendQrFile(jid, file),
+    record: async delivery => { if (context) try {
+      const result = await createAdminClient().from("whatsapp_report_logs").update({ file_delivery: delivery }).eq("id", context.logId);
+      if (result.error) console.error("Failed to save file delivery status");
+    } catch { console.error("Failed to save file delivery status"); } },
+  });
+  const excelError = errors.excel, pdfError = errors.pdf;
+  if (!pdfError && retryId) { await finishPdfRetry(retryId, true); retryId = null; }
+  if (pdfError) {
+    const retryAvailable = retryId ? await finishPdfRetry(retryId, false) : false;
+    throw new ReportFileDeliveryError("PDF", pdfError, retryAvailable);
+  }
+  if (excelError) throw new ReportFileDeliveryError("Excel", excelError);
 }
 
 export async function sendQrReport(phone: string, text: string, report?: ReportExport) {
@@ -67,7 +95,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
   const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-  if (!isHelpCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+  if (!isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
     !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
   const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",
@@ -75,12 +103,33 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   if (logError || !logged || logged.status !== "received") return;
   let sendStarted = false;
   try {
+    if (isRetryPdfCommand(phrase)) {
+      const retry = await claimPdfRetry(found.phone);
+      if (!retry) {
+        await socket.sendMessage(found.jid, { text: "لا يوجد PDF فاشل محفوظ لهذا الرقم أو لم تعد لديك صلاحية التقرير." });
+        await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "sent" }).eq("id", logged.id);
+        return;
+      }
+      let generated = false;
+      try {
+        const file = await createPdfReportFile(retry.report); generated = true;
+        await sendQrFile(found.jid, file);
+        await finishPdfRetry(retry.id, true);
+        await db.from("whatsapp_report_logs").update({ status: "success", send_status: "sent", file_delivery: { pdf: { generate: "success", upload_send: "success" } } }).eq("id", logged.id);
+      } catch {
+        await finishPdfRetry(retry.id, false);
+        await db.from("whatsapp_report_logs").update({ status: "failed", send_status: "failed", file_delivery: { pdf: { generate: generated ? "success" : "failed", upload_send: generated ? "failed" : "pending" } }, error: "تعذرت إعادة PDF" }).eq("id", logged.id);
+        try { await socket.sendMessage(found.jid, { text: "تعذرت إعادة PDF. حاول لاحقًا؛ تحقق أولًا إن كان الملف قد وصلك." }); } catch { /* disconnected */ }
+      }
+      return;
+    }
     const result = await evaluateReportRequest(found.phone, phrase);
     let sendStatus = "not_sent";
     if (result.status === "success") {
       sendStarted = "document" in result;
+      await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey, branch_id: result.branch, source: result.source }).eq("id", logged.id);
       await sendQrReportToJid(socket, found.jid, result.text,
-        "document" in result ? result.document : undefined);
+        "document" in result ? result.document : undefined, { sender: found.phone, command: phrase, logId: logged.id });
       sendStatus = "sent";
     }
     await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey,

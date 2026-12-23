@@ -26,7 +26,7 @@ export async function GET() {
     db.from("whatsapp_report_settings").select("enabled,phone_number,provider,updated_at").eq("id", true).maybeSingle(),
     db.from("whatsapp_report_users").select("id,phone,name,employee_id,branch_id,enabled,allowed_commands").order("created_at", { ascending: false }),
     db.from("whatsapp_report_commands").select("id,phrase,report_key,branch_id,enabled,format").order("phrase"),
-    db.from("whatsapp_report_logs").select("sender,user_name,command_text,report_key,branch_id,source,status,send_status,error,requested_at")
+    db.from("whatsapp_report_logs").select("sender,user_name,command_text,report_key,branch_id,source,status,send_status,error,requested_at,file_delivery")
       .order("requested_at", { ascending: false }).limit(50),
   ]);
   const error = settings.error || users.error || commands.error || logs.error;

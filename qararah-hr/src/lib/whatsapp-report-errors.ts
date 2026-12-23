@@ -1,17 +1,20 @@
 export class ReportFileDeliveryError extends Error {
   readonly fileType: "Excel" | "PDF";
-  constructor(fileType: "Excel" | "PDF", cause: unknown) {
+  readonly retryAvailable: boolean;
+  constructor(fileType: "Excel" | "PDF", cause: unknown, retryAvailable = false) {
     super(`تعذر تجهيز أو إرسال ${fileType}: ${cause instanceof Error ? cause.message : "خطأ غير معروف"}`);
     this.name = "ReportFileDeliveryError";
     this.fileType = fileType;
+    this.retryAvailable = retryAvailable;
   }
 }
 
 export function publicReportError(error: unknown) {
   if (error instanceof ReportFileDeliveryError)
     return error.fileType === "Excel" ?
-      "وصل ملخص التقرير، لكن تعذر تجهيز أو إرسال Excel؛ لم نرسل PDF. حاول لاحقًا أو تواصل مع الإدارة." :
-      "وصل ملخص التقرير وExcel، لكن تعذر تجهيز أو إرسال PDF. تفاصيل جميع العملاء موجودة في Excel.";
+      "تعذر تجهيز أو إرسال Excel. تحقّق من وصول PDF أو تواصل مع الإدارة." :
+      error.retryAvailable ? "تعذر تجهيز أو إرسال PDF. أرسل «إعادة PDF» للمحاولة مجددًا، وتأكد أولًا أنه لم يصلك." :
+      "تعذر تجهيز أو إرسال PDF، ولم تُحفظ نسخة للإعادة. أعد طلب التقرير أو تواصل مع الإدارة.";
   const message = error instanceof Error ? error.message : "";
   if (message.startsWith("صيغة الحضور غير صحيحة.") || message === "اختر يومًا صحيحًا مضى أو اليوم من السنة الحالية.") return message;
   if (message.includes("اختر شهرًا صحيحًا") || message.includes("اختر سنة صحيحة") ||

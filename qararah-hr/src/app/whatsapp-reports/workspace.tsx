@@ -10,7 +10,7 @@ type Data = { settings: { enabled: boolean; phone_number: string | null; provide
   users: { id: string; phone: string; name: string; branch_id: string; enabled: boolean; allowed_commands: string[] }[];
   commands: { phrase: string; report_key: string; branch_id: string; format: string; enabled: boolean }[];
   logs: { sender: string; user_name: string | null; command_text: string; source: string | null;
-    status: string; send_status: string; error: string | null; requested_at: string }[] };
+    status: string; send_status: string; error: string | null; requested_at: string; file_delivery?: Record<string, { generate?: string; upload_send?: string }> }[] };
 const branches = [{ id: "sabaa", label: "السبعة" }, { id: "enbaak", label: "انباك" },
   { id: "gr", label: "الحامية GR" }, { id: "tameer", label: "التعمير" },
   { id: "ain_zara", label: "عين زارا" }, { id: "wadi_al_rabee", label: "وادي الربيع" },
@@ -354,6 +354,7 @@ export default function WhatsAppReportsWorkspace() {
         <div className={styles.logMeta}><span>{dateLabel(row.requested_at)}</span><span>{row.user_name || row.sender}</span>
           <span dir="ltr">{row.sender}</span><span>{row.source || "المصدر غير متاح"}</span>
           <span>{row.send_status === "sent" ? "أُرسل الرد" : row.send_status === "failed" ? "فشل الإرسال" : "لم يُرسل"}</span></div>
+        {row.file_delivery && Object.entries(row.file_delivery).map(([file, stages]) => <div className={styles.logMeta} key={file}><span>{file === "pdf" ? "PDF" : "Excel"}</span><span>التجهيز: {({ pending: "ينتظر", running: "جارٍ", success: "نجح", failed: "فشل" } as Record<string, string>)[stages.generate || ""] || "غير متاح"}</span><span>الرفع والإرسال: {({ pending: "ينتظر", running: "جارٍ", success: "قُبل الإرسال", failed: "فشل" } as Record<string, string>)[stages.upload_send || ""] || "غير متاح"}</span></div>)}
         {row.error && <p className={styles.warning}>{row.error}</p>}
       </article>) : <p className={styles.empty}>لا توجد رسائل مسجلة بعد.</p>}</div>
     </section>}
