@@ -153,7 +153,8 @@ function excelReport(report: ReportExport) {
     row.eachCell(cell => {
       cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
       cell.font = { name: "Arial", size: 10 };
-      if (typeof cell.value === "number") cell.numFmt = "#,##0.00;[Red](#,##0.00)";
+      if (typeof cell.value === "number") cell.numFmt = report.key === "customer_group_collections" ?
+        "#,##0;[Red](#,##0)" : "#,##0.00;[Red](#,##0.00)";
     });
     if (row.number % 2 === 0) row.eachCell(cell => {
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF6FAF9" } };

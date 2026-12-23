@@ -65,6 +65,16 @@ assert.equal(annualBook.getWorksheet("مديونية مجموعات العملا
 assert.equal(annualBook.getWorksheet("تفاصيل العملاء").rowCount, 51);
 assert.equal(annualBook.getWorksheet("التقرير").getColumn(1).values.filter(value =>
   /^مجموعة \d+$/.test(String(value))).length, 55);
+const collections = { ...report, key: "customer_group_collections", title: "تحصيل المجموعات",
+  columns: ["المجموعة", "العملة", "المبيعات"], rows: [["أ", "LYD", 88]], notes: ["الأرقام بدون كسور"] };
+const collectionsFiles = await createReportFiles(collections);
+assert.equal(collectionsFiles.pdf.bytes.subarray(0, 4).toString(), "%PDF");
+const collectionsBook = new ExcelJS.Workbook();
+await collectionsBook.xlsx.load(collectionsFiles.excel.bytes);
+const collectionsColumn = collectionsBook.getWorksheet("التقرير").getColumn(3);
+const amountRow = collectionsColumn.values.findIndex(value => value === 88);
+assert(amountRow > 0);
+assert.equal(collectionsColumn.worksheet.getCell(amountRow, 3).numFmt, "#,##0;[Red](#,##0)");
 writeFileSync(path.join(output, "annual-sample.pdf"), annualFiles.pdf.bytes);
 writeFileSync(path.join(output, "annual-sample.xlsx"), annualFiles.excel.bytes);
 writeFileSync(path.join(output, "sample.pdf"), files.pdf.bytes);

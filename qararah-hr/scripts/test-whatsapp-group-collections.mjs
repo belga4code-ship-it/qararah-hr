@@ -40,3 +40,12 @@ test("report includes every group and keeps missing receipts and credits distinc
   assert.match(result.text, /رصيد دائن منفصل/);
   assert.match(result.text, /USD/);
 });
+
+test("group collections amounts drop decimal digits without rounding while the source stays exact", () => {
+  const row = { group: "أ", currency: "LYD", totalInvoiced: 88.9, totalCashReceived: 22.75, closingDebt: 55.5, closingCredit: 1.7 };
+  const report = { branch: "السبعة", branchId: "sabaa", company: "c", year: 2026, asOf: "2026-12-23", fetchedAt: "2026-12-23T10:00:00Z", receiptsAvailable: true, receiptSource: "Payment Entry", warnings: [], rows: [row] };
+  const output = formatGroupCollections(report, "2026-12-01");
+  assert.deepEqual(output.document.rows[0], ["أ", "LYD", 88, 22, 55, 1]);
+  assert.equal(row.totalInvoiced, 88.9);
+  assert.match(output.text, /بدون كسور/);
+});
