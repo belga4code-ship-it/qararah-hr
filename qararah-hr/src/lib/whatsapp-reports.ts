@@ -5,6 +5,8 @@ import { tripoliDate } from "@/lib/qararah-exchange";
 import { fetchSalesReport } from "@/lib/erpnext-sales";
 import { combineCustomerGroupSalesAndDebts, customerGroupPdfHighlights } from "@/lib/customer-group-sales";
 import { fetchProfitReport } from "@/lib/qararah-profit-report";
+import { fetchCustomerGroupCollections } from "@/lib/erpnext-group-collections";
+import { formatGroupCollections } from "@/lib/whatsapp-group-collections";
 import { fetchDebts } from "@/lib/erpnext-debts";
 import { fetchPayables } from "@/lib/erpnext-payables";
 import { fetchStock } from "@/lib/erpnext-stock";
@@ -120,6 +122,17 @@ async function salesPeriod(branch: string, from: string, to: string) {
   const filters = { branch, from, to, group: "Item Group", measure: "Value" };
   const result = await withFallback(() => fetchSalesReport(filters), () => salesFromDrive(filters));
   return { ...result, total: salesTotal(result.data.rows) };
+}
+
+export async function buildCustomerGroupCollectionsReport(branch: string, year: number | null, month: number | null) {
+  assertErpAccess();
+  const today = tripoliDate();
+  const selectedYear = year ?? Number(today.slice(0, 4));
+  // No arguments means this month; a year alone means the whole year to date.
+  const selectedMonth = month ?? (year === null ? Number(today.slice(5, 7)) : null);
+  const period = customerGroupPeriod(today, selectedYear, selectedMonth);
+  const report = await fetchCustomerGroupCollections(branch, selectedYear, selectedMonth);
+  return formatGroupCollections(report, period.from);
 }
 
 export async function buildCustomerGroupSalesReport(branch: string, year: number | null,
@@ -549,6 +562,10 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
   if (!command && needsBranchSelection(user, commandText))
     return { status: "success" as const, userName: user.name, reportKey: "help", branch: null,
       source: null, text: "اذكر اسم الفرع مع الطلب. مثال: «1 السبعة» للمخزون أو «8 السبعة شهر 11» لمبيعات مجموعات العملاء. أرسل «مساعدة» لعرض كل الخيارات." };
+  if (!command && /^(?:10|١٠|۱۰)(?:[ -]|$)/.test(commandText) && (commands || []).some(item =>
+    item.report_key === "customer_group_collections" && canRunCommand(user, item)))
+    return { status: "success" as const, userName: user.name, reportKey: "help", branch: null, source: null,
+      text: "صيغة التقرير غير صحيحة. أمثلة: «10»، «10 شهر 11» أو «10 2026». للإدارة العامة أضف اسم الفرع: «10 السبعة»." };
   if (!command && /^[89](?:[ -]|$)/.test(commandText) && (commands || []).some(item =>
     item.report_key === (commandText.startsWith("8") ? "customer_group_sales" : "customer_group_profit") &&
     canRunCommand(user, item)))
@@ -570,6 +587,8 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
     command.report_key === "sales_month" ? await buildSalesMonthReport(command.branch_id) :
     command.report_key === "stagnant_stock" ? await buildStagnantStockReport(command.branch_id) :
     command.report_key === "branch_comparison" ? await buildBranchComparisonReport() :
+    command.report_key === "customer_group_collections" ? await buildCustomerGroupCollectionsReport(command.branch_id,
+      groupPeriod?.year ?? null, groupPeriod?.month ?? null) :
     command.report_key === "customer_group_sales" ? await buildCustomerGroupSalesReport(command.branch_id,
       groupPeriod?.year ?? null, groupPeriod?.month ?? null, groupPeriod?.months ?? null) :
     command.report_key === "customer_group_profit" ? await buildCustomerGroupProfitReport(command.branch_id,

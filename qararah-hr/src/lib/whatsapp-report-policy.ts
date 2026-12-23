@@ -51,6 +51,7 @@ export const reportTypes = [
   { number: "7", key: "branch_comparison", label: "مقارنة الفروع للإدارة العامة", phrase: "مقارنة الفروع" },
   { number: "8", key: "customer_group_sales", label: "تحليل المبيعات حسب مجموعة العميل", phrase: "تحليل مبيعات مجموعات العملاء" },
   { number: "9", key: "customer_group_profit", label: "تحليل الربحية حسب مجموعة العميل", phrase: "تحليل ربحية مجموعات العملاء" },
+  { number: "10", key: "customer_group_collections", label: "مبيعات وتحصيل ومديونية مجموعات العملاء", phrase: "تحصيل مجموعات العملاء" },
 ] as const;
 type ReportCommand = { phrase: string; branch_id: string; report_key: string; enabled: boolean };
 type ReportUser = { enabled: boolean; branch_id: string; allowed_commands: string[] };
@@ -63,8 +64,10 @@ export function canonicalReportPhrase(reportKey: string, branchId: string) {
 }
 
 export function parseCustomerGroupCommand(phrase: string) {
-  const normalized = normalizeCommand(phrase).replace(/^([89])-(\d{4})$/, "$1 $2");
-  const match = /^([89])(?:\s+(.+))?$/.exec(normalized);
+  const digits = "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹";
+  const normalized = normalizeCommand(phrase).replace(/[٠-٩۰-۹]/g, digit => String(digits.indexOf(digit) % 10))
+    .replace(/^(8|9|10)-(\d{4})$/, "$1 $2");
+  const match = /^(8|9|10)(?:\s+(.+))?$/.exec(normalized);
   if (!match) return null;
   const parts = match[2]?.split(" ") || [];
   const year = /^\d{4}$/.test(parts.at(-1) || "") ? Number(parts.pop()) : null;
@@ -72,6 +75,7 @@ export function parseCustomerGroupCommand(phrase: string) {
   let months: number[] | null = null;
   const manyIndex = parts.indexOf("شهور");
   if (manyIndex >= 0) {
+    if (match[1] === "10") return null;
     const tokens = parts.splice(manyIndex);
     const values = tokens.slice(1);
     if (values.length < 2 || values.length > 12 || values.some(value => !/^\d{1,2}$/.test(value))) return null;
@@ -119,8 +123,8 @@ export function numericReportCommand(user: ReportUser | null, phrase: string, co
     normalizeCommand(item.phrase) === normalizeCommand(canonicalReportPhrase(report.key, branch.id))) || null;
 }
 
-export const isNumericReportCommand = (phrase: string) => /^[0٠۰](?:\s|$)/.test(normalizeCommand(phrase)) || /^([1-9])(?:\s+.+)?$/.test(normalizeCommand(phrase)) ||
-  /^[89]-\d{4}$/.test(normalizeCommand(phrase));
+export const isNumericReportCommand = (phrase: string) => /^[0٠۰](?:\s|$)/.test(normalizeCommand(phrase)) || /^(?:[1-9]|10|١٠|۱۰)(?:\s+.+)?$/.test(normalizeCommand(phrase)) ||
+  /^(?:8|9|10)-\d{4}$/.test(normalizeCommand(phrase));
 export function reportAlias(phrase: string) {
   const match = /^(المخزون|مخزون|المديونية|مديونية|التقرير|تقرير)(?:\s+(.+))?$/.exec(normalizeCommand(phrase));
   if (!match) return null;
@@ -173,6 +177,8 @@ export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
       `لشهر: 8 السبعة ${month}. للسنة: 8 السبعة ${year}.${Number(month) > 1 ? ` للمقارنة: 8 السبعة شهور 1 ${month}.` : ""} (حسب صلاحياتك).` :
       `لشهر: 8 ${month} أو 9 شهر ${month}. للسنة: 8 ${year} أو 9-${year}.${compare} (حسب صلاحياتك).`);
   }
+  if (commands.some(command => command.report_key === "customer_group_collections" && canRunCommand(user, command)))
+    lines.push(user.branch_id === "holding" ? `للتحصيل: 10 السبعة للشهر الحالي، 10 السبعة شهر ${month} أو 10 السبعة ${year}.` : `للتحصيل: 10 للشهر الحالي، 10 شهر ${month} أو 10 ${year}.`);
   return lines.length ? `الأوامر المتاحة لك:\n${lines.join("\n")}\n\nأرسل الرقم أو الأمر كما هو. في اتصال QR، لإعادة ملف فشل إرساله: إعادة PDF.` :
     "لا توجد تقارير مفعّلة لهذا الرقم حاليًا.";
 }

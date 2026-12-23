@@ -1,6 +1,7 @@
 import "server-only";
 import { branchConnections } from "./erpnext-sales";
 import { tripoliDate } from "./qararah-exchange";
+import { customerGroupPeriod } from "./whatsapp-report-metrics";
 import { analyzeCustomerGroupCollections, type CollectionLedgerRow, type CollectionMonthInput,
   type CollectionReceipt } from "./customer-group-collections";
 
@@ -9,7 +10,7 @@ export type CustomerGroupCollectionsReport = ReturnType<typeof analyzeCustomerGr
   fetchedAt: string; receiptsAvailable: boolean; receiptSource: string;
 };
 
-export async function fetchCustomerGroupCollections(branch: string, year: number): Promise<CustomerGroupCollectionsReport> {
+export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null): Promise<CustomerGroupCollectionsReport> {
   const current = tripoliDate();
   const currentYear = Number(current.slice(0, 4));
   if (!Number.isInteger(year) || year < 2020 || year > currentYear) throw new Error("اختر سنة صحيحة حتى السنة الحالية.");
@@ -20,11 +21,13 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
   if (base.protocol !== "https:" || base.username || base.password) throw new Error("عنوان ERPNext غير صالح.");
   const authorization = `token ${config.key}:${config.secret}`;
   const company = config.company;
-  const asOf = year === currentYear ? current : `${year}-12-31`;
+  const period = customerGroupPeriod(current, year, selectedMonth);
+  const asOf = period.to;
   const months: { month: string; from: string; to: string }[] = [];
   for (let index = 0; index < 12; index++) {
     const month = `${year}-${String(index + 1).padStart(2, "0")}`;
     if (month > asOf.slice(0, 7)) break;
+    if (month < period.from.slice(0, 7)) continue;
     const last = new Date(Date.UTC(year, index + 1, 0)).toISOString().slice(0, 10);
     months.push({ month, from: `${month}-01`, to: last < asOf ? last : asOf });
   }
@@ -69,7 +72,7 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
       url.searchParams.set("fields", JSON.stringify(["name", "party", "posting_date", "paid_amount",
         "paid_from_account_currency", "docstatus"]));
       url.searchParams.set("filters", JSON.stringify([["company", "=", company],
-        ["posting_date", ">=", `${year}-01-01`], ["posting_date", "<=", asOf],
+        ["posting_date", ">=", period.from], ["posting_date", "<=", asOf],
         ["payment_type", "=", "Receive"], ["party_type", "=", "Customer"], ["docstatus", "=", 1]]));
       url.searchParams.set("limit_page_length", "500");
       url.searchParams.set("limit_start", String(offset));
