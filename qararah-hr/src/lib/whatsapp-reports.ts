@@ -1,3 +1,5 @@
+import { isCatalogChoice, isCatalogRequest, parseCatalogRequest } from "@/lib/whatsapp-catalog-policy";
+import { beginBranchDialogue, readBranchDialogue, claimBranchDialogue, finishBranchDialogue } from "@/lib/whatsapp-branch-dialogue-store";
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -574,6 +576,29 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
     .eq("phone", phone || "invalid").maybeSingle();
   if (userError) throw userError;
   if (!user?.enabled) return { status: "denied" as const, userName: null, reportKey: null, branch: null, source: null, text: "" };
+  if (isCatalogRequest(commandText)) {
+    let catalogPhrase = commandText;
+    if (isCatalogChoice(commandText)) {
+      const session = options.saveInteraction ? await readBranchDialogue(phone) : null;
+      if (!session || session.report_key !== "catalog" || session.state !== "pending")
+        return { status: "ignored" as const, userName: user.name, reportKey: null, branch: null, source: null, text: "" };
+      if (!await claimBranchDialogue(session)) return { status: "ignored" as const, userName: user.name, reportKey: null, branch: null, source: null, text: "" };
+      catalogPhrase = session.request_text + " " + commandText;
+      await finishBranchDialogue(session, null);
+    }
+    const catalog = parseCatalogRequest(catalogPhrase, user.branch_id);
+    if (catalog.kind === "denied") return { status: "denied" as const, userName: user.name, reportKey: "catalog", branch: null, source: null, text: "" };
+    if (catalog.kind === "ask_sabaa") {
+      if (user.branch_id !== "sabaa" && user.branch_id !== "holding") return { status: "denied" as const, userName: user.name, reportKey: "catalog", branch: null, source: null, text: "" };
+      if (options.saveInteraction) await beginBranchDialogue(phone, "catalog", commandText);
+      return { status: "success" as const, userName: user.name, reportKey: "catalog", branch: null, source: null,
+        text: "حدد كتالوج السبعة المطلوب: أرسل «السيمافرو» أو «VIP»." };
+    }
+    if (catalog.kind === "unknown") return { status: "success" as const, userName: user.name, reportKey: "catalog", branch: null, source: null,
+      text: "اذكر الفرع مع كلمة كتالوج، مثل «كتالوج انباك» أو «كتالوج السبعة»." };
+    return { status: "success" as const, userName: user.name, reportKey: "catalog", branch: catalog.branch.access,
+      source: "Google Drive", text: "كتالوج " + catalog.branch.label + ":", catalog };
+  }
   const { data: commands, error: commandError } = await db.from("whatsapp_report_commands")
     .select("phrase,report_key,branch_id,enabled").eq("enabled", true);
   if (commandError) throw commandError;

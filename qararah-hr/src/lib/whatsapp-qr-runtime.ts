@@ -1,3 +1,5 @@
+import { isCatalogRequest } from "@/lib/whatsapp-catalog-policy";
+import { readBotCatalog } from "@/lib/whatsapp-catalog-drive";
 import "server-only";
 import QRCode from "qrcode";
 import pino from "pino";
@@ -98,7 +100,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
   const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-  if (!branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+  if (!isCatalogRequest(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
     !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
   const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",
@@ -135,6 +137,16 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey, branch_id: result.branch, source: result.source }).eq("id", logged.id);
       await sendQrReportToJid(socket, found.jid, result.text,
         "document" in result ? result.document : undefined, { sender: found.phone, command: authorizedCommandPhrase, logId: logged.id });
+      if ("catalog" in result && result.catalog) {
+        sendStarted = true;
+        try { for (const color of result.catalog.colors) await sendQrFile(found.jid, await readBotCatalog(result.catalog.branch.id, color)); }
+        catch (error) {
+          await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: "catalog", branch_id: result.branch, source: result.source,
+            status: "failed", send_status: "failed", error: error instanceof Error ? error.message.slice(0, 300) : "تعذر إرسال الكتالوج" }).eq("id", logged.id);
+          try { await socket.sendMessage(found.jid, { text: "تعذر إكمال إرسال الكتالوج. تحقق من الملفات التي وصلتك وحاول لاحقًا أو تواصل مع الإدارة." }); } catch { }
+          return;
+        }
+      }
       sendStatus = "sent";
     }
     await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey,
