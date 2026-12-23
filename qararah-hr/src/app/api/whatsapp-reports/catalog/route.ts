@@ -4,7 +4,14 @@ export const maxDuration = 300;
 export async function POST(request: Request) {
   if (!await canViewQararahReports()) return Response.json({error: "غير مصرح."}, {status: 403});
   const origin = request.headers.get("origin");
-  if (!origin || origin !== new URL(request.url).origin) return Response.json({error: "مصدر الطلب غير صالح."}, {status: 403});
+  let sameOrigin = false;
+  try {
+    const supplied = new URL(origin || "");
+    const forwardedHost = request.headers.get("x-forwarded-host") || request.headers.get("host");
+    sameOrigin = Boolean(forwardedHost && supplied.host === forwardedHost && (supplied.protocol === "https:" ||
+      (supplied.protocol === "http:" && ["localhost", "127.0.0.1"].includes(supplied.hostname))));
+  } catch { /* Invalid or missing Origin. */ }
+  if (!sameOrigin) return Response.json({error: "مصدر الطلب غير صالح."}, {status: 403});
   try {
     if (Number(request.headers.get("content-length")) > 21 * 1024 * 1024) throw new Error("حجم الملف كبير.");
     const data = await request.formData(), file = data.get("file");
