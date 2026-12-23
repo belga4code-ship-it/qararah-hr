@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { canRunCommand, helpMenu, isNumericReportCommand, needsBranchSelection, parseCustomerGroupCommand, resolveReportCommand } from "../src/lib/whatsapp-report-policy.ts";
-import { formatGroupCollections } from "../src/lib/whatsapp-group-collections.ts";
+import { formatGroupCollections, sortCollectionsBySales } from "../src/lib/whatsapp-group-collections.ts";
 import { customerGroupPeriod } from "../src/lib/whatsapp-report-metrics.ts";
 
 const commands = [
@@ -45,7 +45,26 @@ test("group collections amounts drop decimal digits without rounding while the s
   const row = { group: "أ", currency: "LYD", totalInvoiced: 88.9, totalCashReceived: 22.75, closingDebt: 55.5, closingCredit: 1.7 };
   const report = { branch: "السبعة", branchId: "sabaa", company: "c", year: 2026, asOf: "2026-12-23", fetchedAt: "2026-12-23T10:00:00Z", receiptsAvailable: true, receiptSource: "Payment Entry", warnings: [], rows: [row] };
   const output = formatGroupCollections(report, "2026-12-01");
-  assert.deepEqual(output.document.rows[0], ["أ", "LYD", 88, 22, 55, 1]);
+  assert.deepEqual(output.document.rows[0], ["أ", "LYD", 88.9, 22.75, 55.5, 1.7]);
   assert.equal(row.totalInvoiced, 88.9);
   assert.match(output.text, /بدون كسور/);
+});
+
+test("collection groups rank by actual sales within currency, without mutating the source", () => {
+  const source = [{ group: "low", currency: "LYD", totalInvoiced: 88.1 },
+    { group: "usd", currency: "USD", totalInvoiced: 999 },
+    { group: "high", currency: "LYD", totalInvoiced: 88.9 },
+    { group: "middle", currency: "LYD", totalInvoiced: 88.5 }];
+  const sorted = sortCollectionsBySales(source);
+  assert.deepEqual(sorted.filter(row => row.currency === "LYD").map(row => row.group), ["high", "middle", "low"]);
+  assert.equal(source[0].group, "low");
+});
+
+test("text and document share descending sales order within each currency", () => {
+  const row = (group, value) => ({ group, currency: "LYD", totalInvoiced: value, totalCashReceived: 10, closingDebt: 20, closingCredit: 0 });
+  const report = { branch: "السبعة", branchId: "sabaa", company: "c", year: 2026, asOf: "2026-12-23", fetchedAt: "2026-12-23T10:00:00Z", receiptsAvailable: true, receiptSource: "Payment Entry", warnings: [], rows: [row("أقل", 10.1), row("أعلى", 20.9)] };
+  const output = formatGroupCollections(report, "2026-12-01");
+  assert.deepEqual(output.document.rows.map(row => row[0]), ["أعلى", "أقل"]);
+  assert.ok(output.text.indexOf("• أعلى") < output.text.indexOf("• أقل"));
+  assert.doesNotMatch(output.text, /20\.9|10\.1/);
 });

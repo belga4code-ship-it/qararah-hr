@@ -4,7 +4,7 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import { Document, Font, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import type { ReportCell, ReportExport } from "./whatsapp-report-export";
-import { reportFileBase } from "./whatsapp-report-export";
+import { reportFileBase, formatWhatsAppNumber, wholeReportNumber, formatAuditDifference } from "./whatsapp-report-export";
 
 const fontDirectory = path.join(process.cwd(), "public", "fonts");
 Font.register({ family: "Amiri", fonts: [
@@ -13,7 +13,7 @@ Font.register({ family: "Amiri", fonts: [
 ] });
 Font.registerHyphenationCallback(word => [word]);
 const logo = { data: readFileSync(path.join(process.cwd(), "public", "qararah-mark.jpeg")), format: "jpg" as const };
-const number = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 });
+const number = { format: formatWhatsAppNumber };
 const display = (cell: ReportCell) => typeof cell === "number" ? number.format(cell) : cell ?? "—";
 const arabicDates = (value: string) => value.replace(/\d{4}-\d{2}-\d{2}/g, date =>
   new Intl.DateTimeFormat("ar-LY", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "UTC" })
@@ -75,6 +75,7 @@ function PdfReport({ report }: { report: ReportExport }) {
       {!visibleRows.length && <Text style={styles.note}>لا توجد صفوف تفصيلية لهذا التقرير.</Text>}
       {report.rows.length > visibleRows.length && <Text style={styles.note}>
         يُعرض أول {visibleRows.length} صف في PDF؛ جميع الصفوف ({report.rows.length}) داخل ملف Excel المرفق.</Text>}
+      <Text style={styles.note}>الأرقام معروضة بدون كسور بحذف الجزء العشري؛ المراجعة الدقيقة من القيم الأصلية في النظام.</Text>
       {report.notes?.map((note, index) => <Text key={index} style={styles.note}>{note}</Text>)}
       {report.audit && <View style={{ marginTop: 14 }}>
         <Text style={styles.section}>كشف مراجعة الأرقام</Text>
@@ -82,7 +83,8 @@ function PdfReport({ report }: { report: ReportExport }) {
         <Text style={styles.metadata}>طريقة الحساب: {report.audit.method}</Text>
         {report.audit.checks.map((check, index) => <Text key={index} style={styles.note}>
           {check.period} · المصدر: {check.sourceTotal === null ? "غير قابل للجمع" : number.format(check.sourceTotal)} ·
-          مجموع التفاصيل: {number.format(check.calculatedTotal)} · الفرق: {check.difference === null ? "غير قابل للمقارنة" : number.format(check.difference)} · {check.currency}
+          مجموع التفاصيل: {number.format(check.calculatedTotal)} · الفرق: {check.difference === null ? "غير قابل للمقارنة" : typeof formatAuditDifference(check.difference) === "string" ?
+            String(formatAuditDifference(check.difference)) : number.format(check.difference)} · {check.currency}
         </Text>)}
         {report.audit.notes.map((note, index) => <Text key={index} style={styles.note}>{note}</Text>)}
       </View>}
@@ -149,12 +151,11 @@ function excelReport(report: ReportExport) {
     cell.alignment = { horizontal: "right", vertical: "middle" };
   });
   for (const values of report.rows) {
-    const row = sheet.addRow(values.map(value => value ?? ""));
+    const row = sheet.addRow(values.map(value => typeof value === "number" ? wholeReportNumber(value) : value ?? ""));
     row.eachCell(cell => {
       cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
       cell.font = { name: "Arial", size: 10 };
-      if (typeof cell.value === "number") cell.numFmt = report.key === "customer_group_collections" ?
-        "#,##0;[Red](#,##0)" : "#,##0.00;[Red](#,##0.00)";
+      if (typeof cell.value === "number") cell.numFmt = "#,##0;[Red](#,##0)";
     });
     if (row.number % 2 === 0) row.eachCell(cell => {
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF6FAF9" } };
@@ -165,7 +166,7 @@ function excelReport(report: ReportExport) {
   sheet.views = [{ state: "frozen", ySplit: header.number, rightToLeft: true }];
   report.columns.forEach((column, index) => { sheet.getColumn(index + 1).width =
     Math.max(17, Math.min(42, column.length + (index === 0 ? 14 : 8))); });
-  for (const note of report.notes || []) {
+  for (const note of ["الأرقام بدون كسور بحذف الجزء العشري؛ المراجعة الدقيقة من القيم الأصلية في النظام.", ...(report.notes || [])]) {
     const row = sheet.addRow([note]);
     sheet.mergeCells(row.number, 1, row.number, width);
     row.getCell(1).font = { name: "Arial", italic: true, color: { argb: "FF8C4E16" } };
@@ -177,9 +178,9 @@ function excelReport(report: ReportExport) {
     extraHeader.eachCell(cell => { cell.font = { name: "Arial", bold: true, color: { argb: "FF164B49" } };
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDDEFEA" } }; });
     for (const values of section.rows) {
-      const row = extra.addRow(values.map(value => value ?? ""));
+      const row = extra.addRow(values.map(value => typeof value === "number" ? wholeReportNumber(value) : value ?? ""));
       row.eachCell(cell => { cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
-        if (typeof cell.value === "number") cell.numFmt = "#,##0.00;[Red](#,##0.00)"; });
+        if (typeof cell.value === "number") cell.numFmt = "#,##0;[Red](#,##0)"; });
     }
     extra.columns.forEach((column, index) => { column.width = index < 3 ? 28 : 18; });
     if (section.rows.length) extra.autoFilter = { from: { row: 1, column: 1 },
@@ -194,9 +195,9 @@ function excelReport(report: ReportExport) {
     auditHeader.eachCell(cell => { cell.font = { bold: true, color: { argb: "FF164B49" } };
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDDEFEA" } }; });
     for (const check of report.audit.checks) {
-      const row = audit.addRow([check.period, check.sourceTotal, check.calculatedTotal,
-        check.difference, check.currency]);
-      for (const index of [2, 3, 4]) row.getCell(index).numFmt = "#,##0.00;[Red](#,##0.00)";
+      const row = audit.addRow([check.period, check.sourceTotal === null ? null : wholeReportNumber(check.sourceTotal),
+        wholeReportNumber(check.calculatedTotal), check.difference === null ? null : formatAuditDifference(check.difference), check.currency]);
+      for (const index of [2, 3, 4]) row.getCell(index).numFmt = "#,##0;[Red](#,##0)";
     }
     audit.addRow([]);
     for (const note of report.audit.notes) audit.addRow([note]);

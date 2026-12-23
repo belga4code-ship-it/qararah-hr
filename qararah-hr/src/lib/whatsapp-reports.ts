@@ -14,10 +14,10 @@ import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
 import { reportBranches, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceCommand, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
-import { customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
+import { sortStockRows, customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
-import type { ReportExport, ReportCell } from "@/lib/whatsapp-report-export";
+import { formatWhatsAppNumber, type ReportExport, type ReportCell } from "@/lib/whatsapp-report-export";
 import { ReportFileDeliveryError } from "@/lib/whatsapp-report-errors";
 import { buildTodayAttendanceReport } from "@/lib/whatsapp-attendance";
 
@@ -41,7 +41,7 @@ function assertErpAccess() {
       process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT !== "true")
     throw new Error("إذن استخدام اتصال ERP للتجربة غير مفعّل.");
 }
-const money = (value: number) => new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 2 }).format(value);
+const money = formatWhatsAppNumber;
 const monthNames = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس",
   "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const monthName = (month: number) => monthNames[month - 1];
@@ -82,11 +82,13 @@ async function customerGroupSalesDetails(branch: string, from: string, to: strin
       debt?.credits ?? 0, debt?.currency || "—",
     ]));
   }
-  const customerRows: ReportCell[][] = combined.customers.map(customer => [
+  const bySales = (a: typeof combined.customers[number], b: typeof combined.customers[number]) =>
+    b.sales - a.sales || a.name.localeCompare(b.name, "ar");
+  const customerRows: ReportCell[][] = [...combined.customers].sort(bySales).map(customer => [
     customer.group, customer.name, customer.code, customer.sales, customer.balance,
     customer.overdue, customer.credits, customer.currency,
   ]);
-  const pdfCustomerRows: ReportCell[][] = customerGroupPdfHighlights(combined).map(customer => [
+  const pdfCustomerRows: ReportCell[][] = customerGroupPdfHighlights(combined).sort(bySales).map(customer => [
     customer.group, customer.name, customer.code, customer.sales, customer.balance,
     customer.overdue, customer.credits, customer.currency,
   ]);
@@ -442,12 +444,12 @@ export async function buildStockReport(branch: string) {
   if (valued.length === rows.length && rows.length) lines.push(`قيمة الأرصدة الموجبة: ${money(valued.reduce((sum, row) => sum + stockValue(row)!, 0))} بعملة الشركة`);
   if (!rows.length) lines.push("لا توجد أرصدة مخزون موجبة ظاهرة.");
   else {
-    const top = [...rows].sort((a, b) => (stockValue(b) || 0) - (stockValue(a) || 0)).slice(0, 10);
-    lines.push(valued.length === rows.length ? "أعلى 10 أرصدة بالقيمة:" : "أول 10 أرصدة ظاهرة:");
+    const top = sortStockRows(rows, valued.length === rows.length).slice(0, 10);
+    lines.push(valued.length === rows.length ? "أعلى 10 أرصدة بالقيمة:" : "الأرصدة حسب الوحدة والكمية، من الأكبر للأصغر:");
     for (const row of top) lines.push(`• ${String(row.item_name || row.item_code)}: ${money(Number(row.bal_qty ?? row.actual_qty))} ${String(row.stock_uom || "")}${valued.length === rows.length ? ` · ${money(stockValue(row)!)}` : ""}`);
   }
   lines.push(`المصدر: ${stock.source} · آخر تحديث: ${stock.savedAt}`);
-  const sorted = [...rows].sort((a, b) => (stockValue(b) || 0) - (stockValue(a) || 0));
+  const sorted = sortStockRows(rows, valued.length === rows.length);
   const document: ReportExport = { key: "stock", branchId: branch, title: "رصيد المخزون",
     branch: stock.data.branch, period: `حتى ${to}`, source: stock.source, updatedAt: stock.savedAt,
     summary: [`أصناف برصيد موجب: ${items.size}`, `المخازن: ${warehouses.size}`,
@@ -595,7 +597,9 @@ export async function evaluateReportRequest(sender: string, phrase: string) {
       groupPeriod?.year ?? null, groupPeriod?.month ?? null, groupPeriod?.months ?? null) : null;
   if (!result) throw new Error("نوع التقرير غير مدعوم.");
   return { status: "success" as const, userName: user.name, reportKey: command.report_key,
-    branch: command.branch_id, source: result.source, text: result.text, document: result.document };
+    branch: command.branch_id, source: result.source,
+    text: result.text + (result.document && command.report_key !== "customer_group_collections" ? "\nالأرقام معروضة بدون كسور بحذف الجزء العشري؛ القيم الأصلية محفوظة في النظام." : ""),
+    document: result.document };
 }
 
 export async function sendWhatsAppText(to: string, body: string) {

@@ -185,6 +185,13 @@ export function stockValue(row: { bal_val?: string | number | null; stock_value?
   return Number.isFinite(amount) ? amount : null;
 }
 
+export function sortStockRows<T extends { bal_val?: string | number | null; stock_value?: string | number | null;
+  bal_qty?: string | number | null; actual_qty?: string | number | null; stock_uom?: string | null }>(rows: T[], hasAllValues: boolean) {
+  return [...rows].sort((a, b) => hasAllValues ? (stockValue(b) ?? 0) - (stockValue(a) ?? 0) :
+    String(a.stock_uom || "").localeCompare(String(b.stock_uom || ""), "ar") ||
+      Number(b.bal_qty ?? b.actual_qty ?? 0) - Number(a.bal_qty ?? a.actual_qty ?? 0));
+}
+
 export type DormantItem = { code: string; name: string; unit: string; qty: number; netSold: number | null;
   availableSince: string | null; lastSale: string | null; issues: string[] };
 

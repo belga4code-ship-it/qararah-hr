@@ -5,7 +5,7 @@ import { allowedReportCommands, canRunCommand, helpMenu, isHelpCommand, isNumeri
   topDebtorsByCurrency } from "../src/lib/whatsapp-report-policy.ts";
 import { customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
-  salesTotal, shiftMonthClamped, stockValue } from "../src/lib/whatsapp-report-metrics.ts";
+  salesTotal, shiftMonthClamped, stockValue, sortStockRows } from "../src/lib/whatsapp-report-metrics.ts";
 import { publicReportError, ReportFileDeliveryError } from "../src/lib/whatsapp-report-errors.ts";
 
 const command = { phrase: "تقرير مدير فرع السبعة", branch_id: "sabaa", enabled: true };
@@ -232,4 +232,11 @@ test("help lists only permitted reports and prefers the shorter alias", () => {
   assert.equal(isHelpCommand(" مُسَاعَدَة "), true);
   assert.deepEqual(allowedReportCommands(user, commands), ["تقرير السبعة"]);
   assert.deepEqual(allowedReportCommands(null, commands), []);
+});
+
+test("stock ranks by value or separately by unit and quantity when values are incomplete", () => {
+  const rows = [{ stock_uom: "A", bal_qty: 2.9, bal_val: 50 }, { stock_uom: "A", bal_qty: 9.5, bal_val: 10 },
+    { stock_uom: "B", bal_qty: 99, bal_val: 3 }];
+  assert.deepEqual(sortStockRows(rows, true).map(row => row.bal_val), [50, 10, 3]);
+  assert.deepEqual(sortStockRows(rows, false).filter(row => row.stock_uom === "A").map(row => row.bal_qty), [9.5, 2.9]);
 });

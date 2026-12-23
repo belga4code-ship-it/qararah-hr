@@ -29,3 +29,13 @@ export function reportFileBase(report: ReportExport) {
   const date = /^\d{4}-\d{2}-\d{2}/.exec(report.updatedAt)?.[0] || "report";
   return `qararah-${key}-${branch}-${date}`;
 }
+
+export const wholeReportNumber = (value: number) => {
+  const result = Math.trunc(value);
+  return Object.is(result, -0) ? 0 : result;
+};
+export const formatWhatsAppNumber = (value: number) =>
+  new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 0 }).format(wholeReportNumber(value));
+
+export const formatAuditDifference = (value: number) =>
+  value !== 0 && wholeReportNumber(value) === 0 ? "فرق أقل من 1" : wholeReportNumber(value);

@@ -17,14 +17,18 @@ const compile = (input, name) => {
   writeFileSync(file, result.outputText);
   return file;
 };
-compile("whatsapp-report-export.ts", "export.mjs");
+const exportModule = compile("whatsapp-report-export.ts", "export.mjs");
+const { wholeReportNumber } = await import(pathToFileURL(exportModule).href);
+assert.equal(wholeReportNumber(88.9), 88);
+assert.equal(wholeReportNumber(-88.9), -88);
+assert.equal(wholeReportNumber(-0.5), 0);
 const generator = compile("whatsapp-report-files.tsx", "generator.mjs");
 const { createReportFiles } = await import(pathToFileURL(generator).href);
 const report = { key: "stagnant_stock", branchId: "sabaa", title: "الأصناف الراكدة",
   branch: "السبعة", period: "2026-06-20 — 2026-12-20", source: "ERPNext",
   updatedAt: "2026-12-20T10:00:00Z", summary: ["عدد الأصناف: 2"],
   columns: ["الصنف", "الرمز", "الكمية", "الوحدة"],
-  rows: [["رخام أبيض", "MARBLE-1", 42, "قطعة"], ["سيراميك", "TILE-2", 11, "متر مربع"]],
+  rows: [["رخام أبيض", "MARBLE-1", 42.9, "قطعة"], ["سيراميك", "TILE-2", 11, "متر مربع"]],
   notes: ["بيانات تجريبية لاختبار تنسيق الملف فقط."] };
 const files = await createReportFiles(report);
 assert.equal(files.pdf.bytes.subarray(0, 4).toString(), "%PDF");
@@ -36,6 +40,7 @@ assert(sheet);
 assert(sheet.getCell("A1").value === "الأصناف الراكدة");
 assert([...sheet.getColumn(1).values].includes("رخام أبيض"));
 assert([...sheet.getColumn(3).values].includes(42));
+assert(![...sheet.getColumn(3).values].includes(42.9));
 const annual = { key: "customer_group_sales", branchId: "enbaak",
   title: "تحليل المبيعات حسب مجموعة العميل", branch: "انباك", period: "2026-01-01 — 2026-12-20",
   source: "ERPNext", updatedAt: "2026-12-20T10:00:00Z", summary: ["إجمالي المبيعات: 7,800"],
@@ -45,7 +50,7 @@ const annual = { key: "customer_group_sales", branchId: "enbaak",
   sections: [
     { title: "مديونية مجموعات العملاء", columns: ["مجموعة العميل", "المبيعات بعملة الشركة",
       "المديونية", "منها متأخر", "أرصدة دائنة", "عملة الذمم"],
-      rows: [["مجموعة 1", 120, 30, null, 5, "LYD"]] },
+      rows: [["مجموعة 1", 120.9, 30, null, 5, "LYD"]] },
     { title: "تفاصيل العملاء", columns: ["مجموعة العميل", "العميل", "رمز العميل",
       "المبيعات بعملة الشركة", "المديونية", "منها متأخر", "أرصدة دائنة", "عملة الذمم"],
       rows: Array.from({ length: 50 }, (_, index) => ["مجموعة 1", `عميل ${index + 1}`,
@@ -54,14 +59,17 @@ const annual = { key: "customer_group_sales", branchId: "enbaak",
       pdfNote: "باقي العملاء في Excel." },
   ],
   audit: { sourceReport: "ERPNext · Sales Analytics", method: "مجموع الشهور المباشرة لكل مجموعة",
-    checks: [{ period: "2026-01", sourceTotal: 550, calculatedTotal: 550, difference: 0, currency: "LYD" }],
+    checks: [{ period: "2026-01", sourceTotal: 550.9, calculatedTotal: 550.7, difference: -0.2, currency: "LYD" }],
     notes: ["المطابقة مع المصدر تحتاج مراجعة محاسبية."] } };
 const annualFiles = await createReportFiles(annual);
 assert.equal(annualFiles.pdf.bytes.subarray(0, 4).toString(), "%PDF");
 const annualBook = new ExcelJS.Workbook();
 await annualBook.xlsx.load(annualFiles.excel.bytes);
 assert(annualBook.getWorksheet("مراجعة الأرقام"));
+assert.equal(annualBook.getWorksheet("مراجعة الأرقام").getCell("B5").value, 550);
+assert.equal(annualBook.getWorksheet("مراجعة الأرقام").getCell("D5").value, "فرق أقل من 1");
 assert.equal(annualBook.getWorksheet("مديونية مجموعات العملاء").getCell("D2").value, "");
+assert.equal(annualBook.getWorksheet("مديونية مجموعات العملاء").getCell("B2").value, 120);
 assert.equal(annualBook.getWorksheet("تفاصيل العملاء").rowCount, 51);
 assert.equal(annualBook.getWorksheet("التقرير").getColumn(1).values.filter(value =>
   /^مجموعة \d+$/.test(String(value))).length, 55);
