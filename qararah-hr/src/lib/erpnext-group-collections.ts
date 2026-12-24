@@ -11,7 +11,7 @@ export type CustomerGroupCollectionsReport = ReturnType<typeof analyzeCustomerGr
   fetchedAt: string; receiptsAvailable: boolean; receiptSource: string; customerDetails?: CustomerCollectionDetail[];
 };
 
-export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; includeCustomers?: boolean } = {}): Promise<CustomerGroupCollectionsReport> {
+export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; from?: string; includeCustomers?: boolean } = {}): Promise<CustomerGroupCollectionsReport> {
   const current = tripoliDate();
   const currentYear = Number(current.slice(0, 4));
   if (!Number.isInteger(year) || year < 2020 || year > currentYear) throw new Error("اختر سنة صحيحة حتى السنة الحالية.");
@@ -23,17 +23,19 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
   const authorization = `token ${config.key}:${config.secret}`;
   const company = config.company;
   const period = customerGroupPeriod(current, year, selectedMonth);
+  const from = options.from || period.from;
   const asOf = options.asOf || period.to;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf) || Number.isNaN(Date.parse(asOf)) ||
-      new Date(`${asOf}T00:00:00Z`).toISOString().slice(0, 10) !== asOf || asOf < period.from || asOf > period.to)
+  const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
+    new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
+  if (!validDate(from) || !validDate(asOf) || asOf < from || asOf > current ||
+      (!options.from && (asOf < period.from || asOf > period.to)) ||
+      (options.from && (Number(from.slice(0, 4)) !== year || Date.parse(asOf) - Date.parse(from) > 366 * 86400000)))
     throw new Error("تاريخ نهاية المقارنة غير صالح.");
   const months: { month: string; from: string; to: string }[] = [];
-  for (let index = 0; index < 12; index++) {
-    const month = `${year}-${String(index + 1).padStart(2, "0")}`;
-    if (month > asOf.slice(0, 7)) break;
-    if (month < period.from.slice(0, 7)) continue;
-    const last = new Date(Date.UTC(year, index + 1, 0)).toISOString().slice(0, 10);
-    months.push({ month, from: `${month}-01`, to: last < asOf ? last : asOf });
+  for (let cursor = new Date(`${from.slice(0, 7)}-01T00:00:00Z`); cursor.toISOString().slice(0, 7) <= asOf.slice(0, 7); cursor.setUTCMonth(cursor.getUTCMonth() + 1)) {
+    const month = cursor.toISOString().slice(0, 7);
+    const last = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+    months.push({ month, from: `${month}-01` < from ? from : `${month}-01`, to: last < asOf ? last : asOf });
   }
   async function request(url: URL) {
     const response = await fetch(url, { headers: { Authorization: authorization }, cache: "no-store",
@@ -76,7 +78,7 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
       url.searchParams.set("fields", JSON.stringify(["name", "party", "posting_date", "paid_amount",
         "paid_from_account_currency", "docstatus"]));
       url.searchParams.set("filters", JSON.stringify([["company", "=", company],
-        ["posting_date", ">=", period.from], ["posting_date", "<=", asOf],
+        ["posting_date", ">=", from], ["posting_date", "<=", asOf],
         ["payment_type", "=", "Receive"], ["party_type", "=", "Customer"], ["docstatus", "=", 1]]));
       url.searchParams.set("limit_page_length", "500");
       url.searchParams.set("limit_start", String(offset));

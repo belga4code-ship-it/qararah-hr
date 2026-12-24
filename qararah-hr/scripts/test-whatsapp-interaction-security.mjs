@@ -21,6 +21,7 @@ test("interaction rechecks sender, current command permission and branch before 
   const data = { branch: "السبعة", branchId: "sabaa", asOf: "2026-12-12", fetchedAt: "2026-12-12T12:00:00Z", receiptsAvailable: true, rows: [{ group: "أ", currency: "LYD", totalInvoiced: 20, totalCashReceived: 5, closingDebt: 10, closingCredit: 0 }], customerDetails: [{ group: "أ", currency: "LYD", code: "A", name: "عميل",
     invoiced: 20.5, cashReceived: 5, closingDebt: 10, closingCredit: 0 }], warnings: [] };
   const mocks = {
+    "@/lib/whatsapp-catalog-policy": { isCatalogRequest: () => false },
     "server-only": {}, "node:crypto": nativeRequire("node:crypto"),
     "@/lib/supabase/admin": { createAdminClient: () => db }, "@/lib/whatsapp-report-policy": policy,
     "@/lib/whatsapp-branch-dialogue": { handleBranchDialogue: async () => null },

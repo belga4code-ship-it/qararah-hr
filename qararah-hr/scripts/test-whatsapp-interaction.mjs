@@ -32,6 +32,9 @@ test("customer detail reconciles to group figures, separates credits and marks m
   assert.equal(detail.reduce((a, b) => a + b.closingDebt, 0), summary.closingDebt);
   assert.equal(detail.reduce((a, b) => a + b.closingCredit, 0), summary.closingCredit);
   assert.equal(detail.reduce((a, b) => a + b.cashReceived, 0), summary.totalCashReceived);
+  assert.equal(detail.find(row => row.code === "A").returned, 0);
+  const absentReturn = analyzeCustomerCollectionDetails([{ ...periods[0], rows: [{ ...periods[0].rows[0], return_amount: null }] }], receipts, groups);
+  assert.equal(absentReturn[0].returned, null);
   const missing = analyzeCustomerCollectionDetails(periods, null, groups);
   assert(missing.every(row => row.cashReceived === null));
   const text = formatGroupDetails("السبعة", "2026-11-01", "2026-12-20", { group: "مجموعة", currency: "LYD" }, missing, []);
@@ -57,11 +60,13 @@ test("a numbered comparison selects only the requested group and currency", () =
   assert.match(text, /• أ /); assert.doesNotMatch(text, /• ب /);
 });
 
-test("group details document includes all customers in descending sales and requests PDF only", () => {
+test("group details PDF orders customers by debt, includes returns and requests PDF only", () => {
   const customers = Array.from({ length: 230 }, (_, i) => ({ group: "أ", currency: "LYD", code: String(i), name: "عميل " + i, invoiced: i + .9, cashReceived: i === 0 ? null : i, closingDebt: 1, closingCredit: 0 }));
+  customers[0].closingDebt = 500; customers[0].returned = 4.7;
   customers.push({ group: "ب", currency: "LYD", code: "B", name: "آخر", invoiced: 9999, cashReceived: 1, closingDebt: 0, closingCredit: 0 });
   const result = buildGroupDetailsDocument("sabaa", "السبعة", "2026-12-01", "2026-12-23", { group: "أ", currency: "LYD" }, customers, [], "2026-12-23T10:00:00Z");
   assert.deepEqual(result.document.formats, ["pdf"]); assert.equal(result.document.rows.length, 230);
-  assert.equal(result.document.rows[0][1], "229"); assert.equal(result.document.rows.at(-1)[3], null);
+  assert.equal(result.document.rows[0][1], "0"); assert.equal(result.document.rows[0][3], null);
+  assert.equal(result.document.rows[0][6], 4.7); assert.equal(result.document.rows[1][1], "229");
   assert.match(result.text, /PDF/); assert.doesNotMatch(result.text, /عميل 229/);
 });

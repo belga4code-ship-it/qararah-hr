@@ -35,13 +35,13 @@ export function comparisonDates(asOf: string) {
 export function formatGroupDetails(branch: string, from: string, to: string, selected: { group: string; currency: string },
   customers: CustomerCollectionDetail[], warnings: string[]) {
   const rows = customers.filter(row => row.group === selected.group && row.currency === selected.currency)
-    .sort((a, b) => b.invoiced - a.invoiced || a.name.localeCompare(b.name, "ar"));
+    .sort((a, b) => b.closingDebt - a.closingDebt || b.invoiced - a.invoiced || a.name.localeCompare(b.name, "ar"));
   const lines = [`تفاصيل ${selected.group} (${selected.currency}) — ${branch}`, `الفترة: ${from} إلى ${to}`];
   if (!rows.length) lines.push("لا توجد تفاصيل عملاء ظاهرة لهذه المجموعة في الفترة.");
   rows.forEach((row, index) => lines.push(`\n${index + 1}. ${row.name} (${row.code})`,
-    `المبيعات: ${display(row.invoiced)} · التحصيل: ${money(row.cashReceived)} · المديونية: ${display(row.closingDebt)}`,
+    `المبيعات: ${display(row.invoiced)} · التحصيل: ${money(row.cashReceived)} · المرتجعات: ${money(row.returned ?? null)} · المديونية: ${display(row.closingDebt)}`,
     ...(row.closingCredit > 0.01 ? [`رصيد دائن منفصل: ${display(row.closingCredit)}`] : [])));
-  lines.push("الترتيب حسب المبيعات. المديونية حتى نهاية الفترة وتشمل أرصدة سابقة؛ التحصيل من إيصالات القبض وقد يشمل دفعات مقدمة.",
+  lines.push("الترتيب حسب المديونية. المديونية حتى نهاية الفترة وتشمل أرصدة سابقة؛ التحصيل من إيصالات القبض وقد يشمل دفعات مقدمة.",
     "الأرقام بدون كسور؛ مجموعة العميل من الدليل الحالي.");
   if (warnings.length) lines.push(`تنبيهات: ${warnings.join(" ؛ ")}`);
   return lines.join("\n");
@@ -49,13 +49,14 @@ export function formatGroupDetails(branch: string, from: string, to: string, sel
 export function buildGroupDetailsDocument(branchId: string, branch: string, from: string, to: string,
   selected: { group: string; currency: string }, customers: CustomerCollectionDetail[], warnings: string[], fetchedAt: string) {
   const rows = customers.filter(row => row.group === selected.group && row.currency === selected.currency)
-    .sort((a, b) => b.invoiced - a.invoiced || a.name.localeCompare(b.name, "ar"));
+    .sort((a, b) => b.closingDebt - a.closingDebt || b.invoiced - a.invoiced || a.name.localeCompare(b.name, "ar"));
   const document: ReportExport = { key: "customer_group_details", branchId, title: "تفاصيل مجموعة العملاء",
     branch, period: `${from} — ${to}`, source: "ERPNext", updatedAt: fetchedAt, formats: ["pdf"],
     summary: [`المجموعة: ${selected.group} · العملة: ${selected.currency}`, `عدد سجلات العملاء: ${rows.length}`],
-    columns: ["العميل", "رمز العميل", "المبيعات", "التحصيل", "المديونية", "رصيد دائن"],
-    rows: rows.map(row => [row.name, row.code, row.invoiced, row.cashReceived, row.closingDebt, row.closingCredit]),
-    notes: ["الترتيب حسب المبيعات. المديونية حتى نهاية الفترة وتشمل أرصدة سابقة.",
+    columns: ["العميل", "رمز العميل", "المبيعات", "التحصيل", "المديونية", "رصيد دائن", "المرتجعات"],
+    rows: rows.map(row => [row.name, row.code, row.invoiced, row.cashReceived, row.closingDebt, row.closingCredit, row.returned ?? null]),
+    notes: ["الترتيب حسب المديونية. المديونية حتى نهاية الفترة وتشمل أرصدة سابقة.",
+      "المرتجعات كما تظهر في كشف العملاء؛ لا تُصنّف الحركات الأخرى كتخفيضات دون مراجعة المستندات.",
       "التحصيل من إيصالات القبض وقد يشمل دفعات مقدمة؛ الرمز — يعني غير متاح.",
       "أعيد جلب البيانات من ERPNext وقد تختلف عن التقرير السابق إذا عُدلت القيود.",
       "مجموعة العميل حسب الدليل الحالي. المبالغ معروضة بدون كسور.", ...warnings] };
