@@ -9,6 +9,7 @@ import type { ProfitReport } from "@/lib/qararah-profit-report";
 import { tripoliDate } from "@/lib/qararah-exchange";
 import { Freshness, ReportBrief, reportNumber, reportTime, type CacheInfo } from "../ReportPresentation";
 import type { ManagementPdfPayload, ManagementPdfSection, ManagementPdfTable } from "@/lib/management-pdf-types";
+import type { InventoryAnalysis } from "@/lib/inventory-analysis";
 import "./management.css";
 
 type Cached<T> = T & { _cache?: CacheInfo };
@@ -31,6 +32,7 @@ export default function ManagementReport({ branches }: { branches: { id: string;
   const [debts, setDebts] = useState<Section<DebtReport>>({ data: null, error: "" });
   const [payables, setPayables] = useState<Section<PayablesReport>>({ data: null, error: "" });
   const [profit, setProfit] = useState<Section<ProfitReport>>({ data: null, error: "" });
+  const [financial, setFinancial] = useState<Section<{ fetchedAt: string; summary: { label: string; value: number; currency: string }[]; rows: { account: string; currency: string; indent: number; total: number | null }[] }>>({ data: null, error: "" });
   const [invoices, setInvoices] = useState<Section<InvoiceSummary>>({ data: null, error: "" });
   const [busy, setBusy] = useState(false);
   const [retryingProfit, setRetryingProfit] = useState(false);
@@ -41,6 +43,8 @@ export default function ManagementReport({ branches }: { branches: { id: string;
   const [exporting, setExporting] = useState<"summary" | "full" | null>(null);
   const [pdfError, setPdfError] = useState("");
   const [reconciliation, setReconciliation] = useState<Reconciliation | null>(null);
+  const [inventory, setInventory] = useState<{ report: InventoryAnalysis; status: string; createdAt: string } | null>(null);
+  const [inventoryMessage, setInventoryMessage] = useState("");
   const invalidPeriod = from > to || (Date.parse(to) - Date.parse(from)) / 86400000 > 366;
   const loadReport = useCallback(async (branch: string, from: string, to: string, refresh: string) => {
     setBusy(true);
@@ -49,8 +53,9 @@ export default function ManagementReport({ branches }: { branches: { id: string;
     setSnapshot({ branch, from, to, at: new Date().toISOString() });
     setSales({ data: null, error: "" }); setStock({ data: null, error: "" }); setDebts({ data: null, error: "" });
     setPayables({ data: null, error: "" });
-    setItems({ data: null, error: "" }); setProfit({ data: null, error: "" }); setInvoices({ data: null, error: "" });
+    setItems({ data: null, error: "" }); setProfit({ data: null, error: "" }); setFinancial({ data: null, error: "" }); setInvoices({ data: null, error: "" });
     setReconciliation(null);
+    setInventory(null); setInventoryMessage("");
     let source = "auto";
     try {
       const check = await fetch(`/api/qararah365/sync?check=${encodeURIComponent(branch)}`, {
@@ -81,6 +86,23 @@ export default function ManagementReport({ branches }: { branches: { id: string;
     const loadedPayables = await get("/api/qararah365/payables", { date: to }, setPayables);
     setStage("الربح الإجمالي");
     await get("/api/qararah365/profit", { from, to, group: "Item Code" }, setProfit);
+    setStage("الأرباح والخسائر");
+    await get("/api/qararah365/financial", { from, to }, setFinancial);
+    setStage("تحليل الركود المحفوظ");
+    try {
+      const listing = await fetch("/api/qararah365/inventory-analysis", { cache: "no-store" });
+      if (!listing.ok) throw new Error();
+      const list = await listing.json() as { rows: { id: string; branch_ids: string[]; period_from: string; period_to: string }[] };
+      const matches = list.rows.filter(row => row.period_to === to && row.branch_ids.includes(branch));
+      const selected = matches.find(row => row.period_from === from) ?? matches[0];
+      if (selected) {
+        const response = await fetch(`/api/qararah365/inventory-analysis?id=${encodeURIComponent(selected.id)}`, { cache: "no-store" });
+        if (!response.ok) throw new Error();
+        const saved = await response.json() as { report: InventoryAnalysis; status: string; created_at: string };
+        if (!saved.report.sources.some(source => source.branchId === branch && source.source.asOf === to)) throw new Error();
+        setInventory({ report: saved.report, status: saved.status, createdAt: saved.created_at });
+      } else setInventoryMessage("لا يوجد تحليل مخزون محفوظ لهذا الفرع بتاريخ نهاية التقرير. استخرج التحليل من صفحة المخزون أولاً.");
+    } catch { setInventoryMessage("تعذر قراءة تحليل المخزون المحفوظ أو لم يطابق تاريخ التقرير."); }
     setStage("مطابقة الأرقام مع ERPNext");
     if (source === "drive") {
       setReconciliation({ status: "unavailable", checkedAt: new Date().toISOString(), checks: [] });
@@ -151,6 +173,12 @@ export default function ManagementReport({ branches }: { branches: { id: string;
     .sort((a, b) => b.balance - a.balance);
   const supplierAdvances = (payables.data?.rows ?? []).filter(row => row.balance < 0);
   const customerCredits = debts.data?.customerCredits ?? [];
+  const inventoryItems = inventory?.report.items.filter(item => item.branchId === snapshot?.branch) ?? [];
+  const eligibleInventoryValue = inventoryItems.filter(item => item.valueIncluded).reduce((sum, item) => sum + item.value, 0);
+  const dormantInventoryValue = inventoryItems.filter(item => item.valueIncluded && ["stagnant", "severe"].includes(item.status))
+    .reduce((sum, item) => sum + item.value, 0);
+  const inventorySource = inventory?.report.sources.find(source => source.branchId === snapshot?.branch);
+  const inventoryNote = inventory && inventorySource ? `تحليل المخزون المحفوظ ${inventory.report.options.from} إلى ${inventory.report.options.to} · ${inventory.status === "approved" ? "معتمد" : "مسودة"}${inventory.report.summary.partial ? " · جزئي ويحتاج مراجعة" : ""} · مصدر ${inventorySource.source.kind === "live" ? "ERPNext" : inventorySource.source.kind === "drive" ? "Google Drive" : "Excel"} · جلب ${reportTime(inventorySource.source.fetchedAt)}.` : "";
   const debtCurrencies = new Map<string, number>();
   for (const row of debts.data?.rows ?? []) debtCurrencies.set(row.currency || "عملة غير محددة", (debtCurrencies.get(row.currency || "عملة غير محددة") || 0) + row.balance);
   const payableCurrencies = new Map<string, number>();
@@ -162,6 +190,8 @@ export default function ManagementReport({ branches }: { branches: { id: string;
   const points = [
     ...(reconciliation?.status === "difference" ? ["تنبيه: ظهرت فروقات بين التقرير وERPNext؛ راجع المطابقة قبل الاعتماد."] : []),
     ...(reconciliation?.status === "unavailable" ? ["تعذرت مطابقة الأرقام مباشرة مع ERPNext؛ التقرير غير معتمد حتى يكتمل الفحص."] : []),
+    ...(inventory ? [inventoryNote, `قيمة الراكد المؤكد ${reportNumber(dormantInventoryValue)} من المخزون المؤهل ${reportNumber(eligibleInventoryValue)} بعملة الشركة؛ لا تشمل بطيء الحركة.`] : []),
+    ...(financial.data ? ["الأرباح والخسائر من تقرير ERPNext الرسمي؛ مطابقة التقرير أعلاه لا تشمل هذا القسم."] : ["الأرباح والخسائر: لم تتوفر البيانات المباشرة من ERPNext."]),
     ...(sales.data && salesTotal !== undefined ? ["مبيعات الفترة " + reportNumber(salesTotal) + " بعملة الشركة."] : []),
     ...(items.data ? ["عدد الأصناف الظاهرة في تحليل المبيعات " + reportNumber(itemRows.length) + "."] : []),
     ...(invoices.data ? ["عدد فواتير البيع المعتمدة " + reportNumber(invoices.data.count) + "."] : []),
@@ -227,6 +257,8 @@ export default function ManagementReport({ branches }: { branches: { id: string;
       ...(profit.data ? [{ title: "الربح الإجمالي حسب الصنف", headers: ["الصنف", "الكود", "الربح الإجمالي", "العملة"],
         rows: profit.data.rows.map(row => [String(row.item_name || "اسم غير متاح"), String(row.item_code || "—"),
           row.gross_profit == null ? "—" : reportNumber(Number(row.gross_profit)), String(row.currency || "غير محددة")]) }] : []),
+      ...(financial.data ? [{ title: "الأرباح والخسائر حسب حسابات ERPNext", headers: ["الحساب أو الإجمالي", "قيمة الفترة", "العملة"],
+        rows: financial.data.rows.map(row => [row.account || "—", row.total === null ? "—" : reportNumber(row.total), row.currency || "غير محددة"]) }] : []),
     ];
     const tables: ManagementPdfTable[] = rawTables.map(table => ({ ...table,
       rows: table.rows.map(row => row.map(cell => cell == null ? "" : String(cell))),
@@ -238,6 +270,8 @@ export default function ManagementReport({ branches }: { branches: { id: string;
       kpis: [
         ...(sales.data ? [{ label: "مبيعات الفترة", value: reportNumber(salesTotal || 0), unit: "بعملة الشركة" }] : []),
         ...(invoices.data ? [{ label: "فواتير البيع المعتمدة", value: reportNumber(invoices.data.count), unit: "فاتورة" }] : []),
+        ...(inventory ? [{ label: "الراكد المؤكد · تحليل محفوظ", value: reportNumber(dormantInventoryValue), unit: "عملة الشركة · حسب فترة التحليل" }] : []),
+        ...(financial.data?.summary ?? []).map(row => ({ label: row.label + " · ERPNext", value: reportNumber(row.value), unit: row.currency || "عملة غير محددة" })),
         ...[...debtCurrencies].map(([currency, amount]) => ({ label: "الذمم المدينة · العملاء", value: reportNumber(amount), unit: currency })),
         ...[...payableCurrencies].map(([currency, amount]) => ({ label: "الذمم الدائنة · الموردون", value: reportNumber(amount), unit: currency })),
         ...[...customerCreditCurrencies].map(([currency, amount]) => ({ label: "أرصدة لصالح العملاء", value: reportNumber(amount), unit: currency })),
@@ -312,6 +346,13 @@ export default function ManagementReport({ branches }: { branches: { id: string;
         })}</div>
         {readyCount < 7 && !busy && <p className="management-partial-note">النتائج الظاهرة تخص الأقسام المتاحة فقط. راجع الأقسام الناقصة قبل اعتماد التقرير.</p>}
       </section>
+      <section className="management-source-status" aria-label="تحليل المخزون المحفوظ">
+        <h2>الركود من تحليل المخزون</h2>
+        {inventory ? <><p>{inventoryNote}</p>
+          <p>قيمة الراكد المؤكد: <strong>{reportNumber(dormantInventoryValue)}</strong> · نسبة الراكد من القيمة المؤهلة: <strong>{eligibleInventoryValue > 0 ? reportNumber(dormantInventoryValue / eligibleInventoryValue * 100) + "%" : "غير متاحة"}</strong>.</p>
+          <p>المؤشر حسب تعريف التحليل الحالي ولا يشمل بطيء الحركة. فترة التحليل قد تختلف عن فترة تقرير المدير.</p></> : <p>{inventoryMessage || "جارٍ البحث عن تحليل محفوظ…"}</p>}
+        <a href="/qararah365/inventory-analysis">فتح تحليل المخزون والتوصيات</a>
+      </section>
       <ReportBrief title="تقرير المدير" source={(branches.find(b => b.id === snapshot.branch)?.name || snapshot.branch) + " · " + sourceLabel + " · " + snapshot.from + " إلى " + snapshot.to}
         date={snapshot.at} points={points} />
       <div className="management-kpis" aria-label="مؤشرات التقرير">
@@ -339,6 +380,15 @@ export default function ManagementReport({ branches }: { branches: { id: string;
       </div>
       {pdfError && <p className="bi-error" role="alert">{pdfError}</p>}
       <div className="report-detail">
+        <h2>الأرباح والخسائر</h2>
+        {financial.error && <p className="bi-error">{financial.error}</p>}
+        {financial.data && <><p>تقرير ERPNext الرسمي للفترة، بأرقامه وتصنيف حساباته. السطور المجمعة والتفصيلية متداخلة ولا تُجمع معاً. مطابقة تقرير المدير لا تشمل هذا القسم.</p>
+          <small>وقت الجلب: {reportTime(financial.data.fetchedAt)}</small>
+          <div className="management-kpis">{financial.data.summary.map((row, index) => <article key={index}><span>{row.label}</span>
+            <strong>{reportNumber(row.value)}</strong><small>{row.currency || "عملة غير محددة"} · ERPNext</small></article>)}</div>
+          <div className="bi-table report-responsive"><table><thead><tr><th>الحساب أو الإجمالي</th><th>قيمة الفترة</th><th>العملة</th></tr></thead>
+            <tbody>{financial.data.rows.map((row, index) => <tr key={index}><td data-label="الحساب أو الإجمالي">{row.indent > 0 ? "↳ " : ""}{row.account || "—"}</td>
+              <td data-label="قيمة الفترة">{row.total === null ? "—" : reportNumber(row.total)}</td><td data-label="العملة">{row.currency || "غير محددة"}</td></tr>)}</tbody></table></div></>}
         <h2>المبيعات</h2>{sales.error && <p className="bi-error">{sales.error}</p>}
         {sales.data && <><Freshness cache={sales.data._cache} fetchedAt={sales.data.fetchedAt} />
           <div className="bi-table report-responsive"><table><thead><tr><th>المجموعة</th><th>القيمة</th></tr></thead>

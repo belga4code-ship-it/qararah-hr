@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import type { InventoryAnalysis, InventoryItemResult, InventoryStatus, ItemOrigin } from "@/lib/inventory-analysis";
 import { calendarPeriodStart, inventoryMonths } from "@/lib/inventory-months";
+import { inventoryComparison, inventoryTransfers } from "@/lib/inventory-comparison";
 
 type Branch = { id: string; name: string; configured: boolean };
 type Saved = { id: string; created_at: string; branch_ids: string[]; period_from: string; period_to: string;
@@ -325,20 +326,8 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
       filter === item.status) ?? [];
     return maxRows === "all" ? rows : rows.slice(0, Number(maxRows));
   }, [report, filter, maxRows]);
-  const transfers = useMemo(() => {
-    if (!report || report.summary.partial || report.sources.length < 2) return [];
-    const months = Math.max(1, (Date.parse(report.options.to) - Date.parse(report.options.from)) / (30.44 * 86400000));
-    const suggestions: { code: string; from: string; to: string; qty: number; unit: string }[] = [];
-    for (const source of report.items.filter(item => ["severe", "stagnant", "slow"].includes(item.status) && item.qty > 0)) {
-      for (const target of report.items.filter(item => item.code === source.code && item.branchId !== source.branchId &&
-        item.unit === source.unit && item.netSold !== null && item.netSold > 0 && item.qty >= 0)) {
-        const needed = Math.max(0, target.netSold! / months * report.options.targetCoverageMonths - target.qty);
-        if (needed > 0) suggestions.push({ code: source.code, from: source.branch, to: target.branch,
-          qty: Math.min(source.qty, needed), unit: source.unit });
-      }
-    }
-    return suggestions.sort((a, b) => b.qty - a.qty).slice(0, 30);
-  }, [report]);
+  const transfers = useMemo(() => report ? inventoryTransfers(report).slice(0, 30) : [], [report]);
+  const comparison = useMemo(() => report && report.sources.length > 1 ? inventoryComparison(report) : [], [report]);
 
   return <main className="bi-page page-content inventory-analysis" dir="rtl">
     <header className="ia-hero"><div><p className="bi-eyebrow">قرارة 365 — إدارة المخزون</p>
@@ -441,6 +430,7 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
         <article><span>دون خروج بالفترة</span><strong>{money(report.summary.noOutValue)}</strong><small>د.ل · بعد استبعاد التحويل الداخلي</small></article>
         <article><span>دون بيع في الفترة</span><strong>{money(report.summary.noSaleValue)}</strong><small>د.ل · توفره مؤكد</small></article>
         <article><span>راكد 180 يوماً فأكثر</span><strong>{money(report.summary.stagnantValue)}</strong><small>د.ل · ضمن المؤشرات المؤكدة</small></article>
+        <article><span>نسبة الراكد المؤكد</span><strong>{report.summary.totalValue > 0 ? percent.format(report.summary.stagnantValue / report.summary.totalValue * 100) + "%" : "—"}</strong><small>من قيمة المخزون المؤهلة · لا تشمل بطيء الحركة</small></article>
         <article><span>بطيء الحركة</span><strong>{money(report.summary.slowValue)}</strong><small>د.ل · حد {percent.format(report.options.slowPercent)}%</small></article>
         <article><span>المستهدف للمعالجة</span><strong>{report.summary.targetPercent === null ? "—" : percent.format(report.summary.targetPercent) + "%"}</strong>
           <small>{money(report.summary.targetValue)} د.ل · {report.summary.targetCount} صنف</small></article>
@@ -488,11 +478,19 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
           <td>{money(item.priceGap)}</td><td>{money(item.costPerM2)}<small>{item.areaM2PerUnit ? `${money(item.areaM2PerUnit)} م² للوحدة` : "معامل مساحة غير متاح"}</small></td>
           <td>{item.recommendation}{item.issues.length > 0 && <small className="ia-issue">{item.issues.join("؛ ")}</small>}</td>
         </tr>)}</tbody></table></div>
+      {comparison.length > 0 && <section className="ia-transfer"><h2>مقارنة الأصناف بين الفروع</h2>
+        <p>أول 50 صنفاً حسب الكود من تحليل الفترة {report.options.from} إلى {report.options.to}. عدم ظهور صنف في فرع يعني أن بياناته غير متاحة هنا؛ لا يعني أن رصيده صفر. تحقق من تطابق المواصفات والوحدات بين الفروع.</p>
+        <div className="ia-table"><table><thead><tr><th>كود الصنف</th>{report.sources.map(source => <th key={source.branchId}>{source.branch}</th>)}</tr></thead>
+          <tbody>{comparison.slice(0, 50).map(row => <tr key={row.code}><td>{row.code}</td>{report.sources.map(source => {
+            const item = row.branches.get(source.branchId);
+            return <td key={source.branchId}>{item ? <><strong>{item.name}</strong><small>الرصيد: {money(item.qty)} {item.unit} · القيمة: {money(item.value)} د.ل</small>
+              <small>صافي مبيعات الفترة: {money(item.netSold)} · آخر بيع: {item.lastSale || "غير متاح"}</small><small>{statusNames[item.status]}</small></> : "غير متاح"}</td>;
+          })}</tr>)}</tbody></table></div></section>}
       {transfers.length > 0 && <section className="ia-transfer"><h2>فرص نقل للمراجعة</h2>
-        <p>اقتراحات فقط بعد مقارنة صافي البيع والرصيد بين الفروع. راجع تكلفة النقل والمخزون المحجوز قبل أي تحويل.</p>
-        <div className="ia-table"><table><thead><tr><th>الصنف</th><th>من</th><th>إلى</th><th>كمية مقترحة</th></tr></thead>
+        <p>اقتراحات أولية مبنية على مبيعات الفترة المختارة والرصيد الفعلي، ولا تشمل الحجز أو الوارد. تحقق من المواصفات والكميات المتاحة وتكلفة النقل قبل القرار؛ لا يُنفذ تحويل آلي.</p>
+        <div className="ia-table"><table><thead><tr><th>الصنف</th><th>من</th><th>إلى</th><th>كمية مقترحة</th><th>قيمة تقديرية</th></tr></thead>
           <tbody>{transfers.map((item, index) => <tr key={index}><td>{item.code}</td><td>{item.from}</td><td>{item.to}</td>
-            <td>{money(item.qty)} {item.unit}</td></tr>)}</tbody></table></div></section>}
+            <td>{money(item.qty)} {item.unit}</td><td>{money(item.value)} د.ل</td></tr>)}</tbody></table></div></section>}
     </></div>}
     <section className="ia-history"><h2>التقارير السابقة</h2><div className="ia-history-list">{saved.map(item =>
       <button type="button" key={item.id} onClick={() => void openSaved(item.id)} disabled={busy}>
