@@ -47,3 +47,45 @@
   .sync-dataset-actions { grid-column: 1 / -1; }
   .sync-toolbar button { flex: 1 1 170px; }
 }
+
+/* Compact branch cards keep common actions visible while details stay on demand. */
+.sync-list-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin: 30px 0 12px; }
+.sync-page .sync-list-heading h2 { margin: 0; font-size: 22px; color: #173f45; }
+.sync-list-heading p { margin: 2px 0 0; color: #607680; font-size: 14px; }
+.sync-list-heading > span { color: #52706d; background: #edf5f3; padding: 4px 12px; border-radius: 99px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.sync-branches { gap: 10px; margin-top: 0; }
+.sync-branch { padding: 16px 18px; border-radius: 14px; }
+.sync-branch.has-error { border-color: #e7b7a8; }
+.sync-branch-head { align-items: center; }
+.sync-branch-info { min-width: 0; flex: 1; }
+.sync-branch-title { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.sync-page .sync-branch-title h2 { margin: 0; font-size: 19px; line-height: 1.5; }
+.sync-branch-head p { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.sync-branch-head small { display: block; font-size: 13px; }
+.sync-branch-head .sync-branch-error, .sync-dataset .sync-dataset-error { color: #a13e27; }
+.sync-branch-status { padding: 2px 9px; border-radius: 99px; background: #edf1f2; color: #596c72; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.sync-branch-status.ok { background: #e5f5eb; color: #176543; }
+.sync-branch-status.warning { background: #fff4dc; color: #885a0a; }
+.sync-branch-status.error { background: #fff0e9; color: #a13e27; }
+.sync-branch-actions { align-items: center; justify-content: flex-end; }
+.sync-branch-actions button { font-size: 14px; }
+.sync-branch-actions .sync-expand { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-color: #d8e5e3; background: #f5f9f8; color: #315d59; }
+.sync-expand span { display: inline-block; font-size: 21px; line-height: 1; transition: transform .2s ease; }
+.sync-expand span.is-open { transform: rotate(180deg); }
+.sync-branch-details[hidden] { display: none; }
+.sync-branch-details { border-top: 1px solid #edf2f1; margin-top: 15px; }
+.sync-datasets-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.sync-datasets-heading h3 { margin: 0; color: #174b4a; font-size: 16px; }
+.sync-datasets-heading span { color: #60747e; font-size: 13px; }
+.sync-datasets { margin-top: 9px; }
+.sync-page button:focus-visible, .sync-page a:focus-visible, .sync-page input:focus-visible, .sync-page summary:focus-visible { outline: 3px solid #63a89e; outline-offset: 3px; }
+@media (max-width: 800px) {
+  .sync-branch-head { display: flex; flex-direction: column; align-items: stretch; }
+  .sync-branch-actions { justify-content: flex-start; margin-top: 0; }
+}
+@media (max-width: 480px) {
+  .sync-branch { padding: 14px; }
+  .sync-branch-actions button { flex: 1 1 auto; }
+  .sync-list-heading { align-items: start; }
+}
+@media (prefers-reduced-motion: reduce) { .sync-expand span { transition: none; } }

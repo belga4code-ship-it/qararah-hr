@@ -78,6 +78,7 @@ export default function SyncWorkspace({ branches, oauthAvailable }: { branches: 
   const [progress, setProgress] = useState("");
   const [connections, setConnections] = useState<Record<string, ConnectionState>>({});
   const [steps, setSteps] = useState<Record<string, StepState>>({});
+  const [expandedBranches, setExpandedBranches] = useState<Record<string, boolean>>({});
   const stopRef = useRef(false);
 
   const refreshFiles = useCallback(async (selectedMonth: string) => {
@@ -124,7 +125,13 @@ export default function SyncWorkspace({ branches, oauthAvailable }: { branches: 
 
   async function syncBranches(selectedBranches: Branch[], selectedDatasets: typeof syncDatasets[number][] = [...syncDatasets]) {
     if (!driveReady || busy) return;
-    setBusy(true); setError(""); setNotice(""); setSteps({}); stopRef.current = false;
+    setBusy(true); setError(""); setNotice("");
+    setSteps(current => {
+      const next = { ...current };
+      for (const branch of selectedBranches) for (const dataset of selectedDatasets) delete next[`${branch.id}:${dataset.id}`];
+      return next;
+    });
+    stopRef.current = false;
     let success = 0; let failed = 0;
     for (const branch of selectedBranches) {
       if (stopRef.current) break;
@@ -158,16 +165,17 @@ export default function SyncWorkspace({ branches, oauthAvailable }: { branches: 
       `اكتملت المحاولة: نجح ${success} نوع وتعذر ${failed}. راجع حالة كل نوع أدناه.`);
   }
 
-  async function verify(fileId: string) {
+  async function verify(file: ErpSyncFile) {
     setError(""); setNotice("");
     try {
       const response = await fetch("/api/qararah365/sync", {
         method: "POST", headers: { "content-type": "application/json", "x-qararah-action": "erp-sync" },
-        body: JSON.stringify({ action: "verify", fileId }),
+        body: JSON.stringify({ action: "verify", fileId: file.id }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "فشل التحقق من النسخة.");
       setNotice(`نسخة ${body.verification.branch} سليمة وقابلة للقراءة: ${body.verification.rowCount} صف.`);
+      setSteps(current => ({ ...current, [`${file.branch}:${file.dataset}`]: { status: "ok", message: `اختبار القراءة سليم · ${body.verification.rowCount} صف` } }));
       await refreshFiles(month);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "فشل التحقق من النسخة."); }
   }
@@ -192,37 +200,56 @@ export default function SyncWorkspace({ branches, oauthAvailable }: { branches: 
     {progress && <p className="sync-progress" role="status">جارٍ مزامنة {progress}…</p>}
     {notice && <p className="sync-ready" role="status">{notice}</p>}
     {error && <p className="bi-error" role="alert">{error}</p>}
+    <div className="sync-list-heading"><div><h2>الفروع والنسخ</h2><p>اختبر اتصال الفرع أو ابدأ المزامنة، وافتح التفاصيل لمتابعة التقارير والإعدادات.</p></div><span>{branchList.length} فروع</span></div>
     <div className="sync-branches">
       {branchList.map(branch => {
-        const branchFiles = files.filter(file => file.branch === branch.id);
+        const branchFiles = driveReady === true && !loading ? files.filter(file => file.branch === branch.id) : [];
         const connection = connections[branch.id];
-        return <section className="sync-branch" key={branch.id} aria-label={branch.name}>
-          <div className="sync-branch-head"><div><h2>{branch.name}</h2>
-            <p>{!branch.configured ? "مفاتيح ERPNext غير مضافة لهذا الفرع" : connection?.status === "ok" ? `ERPNext متصل · ${connection.responseMs} مللي ثانية` :
-              connection?.status === "error" ? connection.message : connection?.status === "checking" ? "جارٍ فحص ERPNext…" : "لم يُفحص الاتصال الآن"}</p>
-            <small>{branchFiles.filter(file => file.verified).length} نسخة سليمة خلال الشهر المحدد</small></div>
-            <div className="sync-branch-actions"><button type="button" disabled={!branch.configured || busy} onClick={() => void checkConnection(branch.id)}>اختبار ERPNext</button>
-              <button type="button" className="sync-primary" disabled={!branch.configured || !driveReady || busy} onClick={() => void syncBranches([branch])}>مزامنة هذا الفرع</button></div>
+        const expanded = Boolean(expandedBranches[branch.id]);
+        const verifiedCount = syncDatasets.filter(dataset => branchFiles.some(file => file.dataset === dataset.id && file.verified)).length;
+        const failedSteps = syncDatasets.filter(dataset => steps[`${branch.id}:${dataset.id}`]?.status === "error");
+        const hasError = connection?.status === "error" || failedSteps.length > 0;
+        const connectionText = !branch.configured ? "اتصال ERPNext غير مهيأ" : connection?.status === "ok" ? `ERPNext متصل · ${connection.responseMs} مللي ثانية` :
+          connection?.status === "error" ? connection.message : connection?.status === "checking" ? "جارٍ فحص اتصال ERPNext…" : "لم يُفحص اتصال ERPNext";
+        const copyText = loading ? "جارٍ التحقق من النسخ" : driveReady === null ? "حالة النسخ غير متاحة حالياً" : !driveReady ? "حالة النسخ غير متاحة: Drive غير مربوط" :
+          `${verifiedCount} من ${syncDatasets.length} أنواع لها نسخة سليمة`;
+        return <section className={`sync-branch ${hasError ? "has-error" : ""}`} key={branch.id} aria-label={branch.name}>
+          <div className="sync-branch-head">
+            <div className="sync-branch-info"><div className="sync-branch-title"><h2>{branch.name}</h2>
+              <span className={`sync-branch-status ${hasError ? "error" : !branch.configured ? "warning" : connection?.status === "ok" ? "ok" : ""}`}>
+                {hasError ? "يحتاج متابعة" : !branch.configured ? "غير مهيأ" : connection?.status === "ok" ? "متصل" : connection?.status === "checking" ? "جارٍ الفحص" : "لم يُفحص"}</span></div>
+              <p className={connection?.status === "error" ? "sync-branch-error" : ""}>{connectionText}</p>
+              <small>{copyText}</small>
+              {failedSteps.length > 0 && <p className="sync-branch-error" role="status">توجد أخطاء في {failedSteps.length} من الأنواع: {failedSteps.map(dataset => dataset.label).join("، ")}. افتح التفاصيل لمعرفة السبب.</p>}
+            </div>
+            <div className="sync-branch-actions"><button type="button" disabled={!branch.configured || busy || connection?.status === "checking"} onClick={() => void checkConnection(branch.id)}>اختبار ERPNext</button>
+              <button type="button" className="sync-primary" disabled={!branch.configured || !driveReady || busy} onClick={() => void syncBranches([branch])}>مزامنة هذا الفرع</button>
+              <button type="button" className="sync-expand" aria-expanded={expanded} aria-controls={`sync-details-${branch.id}`}
+                onClick={() => setExpandedBranches(current => ({ ...current, [branch.id]: !current[branch.id] }))}>
+                {expanded ? "إخفاء التفاصيل" : "عرض التفاصيل"}<span className={expanded ? "is-open" : ""} aria-hidden="true">⌄</span></button></div>
           </div>
-          <BranchConnectionEditor key={`${branch.id}:${branch.updatedAt || branch.source}:${branch.url}:${branch.company}`}
-            branch={branch} disabled={busy} onSaved={(updated, id) => {
-            setBranchList(updated);
-            setNotice("حُفظ ربط ERPNext. نتيجة اختبار الاتصال تظهر أعلى بطاقة الفرع.");
-            void checkConnection(id);
-          }} />
-          {branch.configured && <div className="sync-datasets">{syncDatasets.map(dataset => {
-            const latest = branchFiles.find(file => file.dataset === dataset.id && file.verified);
-            const attempt = steps[`${branch.id}:${dataset.id}`];
-            return <div className="sync-dataset" key={dataset.id}><div><strong>{dataset.label}</strong>
-              <small>{attempt ? attempt.message : latest ? `${dateText(latest.createdTime)} · ${latest.rowCount} صف · ${sizeText(latest.size)}` : "لا توجد نسخة سليمة لهذا الشهر"}</small></div>
-              <span className={attempt?.status === "error" ? "sync-badge error" : latest || attempt?.status === "ok" ? "sync-badge ok" : "sync-badge"}>
-                {attempt?.status === "error" ? "تعذر" : latest || attempt?.status === "ok" ? "محفوظة" : "بانتظار المزامنة"}</span>
-              <div className="sync-dataset-actions">
-                <button type="button" disabled={!driveReady || busy} onClick={() => void syncBranches([branch], [dataset])}>مزامنة النوع</button>
-                {latest && <button type="button" disabled={busy} onClick={() => void verify(latest.id)}>اختبار القراءة</button>}
-              </div>
-            </div>;
-          })}</div>}
+          <div id={`sync-details-${branch.id}`} hidden={!expanded} className="sync-branch-details">
+            <BranchConnectionEditor key={`${branch.id}:${branch.updatedAt || branch.source}:${branch.url}:${branch.company}`}
+              branch={branch} disabled={busy} onSaved={(updated, id) => {
+              setBranchList(updated);
+              setNotice("حُفظ ربط ERPNext. نتيجة اختبار الاتصال تظهر أعلى بطاقة الفرع.");
+              void checkConnection(id);
+            }} />
+            {branch.configured && <><div className="sync-datasets-heading"><h3>نسخ التقارير</h3><span>الشهر المحدد: <bdi>{month}</bdi></span></div>
+            <div className="sync-datasets">{syncDatasets.map(dataset => {
+              const latest = branchFiles.find(file => file.dataset === dataset.id && file.verified);
+              const attempt = steps[`${branch.id}:${dataset.id}`];
+              return <div className="sync-dataset" key={dataset.id}><div><strong>{dataset.label}</strong>
+                <small className={attempt?.status === "error" ? "sync-dataset-error" : ""}>{attempt ? attempt.message : latest ? `${dateText(latest.createdTime)} · ${latest.rowCount} صف · ${sizeText(latest.size)}` : driveReady === true && !loading ? "لا توجد نسخة سليمة لهذا الشهر" : "حالة النسخة غير متاحة حالياً"}</small></div>
+                <span className={attempt?.status === "error" ? "sync-badge error" : latest || attempt?.status === "ok" ? "sync-badge ok" : "sync-badge"}>
+                  {attempt?.status === "error" ? "تعذر" : latest || attempt?.status === "ok" ? "محفوظة" : driveReady === true && !loading ? "بانتظار المزامنة" : "غير متاحة"}</span>
+                <div className="sync-dataset-actions">
+                  <button type="button" disabled={!driveReady || busy} onClick={() => void syncBranches([branch], [dataset])}>مزامنة النوع</button>
+                  {latest && <button type="button" disabled={busy} onClick={() => void verify(latest)}>اختبار القراءة</button>}
+                </div>
+              </div>;
+            })}</div></>}
+          </div>
         </section>;
       })}
     </div>
