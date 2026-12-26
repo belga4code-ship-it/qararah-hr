@@ -21,7 +21,7 @@ export default async function CommandPage() {
       roleLabel=""
       breadcrumb="مركز قيادة المبيعات"
     >
-      <Dashboard today={tripoliDate()} branches={branches} />
+      <Dashboard userId={access.user.id} today={tripoliDate()} branches={branches} />
     </EmployeeWorkspace>
   );
 }

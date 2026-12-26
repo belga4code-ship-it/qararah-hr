@@ -302,3 +302,63 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+.sc form:has(.sc-choices) {
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+}
+.sc-choices {
+  grid-column: 1/-1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  margin: 0;
+}
+.sc-choices legend {
+  font-weight: 700;
+}
+.sc-choices > div,
+.sc-debtor > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.sc .sc-choices button,
+.sc-choices label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #f5f8fb;
+  color: var(--ink);
+  padding: 6px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  min-height: 36px;
+}
+.sc .sc-choices input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--teal);
+}
+.sc-choices label:has(:checked) {
+  background: #def4ee;
+  color: #056157;
+}
+.sc-debtor {
+  border-top: 1px solid var(--edge);
+  padding: 8px 0;
+}
+.sc-debtor > div {
+  justify-content: space-between;
+  margin: 0;
+}
+.sc-debtor strong {
+  color: var(--teal);
+}
+.sc-debtor small {
+  display: block;
+  margin-top: 3px;
+}

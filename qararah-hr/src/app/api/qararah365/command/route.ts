@@ -1,15 +1,12 @@
 import { qararahReportReader } from "@/lib/qararah-report-access";
-import {
-  branchConnections,
-  fetchBranchCompanyCurrency,
-  validateSalesFilters,
-} from "@/lib/erpnext-sales";
+import { branchConnections, fetchBranchCompanyCurrency, validateSalesFilters } from "@/lib/erpnext-sales";
 import { commandSales, commandItems } from "@/lib/whatsapp-center-sales";
 import { financialReport } from "@/lib/erp-financial";
 import { fetchDebts } from "@/lib/erpnext-debts";
 import { tripoliDate } from "@/lib/qararah-exchange";
 import type { InventoryAnalysis } from "@/lib/inventory-analysis";
-import { amount, top, type Report } from "@/lib/sales-command";
+import { stockRequest } from "@/lib/erpnext-stock";
+import { amount, type Report, type Debtor } from "@/lib/sales-command";
 
 export const maxDuration = 240;
 
@@ -59,20 +56,59 @@ export async function GET(request: Request) {
   const [debts, stock] = await Promise.all([
     optional(async () => {
       if (!currency) return null;
-      const report = await fetchDebts(branch, to, { balancesOnly: true });
+      const date = tripoliDate();
+      const report = await fetchDebts(branch, date, { balancesOnly: true, skipAging: true });
       const rows = report.rows.filter((r) => r.currency.toUpperCase() === currency);
       const otherCurrencies = rows.length !== report.rows.length;
       if (otherCurrencies && !rows.length) return null;
-      return {
-        total: rows.reduce((n, r) => n + r.balance, 0),
-        otherCurrencies,
-        late: report.agingAvailable
-          ? top(
-              rows.map((r) => ({ name: r.name, value: r.overdue ?? 0 })),
-              5,
+      // The combined top ten can only contain customers from each branch's top ten.
+      const leaders = rows.sort((a, b) => b.balance - a.balance).slice(0, 10);
+      let purchaseFailed = false;
+      const customers: Debtor[] = [];
+      const deadline = Date.now() + 30000;
+      async function latest() {
+        while (leaders.length) {
+          const { customerCode, name, balance, lastPayment, lastAmount, daysSincePayment } = leaders.shift()!;
+          const customer: Debtor = { name, balance, lastPayment, lastAmount, daysSincePayment, purchase: null };
+          customers.push(customer);
+          try {
+            if (request.signal.aborted || Date.now() >= deadline) throw Error();
+            const { data } = await stockRequest(
+              config!,
+              "/api/resource/Sales%20Invoice",
+              {
+                fields: JSON.stringify(["posting_date", "base_grand_total"]),
+                filters: JSON.stringify([
+                  ["company", "=", company],
+                  ["docstatus", "=", 1],
+                  ["customer", "=", customerCode],
+                  ["is_return", "=", 0],
+                  ["posting_date", "<=", date],
+                ]),
+                order_by: "posting_date desc, posting_time desc, creation desc, name desc",
+                limit_page_length: "1",
+              },
+              Math.min(10000, Math.max(1, deadline - Date.now())),
+            );
+            if (!Array.isArray(data)) throw Error();
+            if (!data.length) continue;
+            const invoice = data[0];
+            const value = Number(invoice.base_grand_total);
+            if (
+              !invoice.posting_date ||
+              invoice.posting_date > date ||
+              invoice.base_grand_total == null ||
+              !Number.isFinite(value)
             )
-          : null,
-      };
+              throw Error();
+            customer.purchase = { date: invoice.posting_date, amount: value };
+          } catch {
+            purchaseFailed = true;
+          }
+        }
+      }
+      await Promise.all([latest(), latest()]);
+      return { total: rows.reduce((n, r) => n + r.balance, 0), otherCurrencies, customers, date, purchaseFailed };
     }),
     optional(async () => {
       const { data, error } = await access.supabase

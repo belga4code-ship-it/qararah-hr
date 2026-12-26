@@ -12,7 +12,7 @@ export type DirectoryCustomer = { code: string; name: string; group: string; pho
 export type CustomerCredit = { id: string; name: string; group: string; currency: string; balance: number };
 export type DebtReport = { rows: DebtRow[]; customerCredits: CustomerCredit[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean; directoryAvailable?: boolean };
 
-export async function fetchDebts(branch: string, date: string, options: { balancesOnly?: boolean } = {}): Promise<DebtReport> {
+export async function fetchDebts(branch: string, date: string, options: { balancesOnly?: boolean; skipAging?: boolean } = {}): Promise<DebtReport> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0, 10) !== date) throw new Error("تاريخ التقرير غير صحيح.");
   const config = (await branchConnections()).find(item => item.id === branch);
@@ -35,8 +35,8 @@ export async function fetchDebts(branch: string, date: string, options: { balanc
   }
   const ledger = await run("Garrara Customer Ledger Summary", { from_date: date.slice(0, 4) + "-01-01", to_date: date });
   let aging: Record<string, unknown>[] = [];
-  let agingAvailable = true;
-  try {
+  let agingAvailable = !options.skipAging;
+  if (agingAvailable) try {
     aging = await run("Accounts Receivable", {
       report_date: date, ageing_based_on: "Due Date", calculate_ageing_with: "Report Date",
       range: "30,60,90,120", party_type: "Customer",

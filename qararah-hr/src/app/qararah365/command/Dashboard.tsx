@@ -7,6 +7,8 @@ import {
   days,
   change,
   totals,
+  topDebtors,
+  selectedBranches,
   type Branch,
   type Row,
   type Entry,
@@ -25,15 +27,15 @@ const missing: Report = {
   debts: null,
   stock: null,
 };
-type Query = Range & { id: string };
+type Query = Range & { ids: string[] };
 function useReports(branches: Branch[], query: Query) {
   const [state, set] = useState<{ query: Query; rows: Row[]; done: number }>();
-  const targets = branches.filter((b) => query.id === "all" || b.id === query.id);
+  const targets = selectedBranches(branches, query.ids);
   const count = targets.filter((b) => b.configured).length * 2;
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const rows: Row[] = branches.filter((b) => query.id === "all" || b.id === query.id).map((b) => ({ ...b }));
+    const rows: Row[] = selectedBranches(branches, query.ids).map((b) => ({ ...b }));
     let done = 0;
     // Limit ERP load and prioritize sales before the heavier financial reports.
     const tasks = (["sales", "analysis"] as const).flatMap((part) =>
@@ -69,11 +71,10 @@ function useReports(branches: Branch[], query: Query) {
   return { rows: state?.query === query ? state.rows : (targets as Row[]), done, count, busy: done < count };
 }
 
-function features(rows: Row[], field: "items" | "buyers" | "lost" | "late") {
+function features(rows: Row[], field: "items" | "buyers" | "lost") {
   return rows
     .flatMap(({ name, report: r }) => {
-      const list: Entry[] | null | undefined =
-        field === "items" ? r?.items : field === "late" ? r?.debts?.late : r?.bills?.[field];
+      const list: Entry[] | null | undefined = field === "items" ? r?.items : r?.bills?.[field];
       return (list || []).map((item) => ({ ...item, branch: name }));
     })
     .sort((a, b) => b.value - a.value)
@@ -92,15 +93,41 @@ function status(row: Row) {
     !r.items && "الأصناف",
     r.profit === null && "الربح",
     !r.debts && "الديون",
-    r.debts && !r.debts.late && "أعمار الديون",
+    r.debts?.purchaseFailed && "بعض بيانات آخر شراء",
     !r.stock && "المخزون",
   ].filter(Boolean);
   return gaps.length ? "ينقصه " + gaps.join("، ") : "مكتمل";
 }
 
-export default function Dashboard({ branches, today }: { branches: Branch[]; today: string }) {
+type Props = { branches: Branch[]; today: string; userId: string };
+const debtTitle = "أعلى 10 عملاء مديونية";
+const debtLabel = "إجمالي المديونية الحالية";
+const tripoli = ["sabaa", "wadi_al_rabee", "ain_zara"];
+const storageKey = (userId: string) => "sales-command.branches." + userId;
+
+export default function Dashboard(props: Props) {
+  const [ids, setIds] = useState<string[]>();
+  const { branches, userId } = props;
+  useEffect(() => {
+    let selection = branches;
+    try {
+      const stored = JSON.parse(localStorage.getItem(storageKey(userId)) || "null");
+      if (Array.isArray(stored)) {
+        const valid = selectedBranches(branches, stored);
+        if (valid.some((b) => b.configured)) selection = valid;
+      }
+    } catch {
+      /* Storage can be disabled. */
+    }
+    const timer = setTimeout(() => setIds(selection.map((b) => b.id)), 0);
+    return () => clearTimeout(timer);
+  }, [branches, userId]);
+  return ids ? <Command {...props} ids={ids} /> : <p>جارٍ تجهيز الفروع…</p>;
+}
+
+function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
   const [preset, setPreset] = useState(3);
-  const [query, run] = useState<Query>({ id: "all", ...period(3, today) });
+  const [query, run] = useState<Query>({ ids, ...period(3, today) });
   const [draft, edit] = useState(query);
   const [currency, select] = useState("");
   const [error, warn] = useState("");
@@ -144,24 +171,25 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
     { title: "أعلى العملاء شراءً", rows: features(scope, "buyers"), available: !!current.length },
     { title: "أعلى الأصناف مبيعًا", rows: features(scope, "items"), available: reports.some((r) => r.items) },
     { title: "عملاء لم يكرروا الشراء", rows: features(scope, "lost"), available: !!paired.length },
-    {
-      title: "أكبر المديونيات المتأخرة",
-      rows: features(scope, "late"),
-      available: reports.some((r) => r.debts?.late),
-    },
   ];
   const metrics: { label: string; count: number; value: number | null; suffix?: string }[] = [
     { label: "صافي المبيعات", ...t.sales },
     { label: "صافي الربح", ...t.profit },
     { label: "هامش الربح", ...t.margin, suffix: "%" },
     { label: "التحصيل", ...t.payments },
-    { label: "المديونيات", ...t.debts },
+    { label: debtLabel, ...t.debts },
     { label: "متوسط الفاتورة", ...t.average },
     { label: "الفواتير", ...t.invoices, suffix: "" },
     { label: "العملاء حسب الفرع", ...t.customers, suffix: "" },
     { label: "المخزون الراكد", ...t.stagnant },
   ];
-  const title = (query.id === "all" ? "جميع الفروع" : rows[0]?.name) + " · " + unit;
+  const title =
+    (query.ids.length === branches.length ? "جميع الفروع" : rows.map((r) => r.name).join("، ")) + " · " + unit;
+  const debtors = topDebtors(scope);
+  const debtDate = reports.find((r) => r.debts)?.debts?.date || today;
+  const changed = draft.ids !== query.ids || draft.from !== query.from || draft.to !== query.to;
+  const choose = (ids: string[]) => edit({ ...draft, ids });
+  const hasSelection = branches.some((b) => b.configured && draft.ids.includes(b.id));
   const valid =
     draft.from &&
     draft.to &&
@@ -184,7 +212,7 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
         },
         {
           name: "الفروع",
-          headers: ["الفرع", "المبيعات", "السابقة", "الربح", "التحصيل", "الديون"],
+          headers: ["الفرع", "المبيعات", "السابقة", "الربح", "التحصيل", debtLabel],
           rows: scope.map(({ name, report: r }) => [
             name,
             r?.bills?.sales ?? null,
@@ -193,6 +221,16 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
             r?.payments ?? null,
             r?.debts?.total ?? null,
           ]),
+        },
+        {
+          name: debtTitle,
+          headers: ["العميل", "الفرع", "الرصيد في " + debtDate, "آخر سداد", "قيمة السداد", "أيام منذ السداد"],
+          rows: debtors.map((r) => [r.name, r.branch, r.balance, r.lastPayment, r.lastAmount, r.daysSincePayment]),
+        },
+        {
+          name: "آخر شراء لأعلى المدينين",
+          headers: ["العميل", "الفرع", "آخر شراء", "قيمة الفاتورة"],
+          rows: debtors.map((r) => [r.name, r.branch, r.purchase?.date ?? null, r.purchase?.amount ?? null]),
         },
         { name: "المتابعة", headers: ["التوصيات"], rows: notes.map((n) => [n]) },
         ...lists.map((l) => ({
@@ -215,7 +253,16 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
         kind,
         sheets,
         query,
-        title + " · " + scope.length + " من " + rows.length + " · المقارنة " + paired.length + " فروع",
+        title +
+          " · المديونية في " +
+          debtDate +
+          " · " +
+          scope.length +
+          " من " +
+          rows.length +
+          " · المقارنة " +
+          paired.length +
+          " فروع",
       );
     } catch {
       warn("تعذر تصدير الملف. أعد المحاولة.");
@@ -232,7 +279,7 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
         </div>
         <div className="sc-actions">
           {(["xlsx", "pdf"] as const).map((k) => (
-            <button key={k} disabled={busy || !ready.length || exporting} onClick={() => save(k)}>
+            <button key={k} disabled={changed || busy || !ready.length || exporting} onClick={() => save(k)}>
               ↓ {k === "pdf" ? "PDF" : "Excel"}
             </button>
           ))}
@@ -241,25 +288,57 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid) {
+          if (valid && hasSelection) {
+            try {
+              if (draft.ids.length === branches.length) localStorage.removeItem(storageKey(userId));
+              else localStorage.setItem(storageKey(userId), JSON.stringify(draft.ids));
+            } catch {
+              /* Keep the in-memory selection. */
+            }
             run({ ...draft });
             select("");
             warn("");
           }
         }}
       >
-        <label>
-          نطاق العرض
-          <select value={draft.id} onChange={(e) => edit({ ...draft, id: e.target.value })}>
-            <option value="all">جميع الفروع</option>
+        <fieldset className="sc-choices">
+          <legend>
+            اختيار الفروع · المحدد {draft.ids.length} من {branches.length}
+          </legend>
+          <div>
+            <button type="button" onClick={() => choose(branches.map((b) => b.id))}>
+              تحديد الكل
+            </button>
+            <button
+              type="button"
+              onClick={() => choose(branches.filter((b) => b.id !== "holding").map((b) => b.id))}
+            >
+              الكل باستثناء الرئيسي
+            </button>
+            <button type="button" onClick={() => choose(selectedBranches(branches, tripoli).map((b) => b.id))}>
+              فروع طرابلس
+            </button>
+            <button type="button" onClick={() => choose([])}>
+              إلغاء التحديد
+            </button>
+          </div>
+          <div>
             {branches.map((b) => (
-              <option key={b.id} value={b.id} disabled={!b.configured}>
+              <label key={b.id}>
+                <input
+                  type="checkbox"
+                  checked={draft.ids.includes(b.id)}
+                  onChange={(e) =>
+                    choose(e.target.checked ? [...draft.ids, b.id] : draft.ids.filter((id) => id !== b.id))
+                  }
+                />
+                {b.id === "holding" ? "الرئيسي · " : ""}
                 {b.name}
-                {!b.configured ? " · غير مهيأ" : ""}
-              </option>
+                {!b.configured && " · غير مهيأ"}
+              </label>
             ))}
-          </select>
-        </label>
+          </div>
+        </fieldset>
         <label>
           الفترة
           <select
@@ -292,14 +371,13 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
             />
           </label>
         ))}
-        <button
-          disabled={
-            !valid || (busy && draft.id === query.id && draft.from === query.from && draft.to === query.to)
-          }
-        >
-          تحديث التقرير ↻
-        </button>
+        <button disabled={!valid || !hasSelection || (busy && !changed)}>تحديث التقرير ↻</button>
       </form>
+      {!hasSelection ? (
+        <p role="alert">حدد فرعًا مهيأً على الأقل.</p>
+      ) : (
+        changed && <p role="status">اضغط تحديث التقرير لتطبيق الاختيار قبل التصدير.</p>
+      )}
       {!valid && <p role="alert">اختر فترة مرتبة لا تتجاوز 366 يومًا وتنتهي اليوم أو قبله.</p>}
       {error && <p role="alert">{error}</p>}
       <div className="sc-status" aria-live="polite">
@@ -343,6 +421,7 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
               </small>
             </div>
             <strong dir="ltr">{m.value === null ? "—" : number(m.value) + (m.suffix || "")}</strong>
+            {m.label === debtLabel && <small>حتى {debtDate} · كل الفترات</small>}
             {i === 0 && t.growth !== null && (
               <small>
                 <bdi dir="ltr">{percent(t.growth)}</bdi> مقارنة بالفترة السابقة · {t.pairs} فروع
@@ -380,13 +459,44 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
                   "صافي مشتريات العميل في كل فرع",
                   "قيمة المبيعات حسب الصنف والفرع",
                   "قيمة مشتريات الفترة السابقة في نفس الفرع",
-                  "أرصدة متأخرة حسب تاريخ الاستحقاق",
                 ][i]
               }
             </p>
             <Ranking entries={list.rows} available={list.available} />
           </article>
         ))}
+        <article>
+          <h2>{debtTitle}</h2>
+          <p>
+            الرصيد التراكمي لكل عميل في فرعه حتى {debtDate} · {unit}
+          </p>
+          {!debtors.length && (
+            <p>
+              {t.debts.count
+                ? "لا توجد أرصدة مدينة"
+                : busy
+                  ? "جارٍ تحميل المديونية…"
+                  : "بيانات المديونية غير متاحة"}
+            </p>
+          )}
+          {debtors.map((r, i) => (
+            <div className="sc-debtor" key={i}>
+              <div>
+                <b>
+                  {i + 1}. {r.name} · {r.branch}
+                </b>
+                <strong dir="ltr">{number(r.balance)}</strong>
+              </div>
+              <small>
+                آخر سداد　<bdi>{r.lastPayment || "—"}</bdi>　·　{r.lastAmount == null ? "—" : number(r.lastAmount)}
+                {r.daysSincePayment != null && <>　·　منذ {r.daysSincePayment} يوم</>}
+              </small>
+              <small>
+                آخر شراء　<bdi>{r.purchase?.date || "—"}</bdi>　·　{r.purchase ? number(r.purchase.amount) : "—"}
+              </small>
+            </div>
+          ))}
+        </article>
       </div>
       <article>
         <h2>أولويات المتابعة</h2>
@@ -408,8 +518,9 @@ export default function Dashboard({ branches, today }: { branches: Branch[]; tod
         ))}
         <p>
           المبيعات من الفواتير المعتمدة بعد المرتجعات وقبل الضريبة. العدد والمتوسط يستبعدان إشعارات الإرجاع. يُحسب
-          العميل مرة لكل فرع. التحصيل من سندات قبض العملاء بعملة الشركة. الديون أرصدة مدينة بنهاية الفترة بعملة
-          الشركة فقط.
+          العميل مرة لكل فرع. التحصيل من سندات قبض العملاء بعملة الشركة. المديونية من أرصدة العملاء المدينة الحالية
+          بعملة الشركة، مستقلة عن فترة المبيعات. آخر شراء هو إجمالي آخر فاتورة بيع معتمدة باستثناء المرتجعات.
+          الشرطة تعني غياب البيانات.
         </p>
         <p>
           صافي الربح من قائمة الأرباح والخسائر. الهامش والمقارنة يشملان الفروع ذات البيانات المتطابقة فقط. الراكد

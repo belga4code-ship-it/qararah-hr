@@ -85,13 +85,27 @@ export function invoiceSummary(current: Invoice[], before: Invoice[] | null, ran
   };
 }
 export type Branch = { id: string; name: string; configured: boolean };
+export type Debtor = {
+  name: string;
+  balance: number;
+  lastPayment: string | null;
+  lastAmount: number | null;
+  daysSincePayment: number | null;
+  purchase: { date: string; amount: number } | null;
+};
 export type Report = {
   currency: string | null;
   bills: ReturnType<typeof invoiceSummary> | null;
   payments: number | null;
   items: Entry[] | null;
   profit: number | null;
-  debts: { total: number; late: Entry[] | null; otherCurrencies: boolean } | null;
+  debts: {
+    total: number;
+    date: string;
+    customers: Debtor[];
+    purchaseFailed: boolean;
+    otherCurrencies: boolean;
+  } | null;
   stock: { stagnant: number; date: string; short: string[] } | null;
 };
 export type Row = Branch & { report?: Report; failed?: boolean };
@@ -130,4 +144,15 @@ export function totals(reports: Report[]) {
     average: { count: bills.length, value: invoices ? sum(bills, (b) => b.gross) / invoices : null },
     stagnant: metric(reports.map((r) => r.stock?.stagnant)),
   };
+}
+
+export function topDebtors(scope: Row[]) {
+  return scope
+    .flatMap(({ name, report }) => (report?.debts?.customers ?? []).map((c) => ({ ...c, branch: name })))
+    .sort((a, b) => b.balance - a.balance)
+    .slice(0, 10);
+}
+
+export function selectedBranches<T extends Branch>(branches: T[], ids: string[]) {
+  return branches.filter((b) => ids.includes(b.id));
 }
