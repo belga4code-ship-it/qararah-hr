@@ -211,10 +211,13 @@ export async function POST(request: Request) {
   if (input.action === "preview" || input.action === "send_test") {
     const sender = normalizePhone(String(input.phone || ""));
     if (!sender) return Response.json({ error: "رقم غير صالح." }, { status: 400 });
-    let evaluated: Awaited<ReturnType<typeof evaluateReportRequest>> | null = null;
+    const phrase = String(input.phrase || "");
+    let evaluated: { userName: string | null; reportKey: string | null; branch: string | null; source: string | null } | null = null;
     try {
-      const result = evaluated = await evaluateReportRequest(sender, String(input.phrase || ""), { saveInteraction: input.action === "send_test" });
-      if (result.status !== "success") return Response.json({ error: result.status === "denied" ? "الرقم أو الأمر غير مصرح له." : "الأمر غير معروف." }, { status: 403 });
+      const result = evaluated = phrase.trim() === "تجربة مديونية الفروع"
+        ? await (await import("@/lib/whatsapp-daily-debt")).previewDailyDebt(sender)
+        : await evaluateReportRequest(sender, phrase, { saveInteraction: input.action === "send_test" });
+      if (result?.status !== "success") return Response.json({ error: !result || result.status === "denied" ? "الرقم أو الأمر غير مصرح له." : "الأمر غير معروف." }, { status: 403 });
       if (input.action === "send_test") {
         const { data: settings } = await db.from("whatsapp_report_settings").select("provider,enabled").eq("id", true).single();
         if (!settings?.enabled) return Response.json({ error: "البوت متوقف؛ شغّله قبل إرسال رسالة اختبار." }, { status: 409 });
@@ -224,7 +227,7 @@ export async function POST(request: Request) {
         } else await sendWhatsAppReport(sender, result.text,
           "document" in result ? result.document : undefined);
         await db.from("whatsapp_report_logs").insert({ sender, user_name: result.userName,
-          command_text: String(input.phrase || "").slice(0, 500), report_key: result.reportKey,
+          command_text: phrase.slice(0, 500), report_key: result.reportKey,
           branch_id: result.branch, source: result.source, status: "success", send_status: "sent" });
       }
       return Response.json({ text: result.text, source: result.source,
@@ -234,7 +237,7 @@ export async function POST(request: Request) {
         sent: input.action === "send_test" });
     } catch (error) {
       if (input.action === "send_test") await db.from("whatsapp_report_logs").insert({ sender,
-        user_name: evaluated?.userName, command_text: String(input.phrase || "").slice(0, 500),
+        user_name: evaluated?.userName, command_text: phrase.slice(0, 500),
         report_key: evaluated?.reportKey, branch_id: evaluated?.branch, source: evaluated?.source,
         status: "failed", send_status: "failed", error: error instanceof Error ? error.message.slice(0, 300) : "خطأ غير معروف" });
       return Response.json({ error: error instanceof Error ? error.message : "تعذر إنشاء التقرير." }, { status: 502 });

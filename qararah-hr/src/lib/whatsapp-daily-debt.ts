@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchCustomerGroupCollections, type CustomerGroupCollectionsReport } from "./erpnext-group-collections";
 import { branchOptions } from "./whatsapp-branch-dialogue-policy";
+import { tripoliDate } from "./qararah-exchange";
 import { qrStatus, sendQrReport } from "./whatsapp-qr-runtime";
 import type { ReportExport } from "./whatsapp-report-export";
 
@@ -92,6 +93,16 @@ type Recipient = { user_id: string; phone: string };
 type Account = { id: string; phone: string; name: string };
 type Db = ReturnType<typeof createAdminClient>;
 
+function erpAvailable() {
+  return process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED === "true" ||
+    process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT === "true";
+}
+
+function debtMessage(report: ReportExport, title = report.title) {
+  return ["*" + title + "*", "الرصيد بتاريخ " + report.period, ...report.summary,
+    "تفاصيل المديونية حسب مجموعات العملاء في ملف Excel."].join("\n");
+}
+
 function matchesRecipient(recipient: Recipient, account?: Account): account is Account {
   return !!account && (account.phone === recipient.phone || account.phone === recipient.phone + "0");
 }
@@ -109,10 +120,28 @@ async function activeRecipients(db: Db, date: string) {
 
 const deliveryKey = (date: string, recipient: Recipient) => job + ":" + date + ":" + recipient.user_id;
 
+// Called only from the authenticated dashboard. It does not use or claim the daily delivery slot.
+export async function previewDailyDebt(phone: string) {
+  const date = tripoliDate();
+  const db = createAdminClient();
+  const recipient = (await activeRecipients(db, date)).find(row => row.phone === phone);
+  if (!recipient) return null;
+  const { data: account, error } = await db.from("whatsapp_report_users").select("name,phone,id")
+    .eq("id", recipient.user_id).eq("enabled", true).eq("branch_id", "holding").maybeSingle();
+  if (error) throw Error("تعذر التحقق من رقم الاختبار.");
+  if (!account || !matchesRecipient(recipient, account)) return null;
+  if (!erpAvailable()) throw Error("اتصال تقارير واتساب بـERPNext غير مفعّل.");
+  const document = await loadReport(date);
+  if (!document) throw Error("تعذّر استخراج تقرير المديونية من ERPNext.");
+  return {
+    status: "success" as const, userName: account.name, reportKey: job,
+    branch: null, source, document, text: debtMessage(document, "اختبار · " + command),
+  };
+}
+
 async function deliver(date: string) {
   if (qrStatus().status !== "connected") return false;
-  if (process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED !== "true" &&
-      process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT !== "true") return false;
+  if (!erpAvailable()) return false;
   const db = createAdminClient();
   const { data: settings, error: settingsError } = await db.from("whatsapp_report_settings")
     .select("provider,enabled").eq("id", true).single();
@@ -126,8 +155,7 @@ async function deliver(date: string) {
   if (recipients.every(recipient => sent.has(deliveryKey(date, recipient)))) return true;
   const report = await loadReport(date);
   if (!report || dailyDebtDate(new Date()) !== date || qrStatus().status !== "connected") return false;
-  const message = ["*" + report.title + "*", "الرصيد بتاريخ " + date, ...report.summary,
-    "تفاصيل المديونية حسب مجموعات العملاء في ملف Excel."].join("\n");
+  const message = debtMessage(report);
   // Re-read the approved destinations just before sending, in case access changed during the ERP reads.
   for (const recipient of await activeRecipients(db, date)) {
     const key = deliveryKey(date, recipient);
