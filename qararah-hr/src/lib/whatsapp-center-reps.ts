@@ -13,6 +13,7 @@ const metrics = {
   fresh: "العملاء الجدد",
 };
 type Metric = keyof typeof metrics;
+const ledgerLabel = "السداد المحاسبي";
 
 function fields(rep: Rep, priorAvailable: boolean) {
   return {
@@ -24,7 +25,7 @@ function fields(rep: Rep, priorAvailable: boolean) {
     "مبيعات الفترة السابقة": priorAvailable ? rep.prior : null,
     "النمو %": rep.growth,
     [metrics.collections]: rep.paid,
-    "السداد المحاسبي": rep.ledgerPaid,
+    [ledgerLabel]: rep.ledgerPaid,
     "مديونية العملاء": rep.due,
     "الخصم الإضافي": rep.discount,
     المرتجعات: rep.returns,
@@ -118,6 +119,20 @@ export async function centerReps(
     summary.push(`${selected.rank}. ${selected.label} (${selected.currency || "عملة غير محددة"})`);
     for (const [title, value] of Object.entries(selected.values))
       summary.push(title.replace(/ %$/, "") + ": " + display(value, title.endsWith("%")));
+    const paid = selected.values[metrics.collections];
+    const ledgerPaid = selected.values[ledgerLabel];
+    if (paid !== null && ledgerPaid !== null && selected.currency) {
+      const difference = ledgerPaid - paid;
+      const gap = Math.abs(difference);
+      if (gap >= 0.0005) {
+        const comparison = difference > 0 ? "يزيد" : "يقل";
+        const size = gap < 1 ? "بأقل من 1" : `بمقدار ${formatWhatsAppNumber(gap)}`;
+        summary.push(
+          `بلغ التحصيل من عملاء المجموعة ${formatWhatsAppNumber(paid)} ${selected.currency} بسندات قبض معتمدة، ` +
+          `و${comparison} عنه السداد المحاسبي ${size} ${selected.currency} في كشف الذمم، الذي قد يشمل تسويات غير نقدية.`,
+        );
+      }
+    }
   } else {
     let group = "";
     let count = 0;
