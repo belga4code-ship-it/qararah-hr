@@ -21,7 +21,7 @@ import { fetchStock } from "@/lib/erpnext-stock";
 import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
-import { reportBranches, branchComparisonScope, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceRequest, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency } from "@/lib/whatsapp-report-policy";
+import { reportBranches, branchComparisonScope, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceRequest, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency, usesSimplifiedReports } from "@/lib/whatsapp-report-policy";
 import { sortStockRows, customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
@@ -575,11 +575,11 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
   const phone = normalizePhone(sender);
   const raw = normalizeCommand(phrase);
   let commandText = legacyRequests.get(centerInput(raw)) || raw;
-  const { data: user, error: userError } = await db.from("whatsapp_report_users").select("name,branch_id,enabled,allowed_commands,owner_mode,greet_summary")
+  const { data: user, error: userError } = await db.from("whatsapp_report_users").select("name,branch_id,enabled,allowed_commands,owner_mode,simplified_reports,greet_summary")
     .eq("phone", phone || "invalid").maybeSingle();
   if (userError) throw userError;
   if (!user?.enabled) return { status: "denied" as const, userName: null, reportKey: null, branch: null, source: null, text: "" };
-  if (user.owner_mode && user.branch_id === "holding" && ownerWords.has(centerInput(raw))) commandText = raw;
+  if (usesSimplifiedReports(user) && ownerWords.has(centerInput(raw))) commandText = raw;
   if (isCatalogRequest(commandText)) {
     if (options.saveInteraction) await clearCenter(phone);
     let catalogPhrase = commandText;

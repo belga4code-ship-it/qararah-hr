@@ -6,7 +6,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ownerMenu, ownerSummary, ownerButtons } from "@/lib/whatsapp-owner";
 import { centerInput, shortcuts, starts, isCenterInput, ownerWords } from "@/lib/whatsapp-center-input";
-import { canRunCommand, helpMenu, isHelpCommand } from "@/lib/whatsapp-report-policy";
+import { canRunCommand, helpMenu, isHelpCommand, usesSimplifiedReports } from "@/lib/whatsapp-report-policy";
 import { branchOptions, regionOptions } from "@/lib/whatsapp-branch-dialogue-policy";
 import { cancelBranchDialogue } from "@/lib/whatsapp-branch-dialogue-store";
 import { period, shift, type Range } from "@/lib/sales-command";
@@ -16,7 +16,7 @@ import { centerSales } from "@/lib/whatsapp-center-sales";
 import { centerReps } from "@/lib/whatsapp-center-reps";
 
 type Command = Parameters<typeof helpMenu>[1][number];
-type User = Parameters<typeof helpMenu>[0] & { name: string; owner_mode?: boolean; greet_summary?: boolean };
+type User = Parameters<typeof helpMenu>[0] & { name: string; owner_mode?: boolean; simplified_reports?: boolean; greet_summary?: boolean };
 const metrics = ["sales", "profit", "collections", "growth", "customers", "fresh"] as const;
 export type CenterState = {
   ownerPage?: boolean;
@@ -51,8 +51,8 @@ export async function handleCenter(
 ) {
   const raw = centerInput(phrase);
   const input = shortcuts.get(raw) || raw;
-  const owner = user.enabled && user.owner_mode === true && user.branch_id === "holding";
-  const ownerWord = owner ? ownerWords.get(input) : undefined;
+  const simplified = usesSimplifiedReports(user);
+  const ownerWord = simplified ? ownerWords.get(input) : undefined;
   let shortcut = starts.get(input);
   const direct = commands.find(
     (c) => ["sales_center", "reps_center"].includes(c.report_key) && c.phrase === phrase,
@@ -71,7 +71,7 @@ export async function handleCenter(
   if (
     !shortcut &&
     !direct &&
-    (!isCenterInput(phrase) || isHelpCommand(phrase) || (!owner && ownerWords.has(input)))
+    (!isCenterInput(phrase) || isHelpCommand(phrase) || (!simplified && ownerWords.has(input)))
   ) {
     if (save) await clearCenter(phone);
     return null;
@@ -121,7 +121,7 @@ export async function handleCenter(
     .map((b) => b.id);
   const repScope = (ids: string[]) =>
     ids.filter((id) => allowed("reps_center").some((c) => c.branch_id === id));
-  if (owner) {
+  if (simplified) {
     const keys = new Set(commands.filter((c) => canRunCommand(user, c)).map((c) => c.report_key));
     const menu = ownerMenu(keys);
     const greeting = input.startsWith("السلام");

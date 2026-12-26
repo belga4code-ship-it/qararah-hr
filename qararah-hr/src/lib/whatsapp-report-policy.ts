@@ -77,6 +77,14 @@ export const reportTypes = [
 type ReportCommand = { phrase: string; branch_id: string; report_key: string; enabled: boolean };
 type ReportUser = { enabled: boolean; branch_id: string; allowed_commands: string[] };
 
+// Presentation only. Report access still depends on canRunCommand for each branch.
+export function usesSimplifiedReports(user: {
+  enabled: boolean; branch_id: string; owner_mode?: boolean; simplified_reports?: boolean;
+}) {
+  return user.enabled === true && user.branch_id === "holding" &&
+    (user.owner_mode === true || user.simplified_reports === true);
+}
+
 export function canonicalReportPhrase(reportKey: string, branchId: string) {
   const report = reportTypes.find(item => item.key === reportKey);
   const branch = reportBranches.find(item => item.id === branchId);

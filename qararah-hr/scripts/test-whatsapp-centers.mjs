@@ -273,6 +273,21 @@ test("owner greeting, single word, image and numeric choices use current branch 
   assert.equal(calls.length, 6);
 });
 
+test("simplified display uses only the tester's current commands and can be revoked", async () => {
+  const { user, send, calls } = setup();
+  Object.assign(user, { enabled: true, owner_mode: false, simplified_reports: true, greet_summary: true,
+    branch_id: "holding", allowed_commands: ["sales_center gr"] });
+  const reply = await send("السلام عليكم");
+  assert.ok(reply.imageReport);
+  assert.ok(reply.quickMenu);
+  assert.deepEqual(calls[0][0], ["gr"]);
+  assert.match((await send("الديون")).text, /صلاحية/);
+  assert.ok((await send("صورة")).imageReport);
+  user.simplified_reports = false;
+  assert.equal(await send("صورة"), null);
+  assert.equal(user.owner_mode, false);
+});
+
 test("owner pages never elevate normal users and never expose report in preview", async () => {
   const { user, send, calls } = setup();
   assert.equal(await send("صورة"), null);

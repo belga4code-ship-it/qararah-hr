@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import * as policy from "../src/lib/whatsapp-report-policy.ts";
 
 // Isolate all providers, environment and storage. Never use a live credential or media file.
 function compile(path, extra = "") {
@@ -135,7 +136,7 @@ async function simulate(provider, { button, user = {}, env = enabled, transcript
   };
   const mocks = {
     "@/lib/whatsapp-owner":controls,
-    "@/lib/whatsapp-owner-voice": helper(env, fetch),
+    "@/lib/whatsapp-owner-voice": helper(env, fetch, { "@/lib/whatsapp-report-policy": policy }),
     "@/lib/whatsapp-owner-image": { ownerImage: async () => {
       events.push("render");
       if (failure === "render") throw Error("render");
@@ -179,6 +180,18 @@ async function simulate(provider, { button, user = {}, env = enabled, transcript
 }
 
 for (const provider of ["cloud", "qr"]) {
+  test(provider + " simplified display supports buttons and images without granting voice", async () => {
+    const user = { owner_mode: false, simplified_reports: true };
+    const button = "qararah.owner.v1.sales";
+    const result = await simulate(provider, { user, button });
+    assert.deepEqual(result.commands, ["المبيعات"]);
+    assert.ok(result.events.includes("render"));
+    assert.equal(result.events.at(-1)[0], button);
+    assert.deepEqual((await simulate(provider, { user })).requests, []);
+    for (const change of [{ enabled: false }, { branch_id: "gr" }, { simplified_reports: "true" }]) {
+      assert.deepEqual((await simulate(provider, { button, user: { ...user, ...change } })).commands, []);
+    }
+  });
   test(provider + " requires strict owner permission, deduplicates and rechecks after transcription", async () => {
     for (const options of [{ user: { enabled: false } }, { user: { branch_id: "other" } },
       { user: { owner_mode: "true" } }, { user: { owner_mode: false }, env: {} }, { duplicate: true }]) {

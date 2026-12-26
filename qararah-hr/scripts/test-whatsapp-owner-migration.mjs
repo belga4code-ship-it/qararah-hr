@@ -36,6 +36,15 @@ test("one existing enabled holding owner, atomic grants and full deactivation", 
     await db.exec("set role service_role");
     for (const phone of ["missing", "local", "inactive"]) assert.equal(await toggle(phone, true), false);
     assert.equal(await toggle("one", true), true);
+    await db.exec("reset role");
+    const displaySql = readFileSync("supabase/migrations/20261227110000_whatsapp_simplified_reports.sql", "utf8");
+    await db.exec(displaySql);
+    await db.exec(displaySql);
+    assert.equal((await db.query("select * from whatsapp_report_users where simplified_reports is not false")).rows.length, 0);
+    await db.exec("set role service_role");
+    await db.exec("update whatsapp_report_users set simplified_reports = true where phone='two'");
+    assert.deepEqual((await db.query("select owner_mode, allowed_commands from whatsapp_report_users where phone='two'")).rows,
+      [{ owner_mode: false, allowed_commands: [] }]);
     assert.equal(await toggle("one", true), false);
     await assert.rejects(toggle("two", true), { code: "23505" });
     await assert.rejects(db.exec("update whatsapp_report_users set branch_id='gr' where phone='one'"), { code: "23514" });

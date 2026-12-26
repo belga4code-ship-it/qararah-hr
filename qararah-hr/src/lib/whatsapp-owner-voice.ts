@@ -1,5 +1,6 @@
 import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { usesSimplifiedReports } from "@/lib/whatsapp-report-policy";
 
 const maxBytes = 1024 * 1024;
 const maxSeconds = 30;
@@ -18,10 +19,12 @@ const clarify = "اختر أمرًا واحدًا فقط، صوتًا أو كت�
 const unavailable = "الأوامر الصوتية غير مفعّلة حاليًا. اكتب «القائمة» لعرض الخيارات.";
 const failed = "تعذر فهم التسجيل. أرسل ملاحظة صوتية قصيرة حتى ٣٠ ثانية أو اكتب «القائمة».";
 
-export async function isHoldingOwner(db: ReturnType<typeof createAdminClient>, phone: string) {
+export async function canUseSimplifiedChannel(
+  db: ReturnType<typeof createAdminClient>, phone: string, channel: "voice" | "visual",
+) {
   const { data, error } = await db.from("whatsapp_report_users")
-    .select("enabled,branch_id,owner_mode").eq("phone", phone).maybeSingle();
-  return !error && data?.enabled === true && data.branch_id === "holding" && data.owner_mode === true;
+    .select("enabled,branch_id,owner_mode,simplified_reports").eq("phone", phone).maybeSingle();
+  return !error && !!data && usesSimplifiedReports(data) && (channel === "visual" || data.owner_mode === true);
 }
 
 function normalized(text: string) {

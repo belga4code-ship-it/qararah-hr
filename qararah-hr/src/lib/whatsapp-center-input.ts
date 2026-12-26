@@ -66,7 +66,7 @@ export const shortcuts = new Map([
   ["22", "تحديث"],
 ]);
 
-// Short, unambiguous words for the simplified menu. Only route these after checking owner_mode.
+// Short, unambiguous words for the simplified menu. Only route after checking usesSimplifiedReports.
 export const ownerWords = new Map([
   ["المزيد", "more"],
   ["الفروع والمندوبين", "team"],

@@ -1,6 +1,6 @@
 import { ownerButtonCommand, cloudButtonPayload } from "@/lib/whatsapp-owner";
 import { ownerImage } from "@/lib/whatsapp-owner-image";
-import { isHoldingOwner, readOwnerVoice, cloudVoice, type CloudAudio } from "@/lib/whatsapp-owner-voice";
+import { canUseSimplifiedChannel, readOwnerVoice, cloudVoice, type CloudAudio } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
 import { isCenterInput } from "@/lib/whatsapp-center-input";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     if (!sender) return;
     let phrase = audio ? "[voice]" : button || normalizeCommand(message.text?.body || "");
     if (audio || button) {
-      if (!await isHoldingOwner(db, sender)) return;
+      if (!await canUseSimplifiedChannel(db, sender, audio ? "voice" : "visual")) return;
     } else {
       const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
       if (!isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
       if (audio) {
         operation.stopWaiting();
         const voice = await readOwnerVoice(() => cloudVoice(audio));
-        if (!await isHoldingOwner(db, sender)) {
+        if (!await canUseSimplifiedChannel(db, sender, "voice")) {
           await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
           return;
         }
@@ -96,7 +96,8 @@ export async function POST(request: Request) {
         return;
       }
       const result = await evaluateReportRequest(sender, phrase, { saveInteraction: true });
-      if ((audio || button || "quickMenu" in result || "imageReport" in result) && !await isHoldingOwner(db, sender)) {
+      if ((audio || button || "quickMenu" in result || "imageReport" in result) &&
+          !await canUseSimplifiedChannel(db, sender, audio ? "voice" : "visual")) {
         await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
         return;
       }
