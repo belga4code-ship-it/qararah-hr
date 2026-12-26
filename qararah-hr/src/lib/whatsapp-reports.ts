@@ -1,3 +1,5 @@
+import { handleCenter, clearCenter } from "@/lib/whatsapp-centers";
+import { centerInput, legacyRequests } from "@/lib/whatsapp-center-input";
 import { isCatalogChoice, isCatalogRequest, parseCatalogRequest } from "@/lib/whatsapp-catalog-policy";
 import { beginBranchDialogue, readBranchDialogue, claimBranchDialogue, finishBranchDialogue } from "@/lib/whatsapp-branch-dialogue-store";
 import "server-only";
@@ -571,12 +573,14 @@ async function runWhatsAppBranchReport(reportKey: string, branchId: string, requ
 export async function evaluateReportRequest(sender: string, phrase: string, options: { saveInteraction?: boolean } = {}) {
   const db = createAdminClient();
   const phone = normalizePhone(sender);
-  const commandText = normalizeCommand(phrase);
+  const raw = normalizeCommand(phrase);
+  const commandText = legacyRequests.get(centerInput(raw)) || raw;
   const { data: user, error: userError } = await db.from("whatsapp_report_users").select("name,branch_id,enabled,allowed_commands")
     .eq("phone", phone || "invalid").maybeSingle();
   if (userError) throw userError;
   if (!user?.enabled) return { status: "denied" as const, userName: null, reportKey: null, branch: null, source: null, text: "" };
   if (isCatalogRequest(commandText)) {
+    if (options.saveInteraction) await clearCenter(phone);
     let catalogPhrase = commandText;
     if (isCatalogChoice(commandText)) {
       const session = options.saveInteraction ? await readBranchDialogue(phone) : null;
@@ -602,6 +606,12 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
   const { data: commands, error: commandError } = await db.from("whatsapp_report_commands")
     .select("phrase,report_key,branch_id,enabled").eq("enabled", true);
   if (commandError) throw commandError;
+  if (raw !== commandText) {
+    if (options.saveInteraction) await clearCenter(phone);
+  } else {
+    const result = await handleCenter(phone, commandText, user, commands || [], Boolean(options.saveInteraction), assertErpAccess);
+    if (result) return result;
+  }
   if (isHelpCommand(commandText)) {
     const text = helpMenu(user, commands || []);
     return { status: "success" as const, userName: user.name, reportKey: "help", branch: null, source: null, text };

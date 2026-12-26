@@ -15,6 +15,7 @@ export type ReportExport = {
   source: string;
   updatedAt: string;
   summary: string[];
+  chart?: { label: string; value: number }[];
   formats?: ("excel" | "pdf")[];
   retryPermissions?: string[];
   columns: string[];

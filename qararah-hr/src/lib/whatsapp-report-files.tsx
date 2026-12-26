@@ -34,6 +34,13 @@ const styles = StyleSheet.create({
   metadata: { textAlign: "right", marginBottom: 4, color: "#526777" },
   summary: { marginTop: 12, marginBottom: 10, padding: 10, backgroundColor: "#edf6f4", borderRadius: 5 },
   summaryLine: { textAlign: "right", fontSize: 11, marginBottom: 2 },
+  chart: { paddingHorizontal: 12, paddingVertical: 5, marginBottom: 10, borderWidth: .7,
+    borderColor: "#cde3de", borderRadius: 6 },
+  chartHeading: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between" },
+  chartRow: { flexDirection: "row-reverse", alignItems: "center", gap: 12, height: 20 },
+  chartLabel: { width: "28%", overflow: "hidden", textAlign: "right", maxLines: 1, textOverflow: "ellipsis" },
+  track: { flex: 1, height: 9, backgroundColor: "#edf3f3", borderRadius: 3 },
+  chartValue: { width: 110, textAlign: "right", fontWeight: 700, maxLines: 1 },
   section: { textAlign: "right", color: "#176e65", fontWeight: 700, fontSize: 13, marginBottom: 5 },
   row: { flexDirection: "row-reverse", borderBottomWidth: .5, borderBottomColor: "#d9e7e4" },
   tableHead: { backgroundColor: "#dbeee9", borderBottomColor: "#176e65", borderBottomWidth: 1 },
@@ -44,11 +51,55 @@ const styles = StyleSheet.create({
     borderTopWidth: .5, borderTopColor: "#d9e7e4", paddingTop: 5, color: "#526777", fontSize: 8 },
 });
 
+function PdfChart({ chart }: Pick<ReportExport, "chart">) {
+  const valid = chart?.filter(point => Number.isFinite(point.value));
+  if (!valid?.length) return null;
+
+  // React PDF cannot ellipsize an unbroken word with hyphenation disabled.
+  const points = valid.slice(0, 8).map(({ label, value }) => ({
+    label: label.trim().slice(0, 128).replace(/\s+/g, " ")
+      .replace(/(\S{19})\S{2,}/gu, "$1…") || "—",
+    value: wholeReportNumber(value),
+  }));
+  // Normalize before adding the two ranges so even opposite extremes cannot overflow.
+  const peak = Math.max(1, ...points.map(point => Math.abs(point.value)));
+  const ratios = points.map(point => point.value / peak);
+  const negative = -Math.min(0, ...ratios);
+  const span = negative + Math.max(0, ...ratios) || 1;
+  const zero = negative / span * 100;
+
+  const percent = (n: number) => `${n.toFixed(5)}%` as const;
+  return <View wrap={false} style={styles.chart}>
+    <View style={styles.chartHeading}>
+      <Text style={styles.section}>مقارنة القيم</Text>
+      {valid.length > points.length && <Text style={styles.metadata}>
+        أول {number.format(points.length)} من {number.format(valid.length)}
+      </Text>}
+    </View>
+    {points.map(({ label, value }, index) => {
+      const color = value < 0 ? "#b54832" : value > 0 ? "#176e65" : "#526777";
+      const width = Math.abs(ratios[index]) / span * 100;
+      const amount = Math.abs(value) >= 1e18 ? value.toExponential(3) : number.format(value);
+      return <View key={index} style={styles.chartRow}>
+        <Text style={styles.chartLabel}>{label}</Text>
+        <View style={styles.track}>
+          {width > 0 && <View style={{ position: "absolute", height: 9, borderRadius: 2,
+            backgroundColor: color, left: percent(value < 0 ? zero - width : zero), width: percent(width) }} />}
+          <View style={{ position: "absolute", top: -2, height: 13, width: 1,
+            backgroundColor: "#70918e", left: percent(zero) }} />
+        </View>
+        <Text style={[styles.chartValue, { color }]}>{amount}</Text>
+      </View>;
+    })}
+  </View>;
+}
+
 function PdfReport({ report }: { report: ReportExport }) {
   const visibleRows = report.key === "customer_group_sales" ? report.rows.slice(0, 30) :
     report.key.startsWith("customer_group_") ? report.rows : report.rows.slice(0, 200);
   const wide = report.columns.length >= 10;
   const widths = report.columns.map((_, index) => {
+    if (wide && report.key === "center_reps") return [3, 12, 7, 5][index] ?? 73 / (report.columns.length - 4);
     if (wide && report.key === "customer_group_sales") return index === 0 ? 24 :
       index === report.columns.length - 1 ? 10 : 66 / (report.columns.length - 2);
     if (wide && report.key === "customer_group_profit") return index === 0 ? 20 :
@@ -66,7 +117,8 @@ function PdfReport({ report }: { report: ReportExport }) {
       <Text style={styles.metadata}>المصدر: {report.source} · آخر تحديث/إعداد: {arabicTime(report.updatedAt)}</Text>
       <View style={styles.summary}>{report.summary.map((line, index) =>
         <Text key={index} style={styles.summaryLine}>{line}</Text>)}</View>
-      <Text style={styles.section}>التفاصيل</Text>
+      <PdfChart chart={report.chart} />
+      <Text minPresenceAhead={report.chart?.length ? 45 : 0} style={styles.section}>التفاصيل</Text>
       <View style={[styles.row, styles.tableHead]} fixed>{report.columns.map((column, index) =>
         <Text key={index} style={[styles.cell, styles.headCell, { width: `${widths[index]}%` }]}>{column}</Text>)}</View>
       {visibleRows.map((row, rowIndex) => <View key={rowIndex} style={styles.row} wrap={false}>

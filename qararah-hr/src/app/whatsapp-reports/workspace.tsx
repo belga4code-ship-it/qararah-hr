@@ -266,6 +266,19 @@ export default function WhatsAppReportsWorkspace() {
                 (user.branch_id === "holding" || user.branch_id === command.branch_id) && user.allowed_commands.includes(command.phrase))}
                 onChange={e => void act({ action: "permissions", phone: user.phone, report_key: report.key, enabled: e.target.checked })} />
               <span>{report.label}</span></label>)}</div>
+            <h3>مراكز قرارة 365</h3>
+            <p>فعّل كل فرع على حدة. مركز المبيعات يشمل التحصيل والعملاء، وأداء المندوبين يشمل الأرباح.
+              أرسل «القائمة» في واتساب أو اكتب «مركز المبيعات» أو «أداء المندوبين».</p>
+            {!data.commands.some(c => c.report_key === "sales_center") && <p>طبّق ترحيل مراكز واتساب لعرض الصلاحيات.</p>}
+            <div className={styles.choiceGrid}>{data.commands.filter(c =>
+              ["sales_center","reps_center"].includes(c.report_key) &&
+              (user.branch_id === "holding" || user.branch_id === c.branch_id)).map(c =>
+              <label key={c.phrase} className={styles.choice}>
+                <input type="checkbox" disabled={busy || !c.enabled} checked={user.allowed_commands.includes(c.phrase)}
+                  onChange={e => void act({ action:"permissions", phone:user.phone, report_key:c.report_key,
+                    branch_id:c.branch_id, enabled:e.target.checked })} />
+                <span>{c.phrase}</span>
+              </label>)}</div>
             <button type="button" className={user.enabled ? styles.textDangerButton : styles.secondaryButton}
               disabled={busy} onClick={() => void act({ action: "user_status", phone: user.phone, enabled: !user.enabled })}>
               {user.enabled ? "إيقاف هذا الرقم" : "تفعيل هذا الرقم"}</button>

@@ -103,7 +103,8 @@ export async function POST(request: Request) {
   if (input.action === "permissions") {
     const phone = normalizePhone(String(input.phone || ""));
     const key = String(input.report_key || "");
-    if (!phone || !reportTypes.some(report => report.key === key) || typeof input.enabled !== "boolean")
+    const center = key === "sales_center" || key === "reps_center";
+    if (!phone || (!center && !reportTypes.some(report => report.key === key)) || typeof input.enabled !== "boolean")
       return Response.json({ error: "بيانات الصلاحية غير صالحة." }, { status: 400 });
     const { data: user, error: userError } = await db.from("whatsapp_report_users")
       .select("branch_id,allowed_commands").eq("phone", phone).single();
@@ -113,8 +114,10 @@ export async function POST(request: Request) {
     const { data: commands, error: commandError } = await db.from("whatsapp_report_commands")
       .select("phrase,branch_id").eq("report_key", key).eq("enabled", true);
     if (commandError) return Response.json({ error: commandError.message }, { status: 500 });
-    const phrases = (commands || []).filter(command => user.branch_id === "holding" || command.branch_id === user.branch_id)
+    const phrases = (commands || []).filter(command => (!center || command.branch_id === input.branch_id) &&
+      (user.branch_id === "holding" || command.branch_id === user.branch_id))
       .map(command => command.phrase);
+    if (center && !phrases.length) return Response.json({ error: "الفرع غير متاح لهذا الرقم." }, { status: 403 });
     const allowed = new Set<string>(user.allowed_commands || []);
     for (const phrase of phrases) if (input.enabled) allowed.add(phrase); else allowed.delete(phrase);
     const { error } = await db.from("whatsapp_report_users").update({ allowed_commands: [...allowed] }).eq("phone", phone);
@@ -124,7 +127,7 @@ export async function POST(request: Request) {
     const phrase = String(input.phrase || "").normalize("NFKC").trim();
     const branch = String(input.branch_id || "");
     const reportKey = String(input.report_key || "branch_manager");
-    if (!phrase || phrase.length > 100 || !reportTypes.some(report => report.key === reportKey) ||
+    if (/^(مركز المبيعات|أداء المندوبين) /.test(phrase) || !phrase || phrase.length > 100 || !reportTypes.some(report => report.key === reportKey) ||
       (["branch_comparison", "attendance_today"].includes(reportKey) && branch !== "holding") ||
       !["holding","gr","enbaak","tameer","sabaa","ain_zara","wadi_al_rabee"].includes(branch))
       return Response.json({ error: "الأمر أو الفرع غير صالح." }, { status: 400 });

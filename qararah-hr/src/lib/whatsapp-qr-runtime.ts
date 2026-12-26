@@ -1,3 +1,4 @@
+import { isCenterInput } from "@/lib/whatsapp-center-input";
 import { isCatalogRequest } from "@/lib/whatsapp-catalog-policy";
 import { readBotCatalog } from "@/lib/whatsapp-catalog-drive";
 import "server-only";
@@ -100,7 +101,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
   const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-  if (!isCatalogRequest(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+  if (!isCatalogRequest(phrase) && !isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
     !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
   const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",

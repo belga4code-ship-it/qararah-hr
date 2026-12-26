@@ -37,6 +37,8 @@ test("two WhatsApp requests create one regional sales report and let the manager
   const db = { from: table => ({ select: () => ({ eq: () => table === "whatsapp_report_users" ?
     { maybeSingle: async () => ({ data: user, error: null }) } : Promise.resolve({ data: commands, error: null }) }) }) };
   const evalMocks = { "server-only": {}, "node:crypto": nativeRequire("node:crypto"),
+    "@/lib/whatsapp-centers": {handleCenter: async () => null},
+    "@/lib/whatsapp-center-input": {centerInput: s => s, legacyRequests: new Map()},
     "@/lib/whatsapp-catalog-policy": { isCatalogRequest: () => false },
     "@/lib/supabase/admin": { createAdminClient: () => db }, "@/lib/whatsapp-report-policy": policy,
     "@/lib/whatsapp-report-metrics": metrics, "@/lib/whatsapp-branch-dialogue": dialogue,
