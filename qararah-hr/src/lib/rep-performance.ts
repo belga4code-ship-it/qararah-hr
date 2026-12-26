@@ -1,3 +1,5 @@
+import type { CollectionGroupRow } from "./customer-group-collections";
+
 // All money is in the branch company's base currency.
 export type TeamLine = { person: string; percent: number };
 export type RepSettings = { groups?: Record<string, string>; targets?: Record<string, Record<string, number>> };
@@ -12,12 +14,13 @@ export type Bill = {
   discount: number | null;
   team: TeamLine[] | null;
 };
-export type Payment = { bill: string; value: number };
+export type RepCollections = { byRep: Map<string, number>; unassigned: number };
 export type Inputs = {
   month: string;
   bills: Bill[];
   references: Bill[];
-  payments: Payment[] | null;
+  collections: RepCollections | null;
+  ledgerPayments: Map<string, number> | null;
   debts: Map<string, number> | null;
   profits: Map<string, number> | null;
   existing: Set<string> | null;
@@ -35,6 +38,35 @@ const namedCustomerGroups: Record<string, readonly string[]> = {
 };
 export function approvedCustomerGroups(branch: string): Record<string, string> {
   return Object.fromEntries((namedCustomerGroups[branch] ?? []).map(name => [name, name]));
+}
+export function repCustomerAccounts(
+  report: { rows: CollectionGroupRow[]; receiptsAvailable: boolean },
+  groups: Record<string, string>,
+  currency: string,
+) {
+  const persons = [...new Set(Object.values(groups))];
+  const debts = new Map<string, number>(persons.map(person => [person, 0]));
+  const ledgerPayments = new Map(debts);
+  const collections = report.receiptsAvailable ? { byRep: new Map(debts), unassigned: 0 } : null;
+  let otherCurrencies = false;
+  let unassignedDebt = false;
+  for (const row of report.rows) {
+    if (row.currency.toUpperCase() !== currency) {
+      otherCurrencies = true;
+      continue;
+    }
+    const person = Object.hasOwn(groups, row.group) ? groups[row.group] : null;
+    if (!person) {
+      unassignedDebt ||= row.closingDebt > 0;
+      if (collections) collections.unassigned += row.totalCashReceived ?? 0;
+      continue;
+    }
+    const ledgerPaid = row.months.reduce((total, period) => total + period.ledgerPaid, 0);
+    debts.set(person, debts.get(person)! + row.closingDebt);
+    ledgerPayments.set(person, ledgerPayments.get(person)! + ledgerPaid);
+    if (collections) collections.byRep.set(person, collections.byRep.get(person)! + (row.totalCashReceived ?? 0));
+  }
+  return { collections, ledgerPayments, debts, otherCurrencies, unassignedDebt };
 }
 export function monthRange(month: string, today: string) {
   if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month) || month > today.slice(0, 7)) throw Error("Invalid month");
@@ -97,9 +129,7 @@ function bucket(person: string) {
     returns: 0,
     returnCount: 0,
     discount: 0 as number | null,
-    due: null as number | null,
     profit: 0 as number | null,
-    paid: 0 as number | null,
     customers: new Set<string>(),
     fresh: new Set<string>(),
   };
@@ -108,7 +138,7 @@ function add(current: number | null, value: number | null | undefined, fraction:
   return current === null || value == null ? null : current + value * fraction;
 }
 export function performance(input: Inputs) {
-  const { bills, month, settings, profits, existing, payments, debts } = input;
+  const { bills, month, settings, profits, existing, collections, ledgerPayments, debts } = input;
   const lookup = new Map([...input.references, ...bills].map((b) => [b.id, b]));
   if (new Set(bills.map((b) => b.id)).size !== bills.length) throw Error("Duplicate invoices");
   const people = new Map<string, ReturnType<typeof bucket>>();
@@ -128,7 +158,7 @@ export function performance(input: Inputs) {
     total: 0,
     unassigned: 0,
     priorMissing: 0,
-    unassignedReceipts: 0,
+    unassignedReceipts: collections?.unassigned ?? null,
     groups: [] as string[],
   };
   const groups = new Set<string>();
@@ -171,18 +201,8 @@ export function performance(input: Inputs) {
       }
     }
   }
-  for (const payment of payments ?? []) {
-    const bill = lookup.get(payment.bill);
-    const link = bill && allocation(bill, lookup, settings);
-    if (!link) {
-      audit.unassignedReceipts += payment.value;
-      continue;
-    }
-    for (const line of link.lines) {
-      const rep = get(line.person);
-      rep.paid = add(rep.paid, payment.value, line.percent / 100);
-    }
-  }
+  for (const [name, value] of collections?.byRep ?? []) if (value !== 0) get(name);
+  for (const [name, value] of ledgerPayments ?? []) if (value !== 0) get(name);
   audit.groups = [...groups].sort().slice(0, 15);
   for (const [name, balance] of debts ?? []) if (balance > 0) get(name);
   const targets = settings.targets?.[month] ?? {};
@@ -194,7 +214,8 @@ export function performance(input: Inputs) {
       ...rep,
       customers: customers.size,
       fresh: existing ? fresh.size : null,
-      paid: payments ? rep.paid : null,
+      paid: collections?.byRep.get(rep.person) ?? null,
+      ledgerPaid: ledgerPayments?.get(rep.person) ?? null,
       due: debts?.has(rep.person) ? debts.get(rep.person)! : null,
       profit: profits && hasSales ? rep.profit : null,
       growth:
@@ -212,6 +233,5 @@ export type BranchReport = ReturnType<typeof performance> & {
   warnings: string[];
   verified: boolean;
   priorAvailable: boolean;
-  paymentsAvailable: boolean;
 };
 export type Rep = BranchReport["reps"][number];

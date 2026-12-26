@@ -14,7 +14,7 @@ export type CustomerGroupCollectionsReport = ReturnType<typeof analyzeCustomerGr
 export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; from?: string; includeCustomers?: boolean } = {}): Promise<CustomerGroupCollectionsReport> {
   const current = tripoliDate();
   const currentYear = Number(current.slice(0, 4));
-  if (!Number.isInteger(year) || year < 2020 || year > currentYear) throw new Error("اختر سنة صحيحة حتى السنة الحالية.");
+  if (!Number.isInteger(year) || year < 2000 || year > currentYear) throw new Error("اختر سنة صحيحة حتى السنة الحالية.");
   const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.company || !config.key || !config.secret || !config.url)
     throw new Error("ربط ERPNext لهذا الفرع غير مهيأ.");

@@ -10,7 +10,7 @@ type Individual = Rep & { key: string; branch: string; priorAvailable: boolean }
 const metrics = {
   sales: "صافي المبيعات",
   profit: "إجمالي الربح",
-  paid: "التحصيل",
+  paid: "تحصيل مجموعة العملاء",
   achievement: "تحقيق المستهدف",
   fresh: "العملاء الجدد",
   due: "المديونيات",
@@ -67,7 +67,8 @@ function Card({ rep: r, unit }: { rep: Individual; unit: string }) {
     ["الإنجاز", ratio(r.achievement)],
     ["النمو", r.growth === null ? "—" : percent(r.growth)],
     ["الشهر السابق", r.priorAvailable ? fmt(r.prior) : "—"],
-    ["التحصيل", fmt(r.paid)],
+    ["تحصيل مجموعة العملاء", fmt(r.paid)],
+    ["السداد في تحليل المدينين", fmt(r.ledgerPaid)],
     ["مديونية العملاء", fmt(r.due)],
     ["الخصم الإضافي", fmt(r.discount)],
     ["المرتجعات", fmt(r.returns)],
@@ -171,8 +172,8 @@ export default function Dashboard({ today, branches }: { today: string; branches
         },
         {
           name: "التحصيل",
-          headers: ["المندوب", "الفرع", "سندات القبض", "مديونية العملاء", "الخصم", "المرتجعات"],
-          rows: visible.map((r) => [r.person, r.branch, r.paid, r.due, r.discount, r.returns]),
+          headers: ["المندوب", "الفرع", "تحصيل المجموعة", "السداد في تحليل المدينين", "مديونية العملاء", "المرتجعات"],
+          rows: visible.map((r) => [r.person, r.branch, r.paid, r.ledgerPaid, r.due, r.returns]),
         },
         {
           name: "النشاط",
@@ -180,9 +181,9 @@ export default function Dashboard({ today, branches }: { today: string; branches
           rows: visible.map((r) => [r.person, r.branch, r.count, r.customers, r.fresh, r.returnCount]),
         },
         {
-          name: "المستهدفات",
-          headers: ["المندوب", "الفرع", "المستهدف", "الإنجاز %"],
-          rows: visible.map((r) => [r.person, r.branch, r.target, r.achievement]),
+          name: "المستهدفات والخصم",
+          headers: ["المندوب", "الفرع", "المستهدف", "الإنجاز %", "الخصم"],
+          rows: visible.map((r) => [r.person, r.branch, r.target, r.achievement, r.discount]),
         },
         {
           name: "الربط",
@@ -407,7 +408,7 @@ export default function Dashboard({ today, branches }: { today: string; branches
                 <p>
                   بلا ربط {b.report.audit.missing}　·　تعذر التحقق أو نسب غير صحيحة {b.report.audit.invalid}
                   　·　صافي المستبعد {number(b.report.audit.unassigned)}　·　تحصيل غير منسوب{" "}
-                  {!b.report.paymentsAvailable ? "—" : number(b.report.audit.unassignedReceipts)}
+                  {fmt(b.report.audit.unassignedReceipts)}
                 </p>
                 {b.report.audit.groups.length > 0 && (
                   <p>مجموعات تحتاج مراجعة · {b.report.audit.groups.join("، ")}</p>
@@ -432,11 +433,11 @@ export default function Dashboard({ today, branches }: { today: string; branches
           مشارك. الصافي قبل الضريبة وبعد المرتجعات، والخصم هو الخصم الإضافي على الفاتورة.
         </p>
         <p>
-          العميل الجديد هو من لم يشترِ سابقًا من الشركة في ERPNext. التحصيل حصة من سندات قبض الشهر المرتبطة
-          بفواتير، ولو كانت أقدم. المديونية هي مجموع أرصدة العملاء المدينة حتى نهاية الفترة من تحليل المدينين قرارة، حسب مجموعة العميل الحالية وبعملة الشركة.
+          التحصيل هو مجموع سندات القبض المعتمدة خلال الفترة لعملاء المجموعة، حسب مجموعة العميل الحالية. السداد
+          والمديونية يظهران من تحليل المدينين قرارة، وقد يختلف السداد المحاسبي عن مجموع المقبوضات.
         </p>
         <p>
-          الربح إجمالي حسب الفاتورة. تتم مقارنة الشهر الجاري بالأيام المقابلة من الشهر السابق. الرمز — يعني أن
+          العميل الجديد هو من لم يشترِ سابقًا من الشركة. الربح إجمالي حسب الفاتورة. تتم مقارنة الشهر الجاري بالأيام المقابلة من الشهر السابق. الرمز — يعني أن
           القيمة غير متاحة أو لا تنطبق. عند غياب فريق الفاتورة، تُنسب مجموعات العملاء المعتمدة بأسماء أشخاص كما هي؛ وتبقى المجموعات العامة وغير المعتمدة مستبعدة. المستهدفات اختيارية.
         </p>
       </article>

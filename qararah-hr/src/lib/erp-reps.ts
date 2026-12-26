@@ -1,15 +1,15 @@
 import "server-only";
 import { stockRequest } from "./erpnext-stock";
-import { fetchDebts } from "./erpnext-debts";
+import { fetchCustomerGroupCollections } from "./erpnext-group-collections";
 import { fetchBranchCompanyCurrency, type ErpConnection } from "./erpnext-sales";
 import {
   amount,
   approvedCustomerGroups,
+  repCustomerAccounts,
   performance,
   monthRange,
   type Bill,
   type BranchReport,
-  type Payment,
   type TeamLine,
   type RepSettings,
 } from "./rep-performance";
@@ -18,7 +18,6 @@ type RecordRow = Record<string, unknown>;
 type Filter = [string, string, string | number | string[]];
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const invoice = "Sales Invoice";
-const payment = "Payment Entry";
 const batch = 40;
 const headerFields = [
   "name",
@@ -187,49 +186,20 @@ export async function repReport(
     });
   }
   const dates: Filter = ["posting_date", "between", [from, to]];
+  const groups = approvedCustomerGroups(config.id);
+  const [year, monthNumber] = month.split("-").map(Number);
+  const customerAccounts = currency ? optional("تعذر قراءة تحليل المدينين وتحصيل مجموعات العملاء.", () =>
+    fetchCustomerGroupCollections(config.id, year, monthNumber, { asOf: to }),
+  ) : null;
   const current = await readBills([dates], true);
   const prior = await optional("تعذرت قراءة الشهر السابق.", () =>
     readBills([["posting_date", "between", [previousFrom, previousTo]]]),
   );
   const bills = [...current, ...(prior ?? [])];
-  const payments = await optional("تعذر ربط سندات القبض بالفواتير.", async () => {
-    const rows = await list(
-      payment,
-      [
-        "name",
-        "source_exchange_rate",
-        "references.idx",
-        "references.reference_doctype",
-        "references.reference_name",
-        "references.allocated_amount",
-      ],
-      [dates, ["payment_type", "=", "Receive"], ["party_type", "=", "Customer"]],
-      "Payment Entry Reference",
-    );
-    if (rows.some(row => !row.reference_doctype || !row.reference_name))
-      warnings.add("توجد سندات قبض دون مرجع فاتورة؛ لا تدخل في تحصيل المندوبين.");
-    if (rows.some(row => row.reference_doctype && row.reference_doctype !== invoice))
-      warnings.add("توجد مخصصات لسندات قبض على مستندات أخرى غير فواتير البيع؛ لا تدخل في تحصيل المندوبين.");
-    const payments: Payment[] = [];
-    for (const row of rows) {
-      if (!Object.hasOwn(row, "reference_doctype")) throw Error();
-      if (row.reference_doctype !== invoice) continue;
-      const bill = text(row.reference_name),
-        value = amount(row.allocated_amount),
-        rate = amount(row.source_exchange_rate);
-      if (!bill || value === null || rate === null || rate <= 0) throw Error();
-      payments.push({ bill, value: value * rate });
-    }
-    return payments;
-  });
-  const known = new Set(bills.map((b) => b.id));
-  const needed = [
-    ...new Set(
-      [...bills.map((b) => (b.returned ? b.original : "")), ...(payments ?? []).map((p) => p.bill)].filter(
-        (id) => id && !known.has(id),
-      ),
-    ),
-  ];
+  const known = new Set(bills.map(bill => bill.id));
+  const needed = [...new Set(bills
+    .filter(bill => bill.returned && bill.original && !known.has(bill.original))
+    .map(bill => bill.original))];
   const references: Bill[] = [];
   for (let i = 0; i < needed.length; i += batch) {
     const extra = await optional("تعذر جلب بعض الفواتير الأصلية.", () =>
@@ -297,40 +267,27 @@ export async function repReport(
     if (map.size < current.length) warnings.add("ربح بعض الفواتير غير مطابق أو غير متاح.");
     return map;
   });
-  const groups = approvedCustomerGroups(config.id);
-  const debts = await optional("تعذر جلب تحليل المدينين؛ المديونية غير متاحة.", async () => {
-    if (!currency) throw Error("missing currency");
-    const report = await fetchDebts(config.id, to, { balancesOnly: true, withCustomerGroups: true, skipAging: true });
-    if (report.rows.some(row => row.currency.toUpperCase() !== currency)) {
-      warnings.add("توجد مديونيات بعملات مختلفة أو غير محددة؛ لم تُجمع مديونية المندوبين.");
-      return null;
-    }
-    const result = new Map<string, number>(Object.values(groups).map(person => [person, 0]));
-    let unassigned = false;
-    for (const row of report.rows) {
-      const person = Object.hasOwn(groups, row.group) ? groups[row.group] : null;
-      if (!person) { unassigned = true; continue; }
-      result.set(person, (result.get(person) ?? 0) + row.balance);
-    }
-    if (unassigned) warnings.add("توجد مديونيات في مجموعات غير معتمدة لمندوب؛ لم تُنسب لأي مندوب.");
-    return result;
-  });
+  const accountReport = await customerAccounts;
+  const accounts = accountReport && currency ? repCustomerAccounts(accountReport, groups, currency) : null;
+  if (accounts && !accounts.collections) warnings.add("تعذر قراءة سندات القبض؛ التحصيل غير متاح.");
+  if (accounts?.otherCurrencies) warnings.add("توجد أرصدة أو مقبوضات بعملات أخرى أو غير محددة؛ يعرض المركز نتائج عملة الشركة فقط.");
+  if (accounts?.unassignedDebt) warnings.add("توجد مديونيات في مجموعات غير معتمدة لمندوب.");
   const configData = await optional("راجع إعدادات الربط والمستهدفات.", async () => settings(config.id));
   const result = performance({
     month,
     bills,
     references,
-    payments,
-    debts,
+    collections: accounts?.collections ?? null,
+    ledgerPayments: accounts?.ledgerPayments ?? null,
+    debts: accounts?.debts ?? null,
     existing,
     profits,
-    settings: { ...configData, groups: approvedCustomerGroups(config.id) },
+    settings: { ...configData, groups },
   });
   if (!prior) for (const r of result.reps) r.growth = null;
   return {
     ...result,
     priorAvailable: !!prior,
-    paymentsAvailable: payments !== null,
     verified,
     currency,
     warnings: [...warnings],

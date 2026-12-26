@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { performance, monthRange, approvedCustomerGroups } from "../src/lib/rep-performance.ts";
+import { performance, monthRange, approvedCustomerGroups, repCustomerAccounts } from "../src/lib/rep-performance.ts";
+
+import { analyzeCustomerGroupCollections } from "../src/lib/customer-group-collections.ts";
 
 const team = [
   { person: "A", percent: 60 },
@@ -14,7 +16,6 @@ const bill = {
   net: 1000,
   original: "",
   returned: false,
-  due: 200,
   discount: 50,
   team,
 };
@@ -23,7 +24,8 @@ const run = (data) =>
     month: "2026-03",
     bills: [bill],
     references: [],
-    payments: [],
+    collections: { byRep: new Map([["A", 0], ["B", 0]]), unassigned: 0 },
+    ledgerPayments: null,
     debts: null,
     existing: new Set(),
     profits: new Map(),
@@ -31,7 +33,7 @@ const run = (data) =>
     ...data,
   });
 
-test("Shared invoices, original returns, gross margin inputs, assigned receipts and monthly targets", () => {
+test("Shared invoices, original returns, gross margin inputs, monthly targets", () => {
   const { reps, audit } = run({
     bills: [
       bill,
@@ -43,11 +45,6 @@ test("Shared invoices, original returns, gross margin inputs, assigned receipts 
       ["F1", 320],
       ["R", -20],
     ]),
-    payments: [
-      { bill: "F0", value: 150 },
-      { bill: "F1", value: 100 },
-      { bill: "not-linked", value: 30 },
-    ],
     settings: { groups: { retail: "wrong" }, targets: { "2026-03": { A: 600 } } },
   });
   assert.equal(reps.length, 2);
@@ -58,12 +55,10 @@ test("Shared invoices, original returns, gross margin inputs, assigned receipts 
   assert.equal(reps[0].profit, 180);
   assert.equal(reps[0].growth, 80);
   assert.equal(reps[0].achievement, 90);
-  assert.equal(reps[0].paid, 150);
   assert.equal(reps[0].due, 120);
   assert.equal(reps[0].count, 1);
   assert.equal(reps[0].fresh, 1);
   assert.equal(audit.total, 900);
-  assert.equal(audit.unassignedReceipts, 30);
   assert.equal(audit.original, 1);
   assert.equal(audit.linked, 2);
 });
@@ -84,7 +79,7 @@ test("Explicit group mapping applies only to empty teams and never to an unrelat
       { ...bill, id: "R", customer: "other", team: [], returned: true, original: "F1", net: -100 },
     ],
     settings: { groups: { retail: "Sales 1" } },
-    payments: null,
+    collections: null,
     existing: null,
   });
   assert.equal(audit.group, 1);
@@ -137,4 +132,27 @@ test("Customer ledger debts stay independent of monthly invoices and missing led
   assert.equal(result.reps.find(rep => rep.person === "debt only").due, 75);
   assert.equal(run({ debts: null }).reps[0].due, null);
   assert.equal(run({ debts: new Map([["A", 450]]) }).reps.find(rep => rep.person === "B").due, null);
+});
+
+
+test("Receipts follow the current customer group even when they have no invoice or were entered by another user", () => {
+  const rows = [{ month: "2026-03", to: "2026-03-31", rows: [
+    { party: "C1", customer_group: "Previous group", account_currency: "LYD",
+      opening_balance: 200, closing_balance: 70, invoiced_amount: 0, paid_amount: 130, return_amount: 0 },
+  ] }];
+  const groups = new Map([["C1", "Group A"], ["C2", "General"], ["C3", "Group B"]]);
+  const paid = [
+    { name: "P1", party: "C1", posting_date: "2026-03-05", paid_amount: 100,
+      paid_from_account_currency: "LYD", owner: "clerk" },
+    { name: "P2", party: "C2", posting_date: "2026-03-06", paid_amount: 30, paid_from_account_currency: "LYD" },
+    { name: "P3", party: "C3", posting_date: "2026-03-07", paid_amount: 25, paid_from_account_currency: "LYD" },
+  ];
+  const report = analyzeCustomerGroupCollections(rows, paid, groups);
+  const accounts = repCustomerAccounts({ ...report, receiptsAvailable: true }, { "Group A": "A", "Group B": "B" }, "LYD");
+  const result = run({ ...accounts, bills: [] });
+  assert.equal(result.reps.find(rep => rep.person === "A").paid, 100);
+  assert.equal(result.reps.find(rep => rep.person === "A").ledgerPaid, 130);
+  assert.equal(result.reps.find(rep => rep.person === "A").due, 70);
+  assert.equal(result.reps.find(rep => rep.person === "B").paid, 25);
+  assert.equal(result.audit.unassignedReceipts, 30);
 });
