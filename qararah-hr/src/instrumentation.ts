@@ -1,6 +1,11 @@
 // Restore the QR socket when the persistent Node server restarts.
 export function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.WHATSAPP_QR_ALLOWED !== "true") return;
+  if (process.env.RENDER_EXTERNAL_HOSTNAME === "qararah-hr.onrender.com" &&
+      process.env.RENDER_WEB_CONCURRENCY && process.env.NEXT_PHASE !== "phase-production-build") {
+    void import("@/lib/whatsapp-daily-debt").then(({ startDailyDebtSchedule }) => startDailyDebtSchedule())
+      .catch(() => console.error("Daily debt schedule could not start."));
+  }
   setTimeout(() => {
     void (async () => {
       const { createAdminClient } = await import("@/lib/supabase/admin");

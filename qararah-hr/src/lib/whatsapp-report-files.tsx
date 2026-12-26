@@ -168,6 +168,9 @@ function PdfReport({ report }: { report: ReportExport }) {
 }
 
 function excelReport(report: ReportExport) {
+  const excelValue = (value: ReportExport["rows"][number][number]) =>
+    typeof value === "number" && !report.excelDecimalAmounts ? wholeReportNumber(value) : value ?? "";
+  const numberFormat = report.excelDecimalAmounts ? "#,##0.###;[Red](#,##0.###)" : "#,##0;[Red](#,##0)";
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Qararah HR";
   workbook.created = new Date();
@@ -203,11 +206,11 @@ function excelReport(report: ReportExport) {
     cell.alignment = { horizontal: "right", vertical: "middle" };
   });
   for (const values of report.rows) {
-    const row = sheet.addRow(values.map(value => typeof value === "number" ? wholeReportNumber(value) : value ?? ""));
+    const row = sheet.addRow(values.map(excelValue));
     row.eachCell(cell => {
       cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
       cell.font = { name: "Arial", size: 10 };
-      if (typeof cell.value === "number") cell.numFmt = "#,##0;[Red](#,##0)";
+      if (typeof cell.value === "number") cell.numFmt = numberFormat;
     });
     if (row.number % 2 === 0) row.eachCell(cell => {
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF6FAF9" } };
@@ -218,7 +221,9 @@ function excelReport(report: ReportExport) {
   sheet.views = [{ state: "frozen", ySplit: header.number, rightToLeft: true }];
   report.columns.forEach((column, index) => { sheet.getColumn(index + 1).width =
     Math.max(17, Math.min(42, column.length + (index === 0 ? 14 : 8))); });
-  for (const note of ["الأرقام بدون كسور بحذف الجزء العشري؛ المراجعة الدقيقة من القيم الأصلية في النظام.", ...(report.notes || [])]) {
+  const precisionNote = report.excelDecimalAmounts ? [] :
+    ["الأرقام بدون كسور بحذف الجزء العشري؛ المراجعة الدقيقة من القيم الأصلية في النظام."];
+  for (const note of [...precisionNote, ...(report.notes || [])]) {
     const row = sheet.addRow([note]);
     sheet.mergeCells(row.number, 1, row.number, width);
     row.getCell(1).font = { name: "Arial", italic: true, color: { argb: "FF8C4E16" } };
@@ -230,9 +235,9 @@ function excelReport(report: ReportExport) {
     extraHeader.eachCell(cell => { cell.font = { name: "Arial", bold: true, color: { argb: "FF164B49" } };
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDDEFEA" } }; });
     for (const values of section.rows) {
-      const row = extra.addRow(values.map(value => typeof value === "number" ? wholeReportNumber(value) : value ?? ""));
+      const row = extra.addRow(values.map(excelValue));
       row.eachCell(cell => { cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
-        if (typeof cell.value === "number") cell.numFmt = "#,##0;[Red](#,##0)"; });
+        if (typeof cell.value === "number") cell.numFmt = numberFormat; });
     }
     extra.columns.forEach((column, index) => { column.width = index < 3 ? 28 : 18; });
     if (section.rows.length) extra.autoFilter = { from: { row: 1, column: 1 },

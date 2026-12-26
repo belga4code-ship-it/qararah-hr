@@ -17,6 +17,7 @@ export type ReportExport = {
   summary: string[];
   chart?: { label: string; value: number }[];
   formats?: ("excel" | "pdf")[];
+  excelDecimalAmounts?: boolean;
   retryPermissions?: string[];
   columns: string[];
   rows: ReportCell[][];
