@@ -8,81 +8,232 @@ import * as sales from "../src/lib/sales-command.ts";
 import * as reps from "../src/lib/rep-performance.ts";
 
 function compile(name, mocks) {
-  const {outputText} = ts.transpileModule(readFileSync("src/lib/"+name+".ts","utf8"),
-    {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
-  const mod={exports:{}};
-  new Function("module","exports","require",outputText)(mod,mod.exports,key=>mocks[key]);
+  const { outputText } = ts.transpileModule(readFileSync("src/lib/" + name + ".ts", "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const mod = { exports: {} };
+  new Function("module", "exports", "require", outputText)(mod, mod.exports, (key) => mocks[key]);
   return mod.exports;
 }
-const base={"@/lib/whatsapp-branch-dialogue-policy":branches};
-const input=compile("whatsapp-center-input",base);
-function setup(){
-  const sessions=new Map(), calls=[];
-  const commands=["sales_center","reps_center"].flatMap(report_key=>branches.branchOptions.map(
-    ({id})=>({report_key,branch_id:id,phrase:report_key+" "+id,enabled:true})));
-  const user={branch_id:"holding",enabled:true,name:"مدير",allowed_commands:commands.map(c=>c.phrase)};
-  const db={from:()=>({
-    upsert:async row=>{sessions.set(row.phone,structuredClone(row));return {};},
-    delete:()=>({eq:(_,phone)=>sessions.delete(phone)}),
-    select:()=>({eq:(_,phone)=>({gt:(_,now)=>({maybeSingle:async()=>{
-      const row=sessions.get(phone);
-      return {data:row?.expires_at>now?structuredClone(row):null};
-    }})})})
-  })};
-  const run=async (...args)=>{calls.push(args);return {summary:["ملخص"],source:"ERPNext"};};
-  const api=compile("whatsapp-centers",{...base,"@/lib/whatsapp-center-input":input,
-    "@/lib/whatsapp-report-policy":policy,"@/lib/sales-command":sales,"@/lib/rep-performance":reps,
-    "@/lib/whatsapp-branch-dialogue-store":{cancelBranchDialogue:async()=>{}},
-    "@/lib/qararah-exchange":{tripoliDate:()=>"2026-01-18"},
-    "@/lib/supabase/admin":{createAdminClient:()=>db},
-    "@/lib/whatsapp-center-sales":{centerSales:run},"@/lib/whatsapp-center-reps":{centerReps:run}});
-  const send=(text,phone="a",save=true)=>api.handleCenter(phone,text,user,commands,save,()=>{});
-  return {send,user,sessions,calls};
+const base = { "@/lib/whatsapp-branch-dialogue-policy": branches };
+const input = compile("whatsapp-center-input", base);
+function setup() {
+  const sessions = new Map(),
+    calls = [];
+  const commands = ["sales_center", "reps_center"].flatMap((report_key) =>
+    branches.branchOptions.map(({ id }) => ({
+      report_key,
+      branch_id: id,
+      phrase: report_key + " " + id,
+      enabled: true,
+    })),
+  );
+  const user = {
+    branch_id: "holding",
+    enabled: true,
+    name: "مدير",
+    allowed_commands: commands.map((c) => c.phrase),
+  };
+  const favorites = [];
+  const db = {
+    from: (table) =>
+      table === "whatsapp_favorites"
+        ? {
+            insert: async (row) => {
+              favorites.push(structuredClone(row));
+              return {};
+            },
+            delete: () => ({
+              eq: (_, phone) => ({
+                eq: (_, slot) => {
+                  const i = favorites.findIndex((row) => row.slot === slot && row.phone === phone);
+                  if (i >= 0) favorites.splice(i, 1);
+                  return {};
+                },
+              }),
+            }),
+            select: () => ({
+              eq: (_, phone) => ({
+                order: () => ({ data: structuredClone(favorites.filter((row) => row.phone === phone)) }),
+              }),
+            }),
+          }
+        : table === "whatsapp_report_users"
+          ? { select: () => ({ eq: () => ({ maybeSingle: () => ({ data: user }) }) }) }
+          : {
+              upsert: async (row) => {
+                sessions.set(row.phone, structuredClone(row));
+                return {};
+              },
+              delete: () => ({ eq: (_, phone) => sessions.delete(phone) }),
+              select: () => ({
+                eq: (_, phone) => ({
+                  gt: (_, now) => ({
+                    maybeSingle: async () => {
+                      const row = sessions.get(phone);
+                      return { data: row?.expires_at > now ? structuredClone(row) : null };
+                    },
+                  }),
+                }),
+              }),
+            },
+  };
+  const run = async (...args) => {
+    calls.push(args);
+    return { summary: ["ملخص"], source: "ERPNext" };
+  };
+  const api = compile("whatsapp-centers", {
+    ...base,
+    "@/lib/whatsapp-sales-view": compile("whatsapp-sales-view", {}),
+    "@/lib/whatsapp-menu": compile("whatsapp-menu", { "@/lib/whatsapp-report-policy": policy }),
+    "@/lib/whatsapp-favorites": compile("whatsapp-favorites", {
+      "@/lib/supabase/admin": { createAdminClient: () => db },
+    }),
+    "@/lib/whatsapp-executive": { executive: run },
+    "@/lib/whatsapp-center-input": input,
+    "@/lib/whatsapp-report-policy": policy,
+    "@/lib/sales-command": sales,
+    "@/lib/rep-performance": reps,
+    "@/lib/whatsapp-branch-dialogue-store": { cancelBranchDialogue: async () => {} },
+    "@/lib/qararah-exchange": { tripoliDate: () => "2026-01-18" },
+    "@/lib/supabase/admin": { createAdminClient: () => db },
+    "@/lib/whatsapp-center-sales": { centerSales: run },
+    "@/lib/whatsapp-center-reps": { centerReps: run },
+  });
+  const send = (text, phone = "a", save = true) =>
+    api.handleCenter(phone, text, user, commands, save, () => {});
+  return { send, user, sessions, calls, favorites, commands };
 }
-test("menu, region, custom dates, file formats and revocation",async()=>{
-  const {send,user,calls}=setup();
-  assert.equal(await send("1"),null);
-  assert.match((await send("السلام عليكم")).text,/المبيعات/);
-  assert.match((await send("١")).text,/طرابلس/);
-  assert.match((await send("11")).text,/مخصصة/);
+test("menu, region, custom dates, file formats and revocation", async () => {
+  const { send, user, calls } = setup();
+  assert.equal(await send("1"), null);
+  assert.match((await send("السلام عليكم")).text, /المبيعات/);
+  assert.match((await send("٢")).text, /المبيعات/);
+  assert.match((await send("١")).text, /طرابلس/);
+  assert.match((await send("11")).text, /مخصصة/);
   await send("7");
   await send("2025-02-30 2026-01-15");
-  assert.equal(calls.length,0);
-  assert.match((await send("2025-12-01 2026-01-15")).text,/ملخص/);
-  assert.deepEqual(calls[0],[["sabaa","wadi_al_rabee","ain_zara"],"2025-12-01","2026-01-15"]);
-  assert.deepEqual((await send("PDF")).document.formats,["pdf"]);
-  assert.equal((await send("Excel")).document.retryPermissions.length,3);
-  user.allowed_commands=user.allowed_commands.filter(p=>p!=="sales_center sabaa");
-  assert.match((await send("PDF")).text,/صلاحية/);
-  assert.equal(calls.length,3);
+  assert.equal(calls.length, 0);
+  assert.match((await send("2025-12-01 2026-01-15")).text, /ملخص/);
+  assert.deepEqual(calls[0], [["sabaa", "wadi_al_rabee", "ain_zara"], "2025-12-01", "2026-01-15"]);
+  assert.deepEqual((await send("PDF")).document.formats, ["pdf"]);
+  assert.equal((await send("Excel")).document.retryPermissions.length, 3);
+  user.allowed_commands = user.allowed_commands.filter((p) => p !== "sales_center sabaa");
+  assert.match((await send("PDF")).text, /صلاحية/);
+  assert.equal(calls.length, 3);
 });
-test("single branch, monthly rep ranking, details, return and exit",async()=>{
-  const {send,user,calls}=setup();
-  user.branch_id="sabaa";
+test("single branch, monthly rep ranking, details, return and exit", async () => {
+  const { send, user, calls } = setup();
+  user.branch_id = "sabaa";
   await send("أداء المندوبين");
   await send("2");
   await send("6");
-  assert.deepEqual(calls[0],[["sabaa"],"2025-12-01","2025-12-31","fresh",undefined]);
+  assert.deepEqual(calls[0], [["sabaa"], "2025-12-01", "2025-12-31", "fresh", undefined]);
   await send("مندوب ٢");
-  assert.equal(calls[1].at(-1),2);
+  assert.equal(calls[1].at(-1), 2);
   await send("رجوع");
-  assert.equal(calls[2].at(-1),undefined);
-  assert.match((await send("رجوع")).text,/التحصيل/);
+  assert.equal(calls[2].at(-1), undefined);
+  assert.match((await send("رجوع")).text, /التحصيل/);
   await send("خروج");
-  assert.equal(await send("1"),null);
+  assert.equal(await send("1"), null);
 });
-test("scope isolation, preview, expiry and dialect shortcuts",async()=>{
-  const {send,user,sessions,calls}=setup();
-  user.allowed_commands=["sales_center sabaa"];
-  assert.doesNotMatch((await send("القائمة","a",false)).text,/المندوبين/);
-  assert.equal(sessions.size,0);
+test("scope isolation, preview, expiry and dialect shortcuts", async () => {
+  const { send, user, sessions, calls } = setup();
+  user.allowed_commands = ["sales_center sabaa"];
+  assert.doesNotMatch((await send("القائمة", "a", false)).text, /المندوبين/);
+  assert.equal(sessions.size, 0);
   await send("شن بعنا الشهر اللي فات؟");
-  assert.deepEqual(calls[0],[["sabaa"],"2025-12-01","2025-12-31"]);
-  assert.equal((await send("pdf","b")).document,undefined);
-  sessions.get("a").expires_at="2000";
-  assert.equal((await send("pdf")).document,undefined);
-  assert.equal(calls.length,1);
-  assert.equal(input.legacyRequests.get(input.centerInput("شن بعنا اليوم؟")),"4");
-  assert.equal(input.isCenterInput("أداء المندوبين"),true);
-  assert.equal(input.isCenterInput("رسالة عادية"),false);
+  assert.deepEqual(calls[0], [["sabaa"], "2025-12-01", "2025-12-31"]);
+  assert.equal((await send("pdf", "b")).document, undefined);
+  sessions.get("a").expires_at = "2000";
+  assert.equal((await send("pdf")).document, undefined);
+  assert.equal(calls.length, 1);
+  assert.equal(input.legacyRequests.get(input.centerInput("شن بعنا اليوم؟")), "4");
+  assert.equal(input.isCenterInput("أداء المندوبين"), true);
+  assert.equal(input.isCenterInput("رسالة عادية"), false);
+});
+test("executive scope, greeting consent and PDF retry permissions", async () => {
+  const { user, calls, send } = setup();
+  await send("السلام عليكم");
+  assert.equal(calls.length, 0);
+  user.greet_summary = true;
+  await send("السلام عليكم");
+  assert.equal(calls.length, 1);
+  await send("1");
+  assert.equal(calls[1][0].length, 7);
+  assert.equal(calls[1][1].length, 7);
+  assert.equal((await send("٥٥")).document.retryPermissions.length, 14);
+  user.allowed_commands = user.allowed_commands.filter((p) => p.startsWith("sales_center"));
+  await send("22");
+  assert.deepEqual(calls.at(-1)[1], []);
+});
+test("favorites keep relative dates and recheck grants, support delete and isolation", async () => {
+  const { user, calls, send, favorites } = setup();
+  user.branch_id = "gr";
+  await send("مركز المبيعات");
+  await send("1");
+  await send("33");
+  await send("33");
+  assert.equal(favorites.length, 1);
+  assert.equal(favorites[0].state.preset, "1");
+  assert.equal(favorites[0].state.range, undefined);
+  assert.doesNotMatch((await send("المفضلة", "b")).text, /الجي آر/);
+  await send("00");
+  await send("10");
+  await send("1");
+  assert.deepEqual(calls[1], [["gr"], "2026-01-18", "2026-01-18"]);
+  user.allowed_commands = [];
+  assert.match((await send("المفضلة")).text, /غير متاح/);
+  await send("1");
+  assert.equal(calls.length, 2);
+  await send("حذف ١");
+  assert.equal(favorites.length, 0);
+});
+test("legacy menu checks current permissions and clears numeric context", async () => {
+  const { user, commands, send, sessions } = setup();
+  for (const report_key of ["stock", "stagnant_stock"]) {
+    commands.push({ phrase: report_key, report_key, branch_id: "gr", enabled: true });
+    user.allowed_commands.push(report_key);
+  }
+  await send("00");
+  assert.match((await send("5")).text, /الراكدة/);
+  assert.equal((await send("2")).legacy, "6");
+  assert.equal(sessions.size, 0);
+});
+test("reuses branch and calendar month across sales and rep centers, supports shortcuts", async () => {
+  const { calls, send } = setup();
+  await send("مركز المبيعات");
+  await send("2");
+  await send("4");
+  assert.match((await send("00")).text, /المبيعات/);
+  assert.match((await send("3")).text, /التحصيل/);
+  await send("3");
+  assert.deepEqual(calls.at(-1), [["gr"], "2026-01-01", "2026-01-18", "collections", undefined]);
+  assert.deepEqual((await send("44")).document.formats, ["excel"]);
+  assert.match((await send("77")).text, /الشهر الحالي/);
+  assert.match((await send("88")).text, /طرابلس/);
+  assert.match((await send("99")).text, /قرارة/);
+});
+
+test("back returns to the parent category and restricted sales views use correct columns", async () => {
+  const { send } = setup();
+  await send("00");
+  await send("2");
+  await send("1");
+  assert.match((await send("99")).text, /المرتجعات/);
+  const { salesView, branchBars } = compile("whatsapp-sales-view", {});
+  const report = {
+    columns: ["الفرع", "العملة", "المقبوضات", "قيمة المرتجعات"],
+    rows: [["س", "LYD", 0, null]],
+    sections: [{ columns: ["الفرع", "العملة", "الصنف", "صافي المبيعات"], rows: [["س", "LYD", "رخام", 15]] }],
+  };
+  assert.match(salesView("items").describe(report).join(" "), /رخام/);
+  assert.match(salesView("receipts").describe(report)[0], /0 LYD/);
+  assert.match(salesView("returns").describe(report)[0], /غير متاح/);
+  assert.deepEqual(branchBars(report), []);
+  report.chart = [
+    { label: "A", value: 2 },
+    { label: "B", value: 1 },
+  ];
+  assert.match(branchBars(report)[2], /▰▰▰▰▱▱▱▱/);
 });

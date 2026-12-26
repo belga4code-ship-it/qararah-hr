@@ -1,6 +1,10 @@
+import { branchBars, salesView } from "@/lib/whatsapp-sales-view";
+import { menuFor, lines } from "@/lib/whatsapp-menu";
+import { executive } from "@/lib/whatsapp-executive";
+import { readFavorites, removeFavorite, saveFavorite } from "@/lib/whatsapp-favorites";
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { centerInput, starts, isCenterInput } from "@/lib/whatsapp-center-input";
+import { centerInput, shortcuts, starts, isCenterInput } from "@/lib/whatsapp-center-input";
 import { canRunCommand, helpMenu, isHelpCommand } from "@/lib/whatsapp-report-policy";
 import { branchOptions, regionOptions } from "@/lib/whatsapp-branch-dialogue-policy";
 import { cancelBranchDialogue } from "@/lib/whatsapp-branch-dialogue-store";
@@ -13,8 +17,11 @@ import { centerReps } from "@/lib/whatsapp-center-reps";
 type Command = Parameters<typeof helpMenu>[1][number];
 type User = Parameters<typeof helpMenu>[0] & { name: string };
 const metrics = ["sales", "profit", "collections", "growth", "customers", "fresh"] as const;
-type State = {
-  step: "home" | "scope" | "period" | "metric" | "result" | "dates";
+export type CenterState = {
+  brief?: boolean;
+  preset?: string;
+  section?: string;
+  step: "home" | "section" | "favorites" | "scope" | "period" | "metric" | "result" | "dates";
   key?: "sales_center" | "reps_center";
   ids?: string[];
   range?: Range;
@@ -22,7 +29,8 @@ type State = {
   detail?: number;
   shortcut?: string;
 };
-const nav = "\n«رجوع» للخطوة السابقة · «خروج» للأوامر القديمة";
+type State = CenterState;
+const nav = "\n00 الرئيسية · 99 رجوع · «خروج» للأوامر القديمة";
 const unavailable = "ما عندكش صلاحية لهذا الاختيار. اكتب «القائمة» باش تشوف المتاح.";
 const expired = "الجلسة مش متاحة. اكتب «القائمة» من جديد.";
 const table = "whatsapp_center_sessions";
@@ -38,8 +46,9 @@ export async function handleCenter(
   save: boolean,
   assertAccess: () => void,
 ) {
-  const input = centerInput(phrase);
-  const shortcut = starts.get(input);
+  const raw = centerInput(phrase);
+  const input = shortcuts.get(raw) || raw;
+  let shortcut = starts.get(input);
   const direct = commands.find(
     (c) => ["sales_center", "reps_center"].includes(c.report_key) && c.phrase === phrase,
   );
@@ -54,28 +63,40 @@ export async function handleCenter(
     text,
   });
   const db = createAdminClient();
-  const oldMenu = () => helpMenu(user, commands);
   if (!shortcut && !direct && (!isCenterInput(phrase) || isHelpCommand(phrase))) {
     if (save) await clearCenter(phone);
     return null;
   }
+  const today = tripoliDate();
+  const last = shift(today.slice(0, 8) + "01", -1);
+  const presetRange = (preset: string): Range =>
+    preset === "5"
+      ? { from: last.slice(0, 8) + "01", to: last }
+      : period(preset === "6" ? 4 : Number(preset) - 1, today);
+  const back = input === "رجوع";
   let state: State = { step: "home" };
-  if (!shortcut && !direct) {
-    if (!save) return null;
+  if (save) {
     const { data, error } = await db
       .from(table)
       .select("state")
       .eq("phone", phone)
       .gt("expires_at", new Date().toISOString())
       .maybeSingle();
-    if (error || !data)
-      return ["رجوع", "pdf", "excel", "اكسل", "خروج"].includes(input) ? reply(expired) : null;
-    state = data.state;
-    if (["خروج", "الغاء"].includes(input) || (input === "3" && state.step === "home")) {
-      await clearCenter(phone);
-      return reply(oldMenu());
+    if (!error && data) state = data.state;
+    else if (!shortcut && !direct) {
+      if (back) shortcut = "home";
+      else
+        return shortcuts.has(raw) || ["pdf", "excel", "اكسل", "خروج", "تحديث", "حفظ"].includes(input)
+          ? reply(expired)
+          : null;
     }
-  } else if (save) await cancelBranchDialogue(phone);
+    if (shortcut || direct) await cancelBranchDialogue(phone);
+    if (["خروج", "الغاء"].includes(input)) {
+      await clearCenter(phone);
+      return reply(helpMenu(user, commands));
+    }
+  } else if (!shortcut && !direct) return null;
+
   const persist = async (s: State) => {
     if (!save) return true;
     const { error } = await db
@@ -85,31 +106,128 @@ export async function handleCenter(
   };
   const show = async (s: State, text: string) =>
     reply((await persist(s)) ? text : "تعذر حفظ القائمة. تقدر تستعمل «مساعدة» للتقارير القديمة.");
-  const home = () =>
-    show(
-      { step: "home" },
+  const { items, choices } = menuFor(user, commands);
+  const salesIds = branchOptions
+    .filter((b) => allowed("sales_center").some((c) => c.branch_id === b.id))
+    .map((b) => b.id);
+  const repScope = (ids: string[]) =>
+    ids.filter((id) => allowed("reps_center").some((c) => c.branch_id === id));
+  const remembered = state.ids?.filter((id) => allowed(state.key).some((c) => c.branch_id === id));
+  const names = (ids: string[]) =>
+    branchOptions
+      .filter((b) => ids.includes(b.id))
+      .map((b) => b.label)
+      .join("، ");
+  const home = async () => {
+    let intro = "";
+    if (save && input.startsWith("السلام") && user.branch_id === "holding" && salesIds.length) {
+      try {
+        const { data } = await db
+          .from("whatsapp_report_users")
+          .select("greet_summary")
+          .eq("phone", phone)
+          .maybeSingle();
+        if (data?.greet_summary) {
+          assertAccess();
+          const report = await executive(salesIds, repScope(salesIds), today);
+          intro = [report.title, report.branch, ...report.summary, ""].join("\n");
+        }
+      } catch {
+        intro = "تعذر تحميل الملخص التلقائي.\n";
+      }
+    }
+    return show(
+      { step: "home", ids: remembered, key: state.key, range: state.range, preset: state.preset },
       [
-        "قرارة 365 | مرحبتين بيك",
-        allowed("sales_center").length ? "1. مركز قيادة المبيعات" : "",
-        allowed("reps_center").length ? "2. أداء المندوبين" : "",
-        "3. التقارير والأوامر القديمة",
-        "اختار رقم القسم. القائمة تنتهي بعد 15 دقيقة.",
+        "قرارة 365 | مرحبتين بيك يا " + user.name,
+        intro,
+        lines(items),
+        "اختار رقم القسم خلال 15 دقيقة.",
+        "00 الرئيسية · 99 رجوع · «مساعدة» للأوامر القديمة",
       ]
         .filter(Boolean)
         .join("\n"),
     );
-  if (shortcut === "home") return home();
-  const back = input === "رجوع";
-  if (back && ["home", "scope"].includes(state.step)) return home();
-  const opening = Boolean(shortcut || direct || state.step === "home");
+  };
+  if (back && state.step === "scope" && state.section) {
+    const parent = items.find((i) => i.id === state.section && i.action === "section");
+    if (parent)
+      return show(
+        { step: "section", section: parent.id },
+        parent.label + "\n" + lines(choices.get(parent.id)!) + nav,
+      );
+  }
+  if (shortcut === "home" || (back && ["home", "scope", "section", "favorites"].includes(state.step)))
+    return home();
+  let replay = false;
+  if (!shortcut && !direct && ["home", "section"].includes(state.step)) {
+    const entry =
+      state.step === "home"
+        ? items.find((i) => i.id === input)
+        : choices.get(state.section || "")?.find((i) => i.id === input);
+    if (!entry) return home();
+    if (entry.action === "section")
+      return show(
+        { ...state, step: "section", section: entry.id },
+        entry.label + "\n" + lines(choices.get(entry.id)!) + nav,
+      );
+    if (entry.action === "catalog")
+      return reply(
+        "للكتالوجات عبر اتصال QR اكتب «كتالوج» واسم الفرع، مثلاً «كتالوج السبعة» أو «كتالوج انباك أبيض»." +
+          nav,
+      );
+    if (/^\d+$/.test(entry.action)) {
+      if (save) await clearCenter(phone);
+      return { legacy: entry.action };
+    }
+    shortcut = entry.action;
+  }
+  if (shortcut === "favorites" || (!shortcut && !direct && state.step === "favorites")) {
+    if (!save) return reply("المفضلة متاحة في المحادثة.");
+    try {
+      if (/^حذف [1-8]$/.test(input)) await removeFavorite(phone, Number(input.at(-1)));
+      const list = await readFavorites(phone);
+      const permitted = list.filter(
+        (row) =>
+          row.state.ids?.length &&
+          row.state.ids.every((id) => allowed(row.state.key).some((c) => c.branch_id === id)),
+      );
+      const selected = permitted.find((row) => String(row.slot) === input && !shortcut);
+      if (!selected)
+        return show(
+          { step: "favorites" },
+          [
+            "⭐ تقاريري المفضلة",
+            ...permitted.map((r) => r.slot + ". " + r.label),
+            ...list.filter((r) => !permitted.includes(r)).map((r) => r.slot + ". غير متاح حالياً"),
+            list.length
+              ? "اختار رقم أو اكتب «حذف 1» لإزالة أول خانة."
+              : "بعد ملخص المركز اكتب 33 لحفظ التقرير.",
+            nav,
+          ].join("\n"),
+        );
+      state = { ...selected.state, step: "result", detail: undefined };
+      replay = true;
+    } catch {
+      return reply("تعذر فتح المفضلة. راجع إعدادات الخدمة." + nav);
+    }
+  }
+  const opening = Boolean(shortcut || direct);
   if (opening) {
-    if (!shortcut && !direct && !["1", "2"].includes(input)) return home();
-    const reps = direct
-      ? direct.report_key === "reps_center"
-      : shortcut
-        ? ["reps", "best"].includes(shortcut)
-        : input === "2";
-    state = { step: "scope", key: reps ? "reps_center" : "sales_center", shortcut };
+    const reps = direct ? direct.report_key === "reps_center" : ["reps", "best"].includes(shortcut || "");
+    const key = reps ? "reps_center" : "sales_center";
+    const reuse =
+      !direct && remembered?.length && remembered.every((id) => allowed(key).some((c) => c.branch_id === id));
+    state = {
+      step: "scope",
+      key,
+      section: state.step === "section" ? state.section : undefined,
+      shortcut,
+      brief: shortcut === "brief",
+      ids: reuse ? remembered : undefined,
+      range: reuse ? state.range : undefined,
+      preset: reuse ? state.preset : undefined,
+    };
   }
   const grants = allowed(state.key);
   const reps = state.key === "reps_center";
@@ -125,46 +243,75 @@ export async function handleCenter(
       scopes.set(r.number, { label: r.label, ids: [...r.ids] });
   const scopeMenu = () =>
     show(
-      { step: "scope", key: state.key, shortcut: state.shortcut },
+      {
+        step: "scope",
+        key: state.key,
+        section: state.section,
+        brief: state.brief,
+        shortcut: state.shortcut,
+        range: state.range,
+        preset: state.preset,
+      },
       ["اختار الفرع أو المنطقة", ...Array.from(scopes, ([n, b]) => n + ". " + b.label), nav].join("\n"),
     );
-  if (back && state.step === "period") return scopeMenu();
-  const today = tripoliDate();
-  const last = shift(today.slice(0, 8) + "01", -1);
+  if (input === "تغيير الفرع" || (back && state.step === "period")) return scopeMenu();
   const dates = () =>
     show(
-      { step: "period", key: state.key, ids: state.ids },
-      (reps
-        ? "1. الشهر الحالي\n2. الشهر اللي فات\nأو اكتب شهر بالشكل " + last.slice(0, 7)
-        : "1. اليوم\n2. أمس\n3. الأسبوع الحالي\n4. الشهر الحالي\n5. الشهر اللي فات\n6. السنة الحالية\n7. فترة مخصصة") +
+      {
+        step: "period",
+        key: state.key,
+        section: state.section,
+        ids: state.ids,
+        shortcut: ["items", "buyers", "returns", "receipts"].includes(state.shortcut || "")
+          ? state.shortcut
+          : undefined,
+      },
+      "📍 " +
+        names(state.ids || []) +
+        "\n" +
+        (reps
+          ? "1. الشهر الحالي\n2. الشهر اللي فات\nأو اكتب شهر بالشكل " + last.slice(0, 7)
+          : "1. اليوم\n2. أمس\n3. الأسبوع الحالي\n4. الشهر الحالي\n5. الشهر اللي فات\n6. السنة الحالية\n7. فترة مخصصة") +
         nav,
     );
   const metricMenu = () =>
     show(
       { ...state, step: "metric", detail: undefined },
-      "رتب المندوبين حسب\n1. المبيعات\n2. الأرباح\n3. التحصيل\n4. النمو\n5. العملاء\n6. العملاء الجدد" + nav,
+      "📍 " +
+        names(state.ids || []) +
+        " · " +
+        state.range?.from.slice(0, 7) +
+        "\nرتب المندوبين حسب\n1. المبيعات\n2. الأرباح\n3. التحصيل\n4. النمو\n5. العملاء\n6. العملاء الجدد" +
+        nav,
     );
   if (state.step === "scope") {
     const ids = direct
       ? [direct.branch_id]
       : opening
-        ? branches.length === 1
-          ? [branches[0].id]
-          : undefined
+        ? state.brief
+          ? salesIds
+          : state.ids || (branches.length === 1 ? [branches[0].id] : undefined)
         : scopes.get(input)?.ids;
-    if (!ids) {
-      return scopeMenu();
-    }
+    if (!ids) return scopeMenu();
     state.ids = ids;
-    if (state.shortcut === "last") state.range = { from: last.slice(0, 8) + "01", to: last };
+    if (state.brief) state.preset = "1";
+    else if (state.shortcut === "yesterday") state.preset = "2";
+    else if (state.shortcut === "last") state.preset = "5";
     else if (state.shortcut === "best") {
-      state.range = period(3, today);
+      state.preset = "4";
       state.metric = "sales";
-    } else return dates();
+    } else if (!state.range) return dates();
+    else if (reps) {
+      const validMonth = monthRange(state.range.from.slice(0, 7), today);
+      if (validMonth.from !== state.range.from || validMonth.to !== state.range.to) return dates();
+      return metricMenu();
+    }
   }
   const ids = state.ids;
   if (!ids?.length || ids.some((id) => !grants.some((c) => c.branch_id === id))) return reply(unavailable);
+  if (input === "تغيير الفتره") return dates();
   if (back) {
+    if (state.brief) return home();
     if (state.step === "result" && reps && !state.detail) return metricMenu();
     if (!state.detail) return dates();
     state.detail = undefined;
@@ -174,6 +321,7 @@ export async function handleCenter(
       try {
         const { from, to } = monthRange(month, today);
         state.range = { from, to };
+        state.preset = input === "1" ? "4" : input === "2" ? "5" : undefined;
       } catch {
         return dates();
       }
@@ -197,29 +345,53 @@ export async function handleCenter(
           "اكتب تاريخ البداية والنهاية خلال سنة، مثلاً\n" + last + " " + today + nav,
         );
       state.range = { from, to };
-    } else if (input === "5") state.range = { from: last.slice(0, 8) + "01", to: last };
-    else if (/^[12346]$/.test(input)) state.range = period(input === "6" ? 4 : Number(input) - 1, today);
+    } else if (/^[1-6]$/.test(input)) state.preset = input;
     else return dates();
   } else if (state.step === "metric") {
     state.metric = metrics[Number(input) - 1];
     if (!state.metric) return metricMenu();
-  } else if (state.step === "result") {
+  } else if (state.step === "result" && !replay) {
+    if (input === "حفظ") {
+      if (state.detail) return reply("ارجع للترتيب واحفظه، لأن ترتيب المندوب يتغير." + nav);
+      const title = state.brief
+        ? "ملخص اليوم"
+        : reps
+          ? "المندوبون حسب " +
+            ["المبيعات", "الأرباح", "التحصيل", "النمو", "العملاء", "العملاء الجدد"][
+              metrics.indexOf(state.metric || "sales")
+            ]
+          : salesView(state.shortcut)?.label || "المبيعات";
+      const when = state.preset
+        ? ["", "اليوم", "أمس", "هذا الأسبوع", "هذا الشهر", "الشهر اللي فات", "هذه السنة"][
+            Number(state.preset)
+          ]
+        : state.range?.from + " – " + state.range?.to;
+      try {
+        return reply((await saveFavorite(phone, state, [title, names(ids), when].join(" · "))) + nav);
+      } catch {
+        return reply("تعذر حفظ المفضلة." + nav);
+      }
+    }
     if (reps && /^مندوب [1-9]\d{0,3}$/.test(input)) state.detail = Number(input.split(" ")[1]);
-    else if (!["pdf", "excel", "اكسل"].includes(input)) {
+    else if (!["pdf", "excel", "اكسل", "تحديث"].includes(input)) {
       if (save) await clearCenter(phone);
       return null;
     }
   }
+  if (state.preset) state.range = presetRange(state.preset);
   if (!state.range || !state.key) return reply(expired);
   const { from, to } = state.range;
   const format: "pdf" | "excel" | null =
     input === "pdf" ? "pdf" : ["excel", "اكسل"].includes(input) ? "excel" : null;
+  const repIds = state.brief ? repScope(ids) : [];
   let report;
   try {
     assertAccess();
-    report = reps
-      ? await centerReps(ids, from, to, state.metric || "sales", state.detail)
-      : await centerSales(ids, from, to);
+    report = state.brief
+      ? await executive(ids, repIds, today)
+      : reps
+        ? await centerReps(ids, from, to, state.metric || "sales", state.detail)
+        : await centerSales(ids, from, to);
   } catch (error) {
     return reply(
       error instanceof Error && error.message === "رقم المندوب غير متاح."
@@ -227,17 +399,41 @@ export async function handleCenter(
         : "تعذر التحقق من بيانات التقرير. جرّب فرع واحد أو راجع اتصال الفروع وصلاحيات القراءة." + nav,
     );
   }
-  const permissions = ids.map((id) => grants.find((c) => c.branch_id === id)!.phrase);
+  const view = !reps && !state.brief ? salesView(state.shortcut) : null;
+  if (view)
+    report = {
+      ...report,
+      title: view.label,
+      summary: [
+        ...view.describe(report),
+        ...report.summary.filter((line) => line.startsWith("بيانات جزئية")),
+      ],
+    };
+  const permissions = [
+    ...ids.map((id) => grants.find((c) => c.branch_id === id)!.phrase),
+    ...repIds.map((id) => allowed("reps_center").find((c) => c.branch_id === id)!.phrase),
+  ];
   const saved = await persist({ ...state, step: "result" });
   const text = [
-    report.title,
+    "*" + report.title + "*",
     report.branch,
     report.period,
-    ...report.summary,
+    ...report.summary.map((line) =>
+      line.startsWith("تنبيه") || line.startsWith("للمتابعة") || line.startsWith("بيانات جزئية")
+        ? "⚠️ " + line
+        : line,
+    ),
+    ...(!reps && !view ? branchBars(report) : []),
+    "وقت التجهيز " +
+      new Intl.DateTimeFormat("ar-LY", { timeZone: "Africa/Tripoli", timeStyle: "short" }).format(new Date()),
     saved
-      ? (reps && !state.detail ? "للبطاقة اكتب «مندوب 1» حسب الترتيب المحدّث." : "") +
-        "\nللنسخة المحدّثة اكتب PDF أو Excel." +
-        nav
+      ? [
+          reps && !state.detail ? "للبطاقة اكتب «مندوب 1» حسب الترتيب المحدّث." : "",
+          "55 PDF · 44 Excel · 22 تحديث" + (state.detail ? "" : " · 33 حفظ"),
+          "88 الفرع · 77 الفترة" + nav,
+        ]
+          .filter(Boolean)
+          .join("\n")
       : "تعذر حفظ الجلسة.",
   ]
     .filter(Boolean)

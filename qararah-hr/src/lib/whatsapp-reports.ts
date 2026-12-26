@@ -574,7 +574,7 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
   const db = createAdminClient();
   const phone = normalizePhone(sender);
   const raw = normalizeCommand(phrase);
-  const commandText = legacyRequests.get(centerInput(raw)) || raw;
+  let commandText = legacyRequests.get(centerInput(raw)) || raw;
   const { data: user, error: userError } = await db.from("whatsapp_report_users").select("name,branch_id,enabled,allowed_commands")
     .eq("phone", phone || "invalid").maybeSingle();
   if (userError) throw userError;
@@ -610,7 +610,8 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
     if (options.saveInteraction) await clearCenter(phone);
   } else {
     const result = await handleCenter(phone, commandText, user, commands || [], Boolean(options.saveInteraction), assertErpAccess);
-    if (result) return result;
+    if (result && !("status" in result)) commandText = result.legacy;
+    else if (result) return result;
   }
   if (isHelpCommand(commandText)) {
     const text = helpMenu(user, commands || []);

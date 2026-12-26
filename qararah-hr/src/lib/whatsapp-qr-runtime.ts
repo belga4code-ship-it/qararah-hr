@@ -1,3 +1,4 @@
+import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
 import { isCenterInput } from "@/lib/whatsapp-center-input";
 import { isCatalogRequest } from "@/lib/whatsapp-catalog-policy";
 import { readBotCatalog } from "@/lib/whatsapp-catalog-drive";
@@ -87,7 +88,7 @@ async function senderJid(socket: WASocket, message: WAMessage) {
   const jid = message.key.remoteJid || "";
   if (jid.endsWith("@g.us") || jid.endsWith("@broadcast")) return null;
   const phoneJid = jid.endsWith("@lid") ? await socket.signalRepository.lidMapping.getPNForLID(jid) : jid;
-  const phone = normalizePhone((phoneJid || "").split("@")[0]);
+  const phone = normalizePhone((phoneJid || "").split("@")[0].split(":")[0]);
   return phone ? { jid, phone } : null;
 }
 
@@ -107,23 +108,32 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",
   }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
   if (logError || !logged || logged.status !== "received") return;
+  const operation = beginWhatsAppOperation(db, found.phone, phrase, text => socket.sendMessage(found.jid, { text }));
+  if (!operation) {
+    await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
+    return;
+  }
   let sendStarted = false;
   let authorizedCommandPhrase = phrase;
   try {
     if (isRetryPdfCommand(phrase)) {
       const retry = await claimPdfRetry(found.phone);
       if (!retry) {
-        await socket.sendMessage(found.jid, { text: "لا يوجد PDF فاشل محفوظ لهذا الرقم أو لم تعد لديك صلاحية التقرير." });
-        await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "sent" }).eq("id", logged.id);
+        operation.stopWaiting();
+        const enabled = await isEnabledWhatsAppSender(db, found.phone);
+        if (enabled) await socket.sendMessage(found.jid, { text: "لا يوجد PDF فاشل محفوظ لهذا الرقم أو لم تعد لديك صلاحية التقرير." });
+        await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: enabled ? "sent" : "not_sent" }).eq("id", logged.id);
         return;
       }
       let generated = false;
       try {
         const file = await createPdfReportFile(retry.report); generated = true;
         await sendQrFile(found.jid, file);
+        operation.stopWaiting();
         await finishPdfRetry(retry.id, true);
         await db.from("whatsapp_report_logs").update({ status: "success", send_status: "sent", file_delivery: { pdf: { generate: "success", upload_send: "success" } } }).eq("id", logged.id);
       } catch {
+        operation.stopWaiting();
         await finishPdfRetry(retry.id, false);
         await db.from("whatsapp_report_logs").update({ status: "failed", send_status: "failed", file_delivery: { pdf: { generate: generated ? "success" : "failed", upload_send: generated ? "failed" : "pending" } }, error: "تعذرت إعادة PDF" }).eq("id", logged.id);
         try { await socket.sendMessage(found.jid, { text: "تعذرت إعادة PDF. حاول لاحقًا؛ تحقق أولًا إن كان الملف قد وصلك." }); } catch { /* disconnected */ }
@@ -142,6 +152,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
         sendStarted = true;
         try { for (const color of result.catalog.colors) await sendQrFile(found.jid, await readBotCatalog(result.catalog.branch.id, color)); }
         catch (error) {
+          operation.stopWaiting();
           await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: "catalog", branch_id: result.branch, source: result.source,
             status: "failed", send_status: "failed", error: error instanceof Error ? error.message.slice(0, 300) : "تعذر إرسال الكتالوج" }).eq("id", logged.id);
           try { await socket.sendMessage(found.jid, { text: "تعذر إكمال إرسال الكتالوج. تحقق من الملفات التي وصلتك وحاول لاحقًا أو تواصل مع الإدارة." }); } catch { }
@@ -150,9 +161,11 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       }
       sendStatus = "sent";
     }
+    operation.stopWaiting();
     await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey,
       branch_id: result.branch, source: result.source, status: result.status, send_status: sendStatus }).eq("id", logged.id);
   } catch (error) {
+    operation.stopWaiting();
     let sendStatus = "failed";
     const [{ data: user }, { data: commands }] = await Promise.all([
       db.from("whatsapp_report_users").select("enabled,branch_id,allowed_commands").eq("phone", found.phone).maybeSingle(),
@@ -168,6 +181,8 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
     }
     await db.from("whatsapp_report_logs").update({ status: "failed", send_status: sendStatus,
       error: error instanceof Error ? error.message.slice(0, 300) : "خطأ غير معروف" }).eq("id", logged.id);
+  } finally {
+    operation.release();
   }
 }
 

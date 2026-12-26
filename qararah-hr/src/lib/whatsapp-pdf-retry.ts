@@ -32,7 +32,7 @@ export async function claimPdfRetry(sender: string) {
     db.from("whatsapp_report_commands").select("phrase,report_key,branch_id,enabled"),
   ]);
   const extra = row.report_payload?.retryPermissions;
-  if (extra !== undefined && (!Array.isArray(extra) || !extra.length || extra.length > 8 ||
+  if (extra !== undefined && (!Array.isArray(extra) || !extra.length || extra.length > 14 ||
       extra.some((value: unknown) => typeof value !== "string" || !value))) return null;
   const required: string[] = [...new Set<string>([row.command_text, ...(extra || [])])];
   if (!required.every(phrase => canRunCommand(user, resolveReportCommand(user, phrase, commands || [])))) return null;

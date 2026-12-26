@@ -1,3 +1,4 @@
+import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
 import { isCenterInput } from "@/lib/whatsapp-center-input";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone, sendWhatsAppReport, sendWhatsAppText, validMetaSignature } from "@/lib/whatsapp-reports";
@@ -26,37 +27,49 @@ export async function POST(request: Request) {
   const db = createAdminClient();
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).maybeSingle();
   if (!settings?.enabled || settings.provider !== "cloud") return Response.json({ ok: true });
-  for (const entry of payload.entry || []) for (const change of entry.changes || []) for (const message of change.value?.messages || []) {
-    if (message.type !== "text" || !message.id || !message.from || !message.text?.body) continue;
+  const messages = payload.entry?.flatMap(entry =>
+    entry.changes?.flatMap(change => change.value?.messages || []) || []) || [];
+  await Promise.all(messages.map(async message => {
+    if (message.type !== "text" || !message.id || !message.from || !message.text?.body) return;
     const sender = normalizePhone(message.from);
+    if (!sender) return;
     const phrase = normalizeCommand(message.text.body);
     const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
     if (!isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
-      !commands?.some(item => normalizeCommand(item.phrase) === phrase)) continue;
+      !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
     const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
-      message_id: message.id, sender: sender || "invalid", command_text: phrase.slice(0, 500), status: "received",
+      message_id: message.id, sender, command_text: phrase.slice(0, 500), status: "received",
     }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
-    if (logError || !logged || logged.status !== "received") continue;
+    if (logError || !logged || logged.status !== "received") return;
+    const operation = beginWhatsAppOperation(db, sender, phrase, text => sendWhatsAppText(sender, text));
+    if (!operation) {
+      await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
+      return;
+    }
     let sendingReport = false;
     let authorizedCommandPhrase = phrase;
     try {
       if (isRetryPdfCommand(phrase)) {
         const retry = await claimPdfRetry(sender);
         if (!retry) {
-          await sendWhatsAppText(sender, "لا يوجد PDF فاشل محفوظ لهذا الرقم أو لم تعد لديك صلاحية التقرير.");
-          await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "sent" }).eq("id", logged.id);
-          continue;
+          operation.stopWaiting();
+          const enabled = await isEnabledWhatsAppSender(db, sender);
+          if (enabled) await sendWhatsAppText(sender, "لا يوجد PDF فاشل محفوظ لهذا الرقم أو لم تعد لديك صلاحية التقرير.");
+          await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: enabled ? "sent" : "not_sent" }).eq("id", logged.id);
+          return;
         }
         try {
           await sendWhatsAppReport(sender, "", { ...retry.report, formats: ["pdf"] });
+          operation.stopWaiting();
           await finishPdfRetry(retry.id, true);
           await db.from("whatsapp_report_logs").update({ status: "success", send_status: "sent" }).eq("id", logged.id);
         } catch {
+          operation.stopWaiting();
           await finishPdfRetry(retry.id, false);
           await db.from("whatsapp_report_logs").update({ status: "failed", send_status: "failed", error: "تعذرت إعادة PDF" }).eq("id", logged.id);
           try { await sendWhatsAppText(sender, "تعذرت إعادة PDF. حاول لاحقًا؛ تحقق أولًا إن كان الملف قد وصلك."); } catch { /* disconnected */ }
         }
-        continue;
+        return;
       }
       const result = await evaluateReportRequest(sender, phrase, { saveInteraction: true });
       let sendStatus = "not_sent";
@@ -71,6 +84,7 @@ export async function POST(request: Request) {
         }
         try {
           await sendWhatsAppReport(sender, result.text, document);
+          operation.stopWaiting();
           if (retryId) await finishPdfRetry(retryId, true);
         } catch (error) {
           if (retryId && error instanceof ReportFileDeliveryError && error.fileType === "PDF") {
@@ -82,9 +96,11 @@ export async function POST(request: Request) {
         }
         sendStatus = "sent";
       }
+      operation.stopWaiting();
       await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey,
         branch_id: result.branch, source: result.source, status: result.status, send_status: sendStatus }).eq("id", logged.id);
     } catch (error) {
+      operation.stopWaiting();
       let sendStatus = "failed";
       const [{ data: user }, { data: commands }] = await Promise.all([
         db.from("whatsapp_report_users").select("enabled,branch_id,allowed_commands").eq("phone", sender).maybeSingle(),
@@ -101,7 +117,9 @@ export async function POST(request: Request) {
       }
       await db.from("whatsapp_report_logs").update({ status: "failed", send_status: sendStatus,
         error: error instanceof Error ? error.message.slice(0, 300) : "خطأ غير معروف" }).eq("id", logged.id);
+    } finally {
+      operation.release();
     }
-  }
+  }));
   return Response.json({ ok: true });
 }

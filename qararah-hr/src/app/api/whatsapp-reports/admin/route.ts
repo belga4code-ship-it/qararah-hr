@@ -22,16 +22,18 @@ async function verifiedMetaPhone(expected: string | null) {
 export async function GET() {
   if (!await authorized()) return Response.json({ error: "غير مصرح." }, { status: 403 });
   const db = createAdminClient();
-  const [settings, users, commands, logs] = await Promise.all([
+  const [settings, users, commands, logs, favorites] = await Promise.all([
     db.from("whatsapp_report_settings").select("enabled,phone_number,provider,updated_at").eq("id", true).maybeSingle(),
-    db.from("whatsapp_report_users").select("id,phone,name,employee_id,branch_id,enabled,allowed_commands").order("created_at", { ascending: false }),
+    db.from("whatsapp_report_users").select("id,phone,name,employee_id,branch_id,enabled,allowed_commands,greet_summary").order("created_at", { ascending: false }),
     db.from("whatsapp_report_commands").select("id,phrase,report_key,branch_id,enabled,format").order("phrase"),
     db.from("whatsapp_report_logs").select("sender,user_name,command_text,report_key,branch_id,source,status,send_status,error,requested_at,file_delivery")
       .order("requested_at", { ascending: false }).limit(50),
+    db.from("whatsapp_favorites").select("phone,slot,label").order("slot"),
   ]);
-  const error = settings.error || users.error || commands.error || logs.error;
+  const error = settings.error || users.error || commands.error || logs.error || favorites.error;
   if (error) return Response.json({ error: "جداول الخدمة غير متاحة. طبّق ترحيل قاعدة البيانات أولًا." }, { status: 503 });
   return Response.json({ settings: settings.data, users: users.data, commands: commands.data, logs: logs.data,
+    favorites: favorites.data,
     configured: Boolean(process.env.WHATSAPP_CLOUD_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID &&
       process.env.WHATSAPP_META_APP_SECRET && process.env.WHATSAPP_VERIFY_TOKEN),
     qrAllowed: process.env.WHATSAPP_QR_ALLOWED === "true" && Boolean(process.env.WHATSAPP_SESSION_KEY),
@@ -87,8 +89,34 @@ export async function POST(request: Request) {
       requested.includes(command.report_key)).map(command => command.phrase);
     const { error } = await db.from("whatsapp_report_users").upsert({ phone, name, branch_id: branch,
       employee_id: input.employee_id || null, enabled: input.enabled !== false,
-      allowed_commands: allowed }, { onConflict: "phone" });
+      allowed_commands: allowed, greet_summary: false }, { onConflict: "phone" });
     return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
+  }
+  if (input.action === "greet_summary") {
+    const phone = normalizePhone(String(input.phone || ""));
+    if (!phone || typeof input.enabled !== "boolean")
+      return Response.json({ error: "بيانات التحية غير صالحة." }, { status: 400 });
+    const update = db.from("whatsapp_report_users").update({ greet_summary: input.enabled })
+      .eq("phone", phone).eq("branch_id", "holding");
+    if (input.enabled) {
+      const { data, error } = await db.from("whatsapp_report_commands").select("phrase")
+        .eq("report_key", "sales_center").eq("enabled", true);
+      if (error) return Response.json({ error: "تعذر التحقق من صلاحيات المبيعات." }, { status: 500 });
+      if (!data?.length) return Response.json({ error: "مركز المبيعات غير متاح." }, { status: 403 });
+      update.eq("enabled", true).overlaps("allowed_commands", data.map(c => c.phrase));
+    }
+    const { data, error } = await update.select("id").maybeSingle();
+    if (error) return Response.json({ error: "تعذر حفظ إعداد التحية." }, { status: 500 });
+    if (!data) return Response.json({ error: "يلزم رقم إدارة عامة مفعّل وله صلاحية مركز المبيعات." }, { status: 403 });
+    return Response.json({ ok: true });
+  }
+  if (input.action === "remove_favorite") {
+    const phone = normalizePhone(String(input.phone || ""));
+    const slot = input.slot;
+    if (!phone || !Number.isInteger(slot) || slot < 1 || slot > 8)
+      return Response.json({ error: "رقم الهاتف أو خانة المفضلة غير صالحة." }, { status: 400 });
+    const { error } = await db.from("whatsapp_favorites").delete().eq("phone", phone).eq("slot", slot);
+    return Response.json(error ? { error: "تعذرت إزالة المفضلة." } : { ok: true }, { status: error ? 500 : 200 });
   }
   if (input.action === "user_status") {
     const phone = normalizePhone(String(input.phone || ""));
@@ -120,7 +148,11 @@ export async function POST(request: Request) {
     if (center && !phrases.length) return Response.json({ error: "الفرع غير متاح لهذا الرقم." }, { status: 403 });
     const allowed = new Set<string>(user.allowed_commands || []);
     for (const phrase of phrases) if (input.enabled) allowed.add(phrase); else allowed.delete(phrase);
-    const { error } = await db.from("whatsapp_report_users").update({ allowed_commands: [...allowed] }).eq("phone", phone);
+    const clearGreeting = key === "sales_center" && !input.enabled &&
+      !commands?.some(command => allowed.has(command.phrase));
+    const { error } = await db.from("whatsapp_report_users").update({
+      allowed_commands: [...allowed], ...(clearGreeting ? { greet_summary: false } : {}),
+    }).eq("phone", phone);
     return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
   }
   if (input.action === "command") {

@@ -1,13 +1,14 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
-import { reportTypes } from "@/lib/whatsapp-report-policy";
+import { canRunCommand, reportTypes } from "@/lib/whatsapp-report-policy";
 import type { ReportAudit } from "@/lib/whatsapp-report-export";
 import styles from "./workspace-classes";
 
 type Data = { settings: { enabled: boolean; phone_number: string | null; provider: "cloud" | "qr"; updated_at: string } | null;
   configured: boolean; qrAllowed: boolean; erpAccessMode: "read_only" | "elevated_pilot" | "blocked";
-  users: { id: string; phone: string; name: string; branch_id: string; enabled: boolean; allowed_commands: string[] }[];
+  users: { id: string; phone: string; name: string; branch_id: string; enabled: boolean; allowed_commands: string[]; greet_summary: boolean }[];
+  favorites: { phone: string; slot: number; label: string }[];
   commands: { phrase: string; report_key: string; branch_id: string; format: string; enabled: boolean }[];
   logs: { sender: string; user_name: string | null; command_text: string; source: string | null;
     status: string; send_status: string; error: string | null; requested_at: string; file_delivery?: Record<string, { generate?: string; upload_send?: string }> }[] };
@@ -15,6 +16,10 @@ const branches = [{ id: "sabaa", label: "السبعة" }, { id: "enbaak", label:
   { id: "gr", label: "الحامية GR" }, { id: "tameer", label: "التعمير" },
   { id: "ain_zara", label: "عين زارا" }, { id: "wadi_al_rabee", label: "وادي الربيع" },
   { id: "holding", label: "قرارة القابضة" }];
+const menu = [
+  ["00", "الرئيسية"], ["99", "رجوع"], ["88", "تغيير النطاق"], ["77", "تغيير الفترة"],
+  ["55", "PDF"], ["44", "Excel"], ["33", "حفظ في المفضلة"], ["22", "تحديث التقرير"],
+];
 type Tab = "connection" | "users" | "commands" | "test" | "logs";
 const tabs: { id: Tab; label: string }[] = [
   { id: "connection", label: "الاتصال" }, { id: "users", label: "المستخدمون والصلاحيات" },
@@ -96,6 +101,8 @@ export default function WhatsAppReportsWorkspace() {
       if (input.action === "settings") setNotice(input.enabled ? "البوت يعمل الآن." : "أُوقف البوت.");
       if (input.action === "user") setNotice("حُفظ الرقم وصلاحياته.");
       if (input.action === "user_status") setNotice(input.enabled ? "فُعّل رقم المستخدم." : "أُوقف رقم المستخدم.");
+      if (input.action === "greet_summary") setNotice(input.enabled ? "فُعّل ملخص المبيعات عند التحية." : "أُوقف ملخص المبيعات عند التحية.");
+      if (input.action === "remove_favorite") setNotice("أُزيل التقرير من المفضلة.");
       if (input.action === "permissions") setNotice("حُدّثت صلاحيات المستخدم.");
       if (input.action === "command") setNotice("حُفظ الأمر الجديد.");
       await load();
@@ -154,7 +161,7 @@ export default function WhatsAppReportsWorkspace() {
       <div>
         <span className={styles.eyebrow}>قرارة HR / قناة واتساب</span>
         <h1>قرارة للتقارير الإدارية</h1>
-        <p>تحكم بالاتصال والصلاحيات، وعاين التقرير الحقيقي قبل إرساله. أرسل «مساعدة» من واتساب لعرض الأوامر المتاحة لكل مستخدم.</p>
+        <p>تحكم بالاتصال والصلاحيات، وعاين التقرير الحقيقي قبل إرساله. أرسل 00 من واتساب لفتح القائمة الموحّدة حسب صلاحيات الرقم.</p>
       </div>
       <div className={styles.heroBadges}>
         <span className={data?.settings?.enabled ? styles.goodBadge : styles.mutedBadge}>
@@ -256,7 +263,10 @@ export default function WhatsAppReportsWorkspace() {
       <section className={styles.panel}>
         <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>الأرقام المسجلة</span><h2>المستخدمون الحاليون</h2>
           <p>افتح بطاقة المستخدم لتعديل التقارير المسموحة له.</p></div><span className={styles.count}>{data?.users.length || 0}</span></div>
-        <div className={styles.userList}>{data?.users.length ? data.users.map(user => <details className={styles.userCard} key={user.id}>
+        <div className={styles.userList}>{data?.users.length ? data.users.map(user => {
+          const canGreet = data.commands.some(c => c.report_key === "sales_center" && canRunCommand(user, c));
+          const favorites = data.favorites.filter(f => f.phone === user.phone);
+          return <details className={styles.userCard} key={user.id}>
           <summary><span className={styles.avatar}>{user.name.slice(0, 1)}</span><span className={styles.userMain}><strong>{user.name}</strong>
             <small dir="ltr">{user.phone}</small></span><span className={user.enabled ? styles.goodBadge : styles.mutedBadge}>
             <i />{user.enabled ? "مفعّل" : "متوقف"}</span><span className={styles.chevron}>⌄</span></summary>
@@ -268,7 +278,7 @@ export default function WhatsAppReportsWorkspace() {
               <span>{report.label}</span></label>)}</div>
             <h3>مراكز قرارة 365</h3>
             <p>فعّل كل فرع على حدة. مركز المبيعات يشمل التحصيل والعملاء، وأداء المندوبين يشمل الأرباح.
-              أرسل «القائمة» في واتساب أو اكتب «مركز المبيعات» أو «أداء المندوبين».</p>
+              أرسل 00 في واتساب لفتح القائمة الموحّدة. تجد الاختصارات في تبويب الأوامر.</p>
             {!data.commands.some(c => c.report_key === "sales_center") && <p>طبّق ترحيل مراكز واتساب لعرض الصلاحيات.</p>}
             <div className={styles.choiceGrid}>{data.commands.filter(c =>
               ["sales_center","reps_center"].includes(c.report_key) &&
@@ -279,11 +289,29 @@ export default function WhatsAppReportsWorkspace() {
                     branch_id:c.branch_id, enabled:e.target.checked })} />
                 <span>{c.phrase}</span>
               </label>)}</div>
+            {user.branch_id === "holding" && <>
+              <h3>التحية</h3>
+              <label className={styles.choice}>
+                <input type="checkbox" checked={user.greet_summary} disabled={busy || (!user.greet_summary && !canGreet)}
+                  onChange={e => void act({ action: "greet_summary", phone: user.phone, enabled: e.target.checked })} />
+                <span>إرسال ملخص المبيعات عند التحية</span>
+              </label>
+              {!canGreet && <p>يلزم تفعيل الرقم ومنحه صلاحية مركز المبيعات لفرع واحد على الأقل.</p>}
+            </>}
+            <h3>المفضلة ({favorites.length}/8)</h3>
+            {favorites.length ? favorites.map(f => <div className={styles.actions} key={f.slot}>
+              <span>{f.slot}. <bdi>{f.label}</bdi></span>
+              <button type="button" disabled={busy} className={styles.textDangerButton}
+                aria-label={`إزالة ${f.label} من المفضلة`} onClick={() => {
+                  if (window.confirm(`إزالة «${f.label}» من مفضلة ${user.name}؟`))
+                    void act({ action: "remove_favorite", phone: user.phone, slot: f.slot });
+                }}>إزالة</button>
+            </div>) : <p>لم يحفظ المستخدم أي تقرير بعد.</p>}
             <button type="button" className={user.enabled ? styles.textDangerButton : styles.secondaryButton}
               disabled={busy} onClick={() => void act({ action: "user_status", phone: user.phone, enabled: !user.enabled })}>
               {user.enabled ? "إيقاف هذا الرقم" : "تفعيل هذا الرقم"}</button>
           </div>
-        </details>) : <p className={styles.empty}>لا توجد أرقام مصرح لها بعد.</p>}</div>
+        </details>; }) : <p className={styles.empty}>لا توجد أرقام مصرح لها بعد.</p>}</div>
       </section>
     </div>}
 
@@ -299,12 +327,12 @@ export default function WhatsAppReportsWorkspace() {
             {branches.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>
           <button className={styles.primaryButton} disabled={busy}>حفظ الأمر</button>
         </form>
-        <p className={styles.tip}>رسالة «مساعدة» تعرض الأوامر المسموحة فقط. مدير الفرع يرسل 8 أو 9 للشهر الحالي، و8 11 أو 9 شهر 11 لشهر محدد، و8 2026 أو 9-2026 للسنة، و8 شهور 8 11 12 للمقارنة. الإدارة العامة تضيف اسم الفرع، مثل 8 السبعة شهور 8 11 12.</p>
+        <p className={styles.tip}>أرسل 00 لفتح القائمة الموحّدة. تظهر لكل مستخدم الخيارات المسموحة له فقط.</p>
       </section>
       <section className={styles.panel}>
-        <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>الدليل</span><h2>الأوامر الجاهزة</h2>
-          <p>القائمة المختصرة التي يستخدمها المديرون من واتساب.</p></div></div>
-        <div className={styles.menuList}>{reportTypes.map(report => <div key={report.key}><span>{report.number}</span><strong>{report.label}</strong></div>)}</div>
+        <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>الدليل</span><h2>اختصارات القائمة الموحّدة</h2>
+          <p>أرسل الرمز في واتساب أثناء تصفح التقارير.</p></div></div>
+        <div className={styles.menuList}>{menu.map(([code, label]) => <div key={code}><span dir="ltr">{code}</span><strong>{label}</strong></div>)}</div>
         <details className={styles.commandDetails}><summary>عرض جميع الأوامر المسجلة ({data?.commands.length || 0})</summary>
           <div className={styles.commandList}>{data?.commands.map(command => <div key={command.phrase}>
             <strong>{command.phrase}</strong><small>{reportTypes.find(report => report.key === command.report_key)?.label || command.report_key} · {branchLabel(command.branch_id)} · {command.enabled ? "مفعّل" : "متوقف"}</small>
@@ -323,7 +351,7 @@ export default function WhatsAppReportsWorkspace() {
           <label>أمر جاهز<select value={availableCommands.some(command => command.phrase === phrase) ? phrase : ""}
             onChange={e => setPhrase(e.target.value)}><option value="">اختر من الأوامر المسموحة</option>
             {availableCommands.map(command => <option key={command.phrase} value={command.phrase}>{command.phrase}</option>)}</select></label>
-          <label>أو اكتب الأمر<input placeholder="مثال: 8 11 أو 9 السبعة شهور 8 11 12" value={phrase} onChange={e => setPhrase(e.target.value)} /></label>
+          <label>أو اكتب الأمر<input placeholder="مثال: مركز المبيعات أو أداء المندوبين" value={phrase} onChange={e => setPhrase(e.target.value)} /></label>
           <div className={styles.actions}>
             <button className={styles.primaryButton} disabled={busy || !testPhone || !phrase.trim()}
               onClick={() => void act({ action: "preview", phone: testPhone, phrase })}>معاينة التقرير</button>
