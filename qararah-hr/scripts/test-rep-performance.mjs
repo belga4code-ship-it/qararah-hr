@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { performance, monthRange } from "../src/lib/rep-performance.ts";
+
+const team = [
+  { person: "A", percent: 60 },
+  { person: "B", percent: 40 },
+];
+const bill = {
+  id: "F1",
+  customer: "C1",
+  date: "2026-03-01",
+  group: "retail",
+  net: 1000,
+  original: "",
+  returned: false,
+  due: 200,
+  discount: 50,
+  team,
+};
+const run = (data) =>
+  performance({
+    month: "2026-03",
+    bills: [bill],
+    references: [],
+    payments: [],
+    existing: new Set(),
+    profits: new Map(),
+    settings: {},
+    ...data,
+  });
+
+test("Shared invoices, original returns, gross margin inputs, assigned receipts and monthly targets", () => {
+  const { reps, audit } = run({
+    bills: [
+      bill,
+      { ...bill, id: "R", team: [], original: "F1", returned: true, net: -100 },
+      { ...bill, date: "2026-02-01", id: "F0", net: 500 },
+    ],
+    profits: new Map([
+      ["F1", 320],
+      ["R", -20],
+    ]),
+    payments: [
+      { bill: "F0", value: 150 },
+      { bill: "F1", value: 100 },
+      { bill: "not-linked", value: 30 },
+    ],
+    settings: { groups: { retail: "wrong" }, targets: { "2026-03": { A: 600 } } },
+  });
+  assert.equal(reps.length, 2);
+  assert.equal(reps[0].sales, 540);
+  assert.equal(reps[1].sales, 360);
+  assert.equal(reps[0].discount, 30);
+  assert.equal(reps[0].returns, 60);
+  assert.equal(reps[0].profit, 180);
+  assert.equal(reps[0].growth, 80);
+  assert.equal(reps[0].achievement, 90);
+  assert.equal(reps[0].paid, 150);
+  assert.equal(reps[0].due, 120);
+  assert.equal(reps[0].count, 1);
+  assert.equal(reps[0].fresh, 1);
+  assert.equal(audit.total, 900);
+  assert.equal(audit.unassignedReceipts, 30);
+  assert.equal(audit.original, 1);
+  assert.equal(audit.linked, 2);
+});
+test("Missing, duplicate and incorrect allocations are never credited or silently normalized", () => {
+  const bad = [[], null, [team[0]], [team[0], { person: "A", percent: 40 }], [{ person: "", percent: 100 }]];
+  const { audit, reps } = run({ bills: bad.map((team, i) => ({ ...bill, id: String(i), team })) });
+  assert.equal(reps.length, 0);
+  assert.equal(audit.unassigned, 5000);
+  assert.equal(audit.missing, 1);
+  assert.equal(audit.invalid, 4);
+  assert.throws(() => run({ bills: [bill, bill] }));
+});
+test("Explicit group mapping applies only to empty teams and never to an unrelated return", () => {
+  const { audit, reps } = run({
+    bills: [
+      { ...bill, team: [] },
+      { ...bill, id: "F2", team: null },
+      { ...bill, id: "R", customer: "other", team: [], returned: true, original: "F1", net: -100 },
+    ],
+    settings: { groups: { retail: "Sales 1" } },
+    payments: null,
+    existing: null,
+  });
+  assert.equal(audit.group, 1);
+  assert.equal(audit.unassigned, 900);
+  assert.equal(reps[0].person, "Sales 1");
+  for (const key of ["fresh", "paid", "profit", "achievement"]) assert.equal(reps[0][key], null);
+});
+test("Repeat customers, missing profit rows and zero values stay distinct", () => {
+  const { reps } = run({
+    bills: [bill, { ...bill, id: "F2" }],
+    existing: new Set(["C1"]),
+    profits: new Map([["F1", 50]]),
+  });
+  assert.equal(reps[0].customers, 1);
+  assert.equal(reps[0].fresh, 0);
+  assert.equal(reps[0].paid, 0);
+  assert.equal(reps[0].profit, null);
+});
+test("Month comparisons handle year boundaries, partial months and leap years", () => {
+  assert.equal(monthRange("2026-01", "2026-01-14").previousTo, "2025-12-14");
+  assert.equal(monthRange("2024-03", "2024-03-30").previousTo, "2024-02-29");
+  assert.equal(monthRange("2024-02", "2026-02-01").to, "2024-02-29");
+  assert.throws(() => monthRange("2026-13", "2026-01-14"));
+  assert.throws(() => monthRange("2026-04", "2026-01-14"));
+});

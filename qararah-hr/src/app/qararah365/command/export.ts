@@ -1,7 +1,7 @@
 import type { Range } from "@/lib/sales-command";
 export type Sheet = { name: string; headers: string[]; rows: (string | number | null)[][] };
-export async function download(kind: "pdf" | "xlsx", sheets: Sheet[], range: Range, title: string) {
-  const heading = "مركز قيادة المبيعات · " + title;
+export async function download(kind: "pdf" | "xlsx", sheets: Sheet[], range: Range, title: string, report = "مركز قيادة المبيعات") {
+  const heading = report + " · " + title;
   const dates = range.from + " — " + range.to;
   let blob: Blob;
   if (kind === "xlsx") {

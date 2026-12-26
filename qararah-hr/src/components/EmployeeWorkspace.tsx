@@ -12,6 +12,7 @@ const catalogAdminUrl = "https://qararah-catalog.onrender.com/catalog-admin?utm_
 
 const navigation = [
   { label: "مركز قيادة المبيعات", href: "/qararah365/command", icon: "▥", breadcrumb: "مركز قيادة المبيعات" },
+  { label: "أداء مندوبي المبيعات", href: "/qararah365/reps", icon: "◉", breadcrumb: "أداء مندوبي المبيعات" },
   { label: "قرارة للتقارير الإدارية", href: "/whatsapp-reports", icon: "▣", breadcrumb: "قرارة للتقارير الإدارية" },
   { label: "مزامنة الفروع", href: "/qararah365/sync", icon: "↻", breadcrumb: "مزامنة الفروع" },
   { label: "تقرير المدير", href: "/qararah365/management", icon: "▤", breadcrumb: "تقرير المدير" },
