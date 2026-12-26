@@ -1,20 +1,20 @@
 import "server-only";
-import { branchConnections } from "./erpnext-sales";
+import { branchConnections, type ErpConnection } from "./erpnext-sales";
 
 export const stockReports = ["Stock Balance", "Stock Ageing", "Stock Ledger"] as const;
 export type StockReport = typeof stockReports[number];
 export type StockRow = Record<string, string | number | null>;
 export type StockResult = { columns: { fieldname: string; label: string }[]; rows: StockRow[]; branch: string; fetchedAt: string };
 
-async function connection(branch: string) {
-  const config = (await branchConnections()).find(item => item.id === branch);
+async function connection(branch: string | ErpConnection) {
+  const config = typeof branch === "string" ? (await branchConnections()).find(item => item.id === branch) : branch;
   if (!config?.key || !config.secret) throw new Error("اتصال الفرع غير مهيأ.");
   const base = new URL(config.url);
   if (base.protocol !== "https:" || base.username || base.password) throw new Error("عنوان ERPNext غير صالح.");
   return { config, base };
 }
 
-export async function stockRequest(branch: string, path: string, params: Record<string, string>, timeoutMs = 60000) {
+export async function stockRequest(branch: string | ErpConnection, path: string, params: Record<string, string>, timeoutMs = 60000) {
   const { config, base } = await connection(branch);
   const url = new URL(path, base);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);

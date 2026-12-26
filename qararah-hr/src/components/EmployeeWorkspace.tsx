@@ -11,6 +11,7 @@ import { qararahReportReader } from "@/lib/qararah-report-access";
 const catalogAdminUrl = "https://qararah-catalog.onrender.com/catalog-admin?utm_source=chatgpt.com";
 
 const navigation = [
+  { label: "مركز قيادة المبيعات", href: "/qararah365/command", icon: "▥", breadcrumb: "مركز قيادة المبيعات" },
   { label: "قرارة للتقارير الإدارية", href: "/whatsapp-reports", icon: "▣", breadcrumb: "قرارة للتقارير الإدارية" },
   { label: "مزامنة الفروع", href: "/qararah365/sync", icon: "↻", breadcrumb: "مزامنة الفروع" },
   { label: "تقرير المدير", href: "/qararah365/management", icon: "▤", breadcrumb: "تقرير المدير" },

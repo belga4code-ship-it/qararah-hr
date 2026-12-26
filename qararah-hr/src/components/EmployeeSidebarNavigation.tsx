@@ -11,7 +11,7 @@ export default function EmployeeSidebarNavigation({ items, breadcrumb }: {
   const pathname = usePathname();
   const inQararah = pathname === "/qararah365" || pathname.startsWith("/qararah365/");
   const qararahItems = items.filter(item => item.href.startsWith("/qararah365"));
-  const qararahHome = qararahItems.find(item => item.href === "/qararah365");
+  const qararahHome = qararahItems.find(item => item.href === "/qararah365/command");
   const qararahPages = qararahHome ? [qararahHome, ...qararahItems.filter(item => item !== qararahHome)] : qararahItems;
   const hrItems = items.filter(item => !item.href.startsWith("/qararah365"));
   const exactMatch = items.some(item => item.href === pathname);

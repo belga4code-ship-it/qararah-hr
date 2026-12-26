@@ -130,7 +130,7 @@ export async function saveBranchConnection(input: { branch: string; url: string;
   return publicConnections(mergeConnections(await readStoredErpConnections()));
 }
 
-export async function fetchSalesReport(filters: SalesFilters): Promise<SalesReport> {
+export async function fetchSalesReport(filters: SalesFilters, options: { skipQuantities?: boolean } = {}): Promise<SalesReport> {
   validateSalesFilters(filters);
   const config = (await branchConnections()).find(branch => branch.id === (filters.branch || "enbaak"));
   if (!config?.key || !config.secret || !config.company || !config.url) throw new Error("يلزم إعداد ربط ERPNext لهذا الفرع من شاشة مزامنة الفروع.");
@@ -179,7 +179,7 @@ export async function fetchSalesReport(filters: SalesFilters): Promise<SalesRepo
   if (filters.group === "Item") {
     if (filters.measure === "Quantity") {
       for (const row of rows) row.sales_quantity = row.total;
-    } else {
+    } else if (!options.skipQuantities) {
       const quantities = await fetchSalesReport({ ...filters, measure: "Quantity" });
       const byCode = new Map(quantities.rows.map(row => [String(row.entity), row.total]));
       for (const row of rows) row.sales_quantity = byCode.get(String(row.entity)) ?? null;

@@ -12,7 +12,7 @@ export type DirectoryCustomer = { code: string; name: string; group: string; pho
 export type CustomerCredit = { id: string; name: string; group: string; currency: string; balance: number };
 export type DebtReport = { rows: DebtRow[]; customerCredits: CustomerCredit[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean; directoryAvailable?: boolean };
 
-export async function fetchDebts(branch: string, date: string): Promise<DebtReport> {
+export async function fetchDebts(branch: string, date: string, options: { balancesOnly?: boolean } = {}): Promise<DebtReport> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0, 10) !== date) throw new Error("تاريخ التقرير غير صحيح.");
   const config = (await branchConnections()).find(item => item.id === branch);
@@ -43,10 +43,10 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
     });
   } catch { agingAvailable = false; }
   let activeCodes = new Set<string>();
-  let activityAvailable = true;
+  let activityAvailable = !options.balancesOnly;
   const activityStart = new Date(date);
   activityStart.setUTCDate(activityStart.getUTCDate() - 90);
-  try {
+  if (activityAvailable) try {
     const activity = await run("Sales Analytics", {
       from_date: activityStart.toISOString().slice(0, 10), to_date: date,
       tree_type: "Customer", doc_type: "Sales Invoice", value_quantity: "Value",
@@ -88,7 +88,7 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
   const customers: DirectoryCustomer[] = [];
   const customerGroups = new Map<string, string>();
   let phoneOffset = 0;
-  while (true) {
+  while (!options.balancesOnly) {
     const url = new URL("/api/resource/Customer", base);
     url.searchParams.set("fields", JSON.stringify(["name", "customer_name", "customer_group", "disabled", "mobile_no"]));
     url.searchParams.set("limit_page_length", "500");
@@ -132,5 +132,5 @@ export async function fetchDebts(branch: string, date: string): Promise<DebtRepo
     }
   }
   return { rows: [...rows.values()], customerCredits, customers, date, branch: config.name, branchId: branch,
-    fetchedAt: new Date().toISOString(), agingAvailable, activityAvailable, directoryAvailable: true };
+    fetchedAt: new Date().toISOString(), agingAvailable, activityAvailable, directoryAvailable: !options.balancesOnly };
 }
