@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchCustomerGroupCollections, type CustomerGroupCollectionsReport } from "./erpnext-group-collections";
 import { branchOptions } from "./whatsapp-branch-dialogue-policy";
+import { approvedCustomerGroups } from "./rep-performance";
 import { tripoliDate } from "./qararah-exchange";
 import { qrStatus, sendQrReport } from "./whatsapp-qr-runtime";
 import type { ReportExport } from "./whatsapp-report-export";
@@ -21,37 +22,47 @@ export function dailyDebtDate(now: Date) {
   return [fields.year, fields.month, fields.day].join("-");
 }
 
-export function dailyDebtReport(date: string, results: ReadonlyMap<string, CustomerGroupCollectionsReport>): ReportExport {
-  const rows: ReportExport["rows"] = [];
-  const branchRows: ReportExport["rows"] = [];
+type GroupDebtRow = [branch: string, group: string, currency: string, balance: number];
+type BranchDebtRow = [branch: string, currency: string, balance: number | null, status: string];
+type DailyDebtReport = Omit<ReportExport, "rows"> & { rows: GroupDebtRow[] };
+
+export function dailyDebtReport(date: string, results: ReadonlyMap<string, CustomerGroupCollectionsReport>): DailyDebtReport {
+  const rows: GroupDebtRow[] = [];
+  const branchRows: BranchDebtRow[] = [];
   const summary: string[] = [];
   const grandTotals = new Map<string, number>();
   let unclassifiedCurrency = false;
   for (const branch of branchOptions) {
     const report = results.get(branch.id);
     if (!report) {
-      summary.push(branch.label + " · غير متاح");
       branchRows.push([branch.label, "", null, "غير متاح"]);
       continue;
     }
     const totals = new Map<string, number>();
+    const approved = approvedCustomerGroups(branch.id);
     for (const { group, currency, closingDebt } of report.rows) {
       const code = currency.trim().toUpperCase() || "عملة غير محددة";
-      rows.push([report.branch, group, code, closingDebt]);
+      // Reconcile every group to the ledger, but disclose only verified rep groups in the detail.
       totals.set(code, (totals.get(code) ?? 0) + closingDebt);
+      if (Object.hasOwn(approved, group)) rows.push([report.branch, group, code, closingDebt]);
     }
     if (totals.size === 0) {
-      summary.push(report.branch + " · 0");
       branchRows.push([report.branch, "", 0, "متاح"]);
     }
-    const amounts: string[] = [];
     for (const [currency, total] of totals) {
       branchRows.push([report.branch, currency, total, "متاح"]);
-      amounts.push(amount.format(total) + " " + currency);
       if (/^[A-Z]{3}$/.test(currency)) grandTotals.set(currency, (grandTotals.get(currency) ?? 0) + total);
       else unclassifiedCurrency ||= total > 0;
     }
-    if (amounts.length) summary.push(report.branch + " · " + amounts.join("، "));
+  }
+  rows.sort((a, b) => a[2].localeCompare(b[2]) || b[3] - a[3] || a[0].localeCompare(b[0], "ar") ||
+    a[1].localeCompare(b[1], "ar"));
+  branchRows.sort((a, b) => Number(a[2] === null) - Number(b[2] === null) ||
+    (a[1] || "ZZZ").localeCompare(b[1] || "ZZZ") || (b[2] ?? 0) - (a[2] ?? 0) ||
+    a[0].localeCompare(b[0], "ar"));
+  summary.push("*مديونية الفروع*");
+  for (const [branch, currency, balance] of branchRows) {
+    summary.push(branch + " · " + (balance === null ? "غير متاح" : [amount.format(balance), currency].filter(Boolean).join(" ")));
   }
   const complete = results.size === branchOptions.length;
   const totalLabel = complete ? "إجمالي المديونية" : "إجمالي الفروع المتاحة";
@@ -60,10 +71,11 @@ export function dailyDebtReport(date: string, results: ReadonlyMap<string, Custo
   }
   if (!complete) summary.push("التغطية " + results.size + " من " + branchOptions.length + " فروع.");
   if (unclassifiedCurrency) summary.push("أرصدة العملة غير المحددة معروضة لكل فرع على حدة.");
+  summary.push("إجماليات الفروع تشمل كل المجموعات. التفاصيل لمجموعات المندوبين المعتمدة فقط.");
   return {
     key: job, branchId: "all", branch: "فروع قرارة", title: command, period: date,
     source, updatedAt: new Date().toISOString(), summary, formats: ["excel"], excelDecimalAmounts: true,
-    columns: ["الفرع", "مجموعة العملاء", "العملة", "المديونية"],
+    columns: ["الفرع", "مجموعة المندوب", "العملة", "المديونية"],
     rows,
     sections: [{
       title: "إجماليات الفروع",
@@ -98,9 +110,18 @@ function erpAvailable() {
     process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT === "true";
 }
 
-function debtMessage(report: ReportExport, title = report.title) {
-  return ["*" + title + "*", "الرصيد بتاريخ " + report.period, ...report.summary,
-    "تفاصيل المديونية حسب مجموعات العملاء في ملف Excel."].join("\n");
+export function debtMessage(report: DailyDebtReport, title = report.title) {
+  const lines = ["*" + title + "*", "الرصيد بتاريخ " + report.period, ...report.summary];
+  let currentCurrency: string | null = null;
+  for (const [branch, group, currency, balance] of report.rows) {
+    if (currency !== currentCurrency) {
+      lines.push("", "*مديونية مجموعات المندوبين · " + currency + "*");
+      currentCurrency = currency;
+    }
+    lines.push(amount.format(balance) + " · " + group + " (" + branch + ")");
+  }
+  if (!report.rows.length) lines.push("", "لا توجد مجموعات مندوبين معتمدة في البيانات المتاحة.");
+  return lines.join("\n");
 }
 
 function matchesRecipient(recipient: Recipient, account?: Account): account is Account {
