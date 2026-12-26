@@ -1,5 +1,5 @@
-.sc.reps form {
-  grid-template-columns: 1fr 1fr auto;
+.sc.reps form:has(.sc-choices) {
+  grid-template-columns: 1fr auto;
 }
 .rep-grid {
   display: grid;
@@ -126,8 +126,8 @@
   }
 }
 @media (max-width: 660px) {
-  .sc.reps form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .sc.reps form:has(.sc-choices) {
+    grid-template-columns: minmax(0, 1fr);
   }
   .rep-card dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { monthRange, type BranchReport, type Rep } from "@/lib/rep-performance";
-import type { Branch } from "@/lib/sales-command";
+import { BranchChoices, useSavedBranches, saveBranches } from "../BranchChoices";
+import { selectedBranches, type Branch } from "@/lib/sales-command";
 import { number, percent } from "../command/Visuals";
 import { download, type Sheet } from "../command/export";
 
@@ -9,7 +10,7 @@ type Result = Branch & { report?: BranchReport; error?: string };
 type Individual = Rep & { key: string; branch: string; priorAvailable: boolean };
 const metrics = {
   sales: "صافي المبيعات",
-  profit: "إجمالي الربح",
+  profit: "الربحية المبدئية",
   paid: "تحصيل مجموعة العملاء",
   achievement: "تحقيق المستهدف",
   fresh: "العملاء الجدد",
@@ -21,11 +22,11 @@ const title = "أداء مندوبي المبيعات";
 const fmt = (n: number | null) => (n === null ? "—" : number(n));
 const ratio = (n: number | null) => (n === null ? "—" : number(n) + "%");
 const keyOf = (b: Result) => b.report?.currency || b.id;
-function useBranches(branches: Branch[], query: { id: string; month: string }) {
+function useBranches(branches: Branch[], query: { ids: string[]; month: string }) {
   const [data, set] = useState<{ query: typeof query; results: Result[] }>();
   useEffect(() => {
     const controller = new AbortController();
-    const queue = branches.filter((b) => b.configured && (query.id === "all" || b.id === query.id));
+    const queue = selectedBranches(branches, query.ids).filter((b) => b.configured);
     const results: Result[] = [];
     async function load() {
       while (queue.length && !controller.signal.aborted) {
@@ -53,16 +54,16 @@ function useBranches(branches: Branch[], query: { id: string; month: string }) {
     void load();
     return () => controller.abort();
   }, [branches, query]);
-  const rows: Result[] = branches
-    .filter((b) => query.id === "all" || b.id === query.id)
-    .map((b) => (data?.query === query && data.results.find((r) => r.id === b.id)) || b);
+  const rows: Result[] = selectedBranches(branches, query.ids).map(
+    (b) => (data?.query === query && data.results.find((r) => r.id === b.id)) || b,
+  );
   return rows;
 }
 function Card({ rep: r, unit }: { rep: Individual; unit: string }) {
   const details: [string, string][] = [
     ["المبيعات", fmt(r.sales)],
-    ["إجمالي الربح", fmt(r.profit)],
-    ["هامش الربح", ratio(r.profit !== null && r.sales > 0 ? (r.profit / r.sales) * 100 : null)],
+    ["الربحية المبدئية", fmt(r.profit)],
+    ["نسبة الربحية المبدئية", ratio(r.profit !== null && r.sales > 0 ? (r.profit / r.sales) * 100 : null)],
     ["المستهدف الشهري", fmt(r.target)],
     ["الإنجاز", ratio(r.achievement)],
     ["النمو", r.growth === null ? "—" : percent(r.growth)],
@@ -110,8 +111,15 @@ function auditText(b: Result) {
   return r.verified ? "تطابقت عينة المستند" : "العينة غير مؤكدة";
 }
 
-export default function Dashboard({ today, branches }: { today: string; branches: Branch[] }) {
-  const [query, run] = useState({ id: "all", month: today.slice(0, 7) });
+type Props = { today: string; branches: Branch[]; userId: string };
+const storageKey = (userId: string) => "sales-reps.branches." + userId;
+export default function Dashboard(props: Props) {
+  const ids = useSavedBranches(props.branches, storageKey(props.userId));
+  return ids ? <RepDashboard {...props} ids={ids} /> : <p>جارٍ تجهيز الفروع…</p>;
+}
+
+function RepDashboard({ today, branches, userId, ids }: Props & { ids: string[] }) {
+  const [query, run] = useState({ ids, month: today.slice(0, 7) });
   const [draft, edit] = useState(query);
   const [sort, order] = useState<Metric>("sales");
   const [search, find] = useState("");
@@ -151,7 +159,9 @@ export default function Dashboard({ today, branches }: { today: string; branches
   const missing = scope.reduce((n, b) => n + b.report!.audit.unassigned, 0);
   const max = Math.max(1, ...visible.map((r) => Math.abs(r[sort] ?? 0)));
   const valid = /^20\d\d-(0[1-9]|1[0-2])$/.test(draft.month) && draft.month <= today.slice(0, 7);
-  const label = query.id === "all" ? "جميع الفروع" : rows[0]?.name;
+  const label = query.ids.length === branches.length ? "جميع الفروع" : rows.map((b) => b.name).join("، ");
+  const changed = draft.ids !== query.ids || draft.month !== query.month;
+  const hasSelection = branches.some((b) => b.configured && draft.ids.includes(b.id));
   const partial = rows.some((b) => !b.report || b.report.audit.linked < b.report.audit.count);
   async function exportReport(kind: "xlsx" | "pdf") {
     warn("");
@@ -160,7 +170,7 @@ export default function Dashboard({ today, branches }: { today: string; branches
       const sheets: Sheet[] = [
         {
           name: "المبيعات",
-          headers: ["المندوب", "الفرع", "الصافي", "الربح الإجمالي", "السابقة", "النمو %"],
+          headers: ["المندوب", "الفرع", "الصافي", "الربحية المبدئية", "السابقة", "النمو %"],
           rows: visible.map((r) => [
             r.person,
             r.branch,
@@ -172,7 +182,14 @@ export default function Dashboard({ today, branches }: { today: string; branches
         },
         {
           name: "التحصيل",
-          headers: ["المندوب", "الفرع", "تحصيل المجموعة", "السداد في تحليل المدينين", "مديونية العملاء", "المرتجعات"],
+          headers: [
+            "المندوب",
+            "الفرع",
+            "تحصيل المجموعة",
+            "السداد في تحليل المدينين",
+            "مديونية العملاء",
+            "المرتجعات",
+          ],
           rows: visible.map((r) => [r.person, r.branch, r.paid, r.ledgerPaid, r.due, r.returns]),
         },
         {
@@ -220,7 +237,11 @@ export default function Dashboard({ today, branches }: { today: string; branches
         </div>
         <div className="sc-actions">
           {(["xlsx", "pdf"] as const).map((k) => (
-            <button key={k} disabled={!!pending || !ready.length || saving} onClick={() => exportReport(k)}>
+            <button
+              key={k}
+              disabled={changed || !!pending || !ready.length || saving}
+              onClick={() => exportReport(k)}
+            >
               ↓ {k === "xlsx" ? "Excel" : "PDF"}
             </button>
           ))}
@@ -229,7 +250,8 @@ export default function Dashboard({ today, branches }: { today: string; branches
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid) {
+          if (valid && hasSelection) {
+            saveBranches(storageKey(userId), branches, draft.ids);
             run({ ...draft });
             choose("");
             pick("");
@@ -238,18 +260,7 @@ export default function Dashboard({ today, branches }: { today: string; branches
           }
         }}
       >
-        <label>
-          الفرع
-          <select value={draft.id} onChange={(e) => edit({ ...draft, id: e.target.value })}>
-            <option value="all">جميع الفروع</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id} disabled={!b.configured}>
-                {b.name}
-                {!b.configured ? " · غير مهيأ" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+        <BranchChoices branches={branches} ids={draft.ids} choose={(ids) => edit({ ...draft, ids })} />
         <label>
           شهر الأداء
           <input
@@ -261,10 +272,13 @@ export default function Dashboard({ today, branches }: { today: string; branches
             onChange={(e) => edit({ ...draft, month: e.target.value })}
           />
         </label>
-        <button disabled={!valid || (!!pending && draft.id === query.id && draft.month === query.month)}>
-          تحديث التقرير ↻
-        </button>
+        <button disabled={!valid || !hasSelection || (!!pending && !changed)}>تحديث التقرير ↻</button>
       </form>
+      {!hasSelection ? (
+        <p role="alert">حدد فرعًا مهيأً على الأقل.</p>
+      ) : (
+        changed && <p role="status">اضغط تحديث التقرير لتطبيق الاختيار قبل التصدير.</p>
+      )}
       {error && <p role="alert">{error}</p>}
       <div className="sc-status" aria-live="polite">
         <b>
@@ -437,8 +451,11 @@ export default function Dashboard({ today, branches }: { today: string; branches
           والمديونية يظهران من تحليل المدينين قرارة، وقد يختلف السداد المحاسبي عن مجموع المقبوضات.
         </p>
         <p>
-          العميل الجديد هو من لم يشترِ سابقًا من الشركة. الربح إجمالي حسب الفاتورة. تتم مقارنة الشهر الجاري بالأيام المقابلة من الشهر السابق. الرمز — يعني أن
-          القيمة غير متاحة أو لا تنطبق. عند غياب فريق الفاتورة، تُنسب مجموعات العملاء المعتمدة بأسماء أشخاص كما هي؛ وتبقى المجموعات العامة وغير المعتمدة مستبعدة. المستهدفات اختيارية.
+          العميل الجديد هو من لم يشترِ سابقًا من الشركة. الربحية المبدئية هي مجمل ربح الفواتير المنسوبة للمندوب قبل
+          خصم المرتبات والمصاريف العامة والتشغيلية. نسبتها تساوي الربحية المبدئية مقسومة على صافي المبيعات × 100.
+          تتم مقارنة الشهر الجاري بالأيام المقابلة من الشهر السابق. الرمز — يعني أن القيمة غير متاحة أو لا تنطبق.
+          عند غياب فريق الفاتورة، تُنسب مجموعات العملاء المعتمدة بأسماء أشخاص كما هي؛ وتبقى المجموعات العامة وغير
+          المعتمدة مستبعدة. المستهدفات اختيارية.
         </p>
       </article>
     </div>

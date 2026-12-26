@@ -17,7 +17,7 @@ import {
 } from "@/lib/sales-command";
 import { Trend, Branches, Ranking, number, percent } from "./Visuals";
 import { download, type Sheet } from "./export";
-import { regionOptions } from "@/lib/whatsapp-branch-dialogue-policy";
+import { BranchChoices, useSavedBranches, saveBranches } from "../BranchChoices";
 
 const missing: Report = {
   currency: null,
@@ -104,26 +104,10 @@ function status(row: Row) {
 type Props = { branches: Branch[]; today: string; userId: string };
 const debtTitle = "أعلى 10 عملاء مديونية";
 const debtLabel = "إجمالي المديونية الحالية";
-const tripoli = regionOptions.find((region) => region.number === "11")?.ids ?? [];
 const storageKey = (userId: string) => "sales-command.branches." + userId;
 
 export default function Dashboard(props: Props) {
-  const [ids, setIds] = useState<string[]>();
-  const { branches, userId } = props;
-  useEffect(() => {
-    let selection = branches;
-    try {
-      const stored = JSON.parse(localStorage.getItem(storageKey(userId)) || "null");
-      if (Array.isArray(stored)) {
-        const valid = selectedBranches(branches, stored);
-        if (valid.some((b) => b.configured)) selection = valid;
-      }
-    } catch {
-      /* Storage can be disabled. */
-    }
-    const timer = setTimeout(() => setIds(selection.map((b) => b.id)), 0);
-    return () => clearTimeout(timer);
-  }, [branches, userId]);
+  const ids = useSavedBranches(props.branches, storageKey(props.userId));
   return ids ? <Command {...props} ids={ids} /> : <p>جارٍ تجهيز الفروع…</p>;
 }
 
@@ -291,56 +275,14 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
         onSubmit={(e) => {
           e.preventDefault();
           if (valid && hasSelection) {
-            try {
-              if (draft.ids.length === branches.length) localStorage.removeItem(storageKey(userId));
-              else localStorage.setItem(storageKey(userId), JSON.stringify(draft.ids));
-            } catch {
-              /* Keep the in-memory selection. */
-            }
+            saveBranches(storageKey(userId), branches, draft.ids);
             run({ ...draft });
             select("");
             warn("");
           }
         }}
       >
-        <fieldset className="sc-choices">
-          <legend>
-            اختيار الفروع · المحدد {draft.ids.length} من {branches.length}
-          </legend>
-          <div>
-            <button type="button" onClick={() => choose(branches.map((b) => b.id))}>
-              تحديد الكل
-            </button>
-            <button
-              type="button"
-              onClick={() => choose(branches.filter((b) => b.id !== "holding").map((b) => b.id))}
-            >
-              الكل باستثناء الرئيسي
-            </button>
-            <button type="button" onClick={() => choose(selectedBranches(branches, tripoli).map((b) => b.id))}>
-              فروع طرابلس
-            </button>
-            <button type="button" onClick={() => choose([])}>
-              إلغاء التحديد
-            </button>
-          </div>
-          <div>
-            {branches.map((b) => (
-              <label key={b.id}>
-                <input
-                  type="checkbox"
-                  checked={draft.ids.includes(b.id)}
-                  onChange={(e) =>
-                    choose(e.target.checked ? [...draft.ids, b.id] : draft.ids.filter((id) => id !== b.id))
-                  }
-                />
-                {b.id === "holding" ? "الرئيسي · " : ""}
-                {b.name}
-                {!b.configured && " · غير مهيأ"}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <BranchChoices branches={branches} ids={draft.ids} choose={choose} />
         <label>
           الفترة
           <select

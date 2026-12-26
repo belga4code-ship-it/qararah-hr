@@ -227,7 +227,7 @@ export async function repReport(
     }
     return seen;
   });
-  const profits = await optional("تعذر جلب إجمالي الربح للفواتير.", async () => {
+  const profits = await optional("تعذر جلب الربحية المبدئية للفواتير.", async () => {
     const { message } = await stockRequest(
       config,
       "/api/method/frappe.desk.query_report.run",
@@ -264,7 +264,7 @@ export async function repReport(
       if (map.has(id)) throw Error();
       map.set(id, profit);
     }
-    if (map.size < current.length) warnings.add("ربح بعض الفواتير غير مطابق أو غير متاح.");
+    if (map.size < current.length) warnings.add("الربحية المبدئية لبعض الفواتير غير مطابقة أو غير متاحة.");
     return map;
   });
   const accountReport = await customerAccounts;

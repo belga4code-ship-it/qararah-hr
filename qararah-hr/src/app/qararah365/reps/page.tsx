@@ -22,7 +22,7 @@ export default async function RepPage() {
       roleLabel=""
       breadcrumb="أداء مندوبي المبيعات"
     >
-      <Dashboard today={tripoliDate()} branches={branches} />
+      <Dashboard userId={access.user.id} today={tripoliDate()} branches={branches} />
     </EmployeeWorkspace>
   );
 }
