@@ -4,7 +4,7 @@ import { executive } from "@/lib/whatsapp-executive";
 import { readFavorites, removeFavorite, saveFavorite } from "@/lib/whatsapp-favorites";
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { ownerMenu, ownerSummary } from "@/lib/whatsapp-owner";
+import { ownerMenu, ownerSummary, ownerButtons } from "@/lib/whatsapp-owner";
 import { centerInput, shortcuts, starts, isCenterInput, ownerWords } from "@/lib/whatsapp-center-input";
 import { canRunCommand, helpMenu, isHelpCommand } from "@/lib/whatsapp-report-policy";
 import { branchOptions, regionOptions } from "@/lib/whatsapp-branch-dialogue-policy";
@@ -145,9 +145,15 @@ export async function handleCenter(
       state = { step: "home", key: "reps_center", ids: allowed("reps_center").map((c) => c.branch_id) };
     } else if (action) {
       const header = greeting ? "وعليكم السلام يا " + user.name : "مرحبتين يا " + user.name;
-      const bottom = "اختار رقم أو اكتب اسم التقرير";
+      const bottom = "اضغط على الزر أو اكتب رقم التقرير";
       const ownerState: State = { step: "home", ownerPage: true, ownerPeriod: state.ownerPeriod };
-      if (action === "menu") return show(ownerState, [header, menu.text, bottom].join("\n\n"));
+      const controls = save ? { quickMenu: ownerButtons(keys, action) } : {};
+      if (action === "menu" || action === "more" || action === "team") {
+        const fallback = action === "more" ? "اكتب «الديون» أو «الأرباح» أو «الفروع والمندوبين»." :
+          action === "team" ? "اكتب «الفروع» أو «المندوبين» أو 00 للرئيسية." :
+          [header, menu.text, bottom].join("\n\n");
+        return { ...await show(ownerState, fallback), ...controls };
+      }
       if (!salesIds.length) return reply(unavailable);
       const when = action === "image" ? state.ownerPeriod || "today" : action;
       ownerState.ownerPeriod = when;
@@ -171,6 +177,7 @@ export async function handleCenter(
           reportKey: "sales_center",
           branch: "holding",
           source: report.source,
+          ...controls,
           ...(save ? { imageReport: report } : {}),
         };
       } catch {

@@ -1,3 +1,4 @@
+import {getInteractiveResponse, replyButtonsToInteractive} from "@whiskeysockets/baileys";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -95,7 +96,8 @@ test("Cloud rejects untrusted media origins, paths, metadata and oversized strea
   assert.equal(calls, 2);
 });
 
-async function simulate(provider, { user = {}, env = enabled, transcript = "شن بعنا اليوم؟",
+const controls=compile("lib/whatsapp-owner.ts")();
+async function simulate(provider, { button, user = {}, env = enabled, transcript = "شن بعنا اليوم؟",
   revoke = false, failure, text = false, duplicate = false } = {}) {
   const events = [], logs = [], requests = [], commands = [];
   const owner = { enabled: true, branch_id: "holding", owner_mode: true, ...user };
@@ -125,10 +127,14 @@ async function simulate(provider, { user = {}, env = enabled, transcript = "شن
       if (failure === "send") return new Response(null, { status: 400 });
       return Response.json({ id: "mock-image" });
     }
-    if (url.endsWith("/messages")) events.push(JSON.parse(options.body).image.id);
+    if (url.endsWith("/messages")) {
+      const data=JSON.parse(options.body);
+      events.push(data.interactive?.action.buttons.map(b=>b.reply.id) || data.image.id);
+    }
     return Response.json({});
   };
   const mocks = {
+    "@/lib/whatsapp-owner":controls,
     "@/lib/whatsapp-owner-voice": helper(env, fetch),
     "@/lib/whatsapp-owner-image": { ownerImage: async () => {
       events.push("render");
@@ -147,10 +153,10 @@ async function simulate(provider, { user = {}, env = enabled, transcript = "شن
       evaluateReportRequest: async (_, command) => {
         commands.push(command);
         if (revoke === "report") owner.owner_mode = false;
-        return { status: "success", text: "summary", imageReport: {} };
+        return { status: "success", text: "summary", imageReport: {}, ...(button?{quickMenu:controls.ownerButtons(new Set(["sales_center"]),"menu")}:{}) };
       },
     },
-    "@whiskeysockets/baileys": { downloadContentFromMessage: async () => {
+    "@whiskeysockets/baileys": { getInteractiveResponse, downloadContentFromMessage: async () => {
       events.push("download");
       return [note];
     } },
@@ -158,14 +164,14 @@ async function simulate(provider, { user = {}, env = enabled, transcript = "شن
   if (provider === "qr") {
     const socket = { sendMessage: async (_, msg) => {
       if (msg.image && failure === "send") throw Error("send");
-      events.push(msg.text || msg.image);
+      events.push(msg.replyButtons?.buttons.map(b=>b.id) || msg.text || msg.image);
     } };
     await qr(env, fetch, mocks).handleMessage(socket, {
       key: { id: "mock", remoteJid: "mock@s.whatsapp.net" },
-      message: text ? { conversation: "صورة" } : { audioMessage: qrAudio },
+      message: button ? {templateButtonReplyMessage:{selectedId:button,selectedDisplayText:"fake"}} : text ? { conversation: "صورة" } : { audioMessage: qrAudio },
     });
   } else {
-    const message = { id: "mock", from: "mock", ...(text ? { type: "text", text: { body: "صورة" } } : { type: "audio", audio }) };
+    const message = { id: "mock", from: "mock", ...(button?{type:"interactive",interactive:{type:"button_reply",button_reply:{id:button,title:"fake"}}}:text ? { type: "text", text: { body: "صورة" } } : { type: "audio", audio }) };
     await webhook(env, fetch, mocks).POST(new Request("https://example.invalid", { method: "POST",
       body: JSON.stringify({ entry: [{ changes: [{ value: { messages: [message] } }] }] }) }));
   }
@@ -218,3 +224,23 @@ for (const provider of ["cloud", "qr"]) {
     }
   });
 }
+
+for(const provider of ["qr","cloud"]){
+  test(provider+" uses only verified owner button IDs and keeps text and PNG",async()=>{
+    const button="qararah.owner.v1.receipts";
+    const {commands,events}=await simulate(provider,{button});
+    assert.deepEqual(commands,["التحصيل"]);
+    assert.deepEqual(events.at(-1),["qararah.owner.v1.sales",button,"qararah.owner.v1.more"]);
+    assert.equal(events[0],"summary");
+    for(const bad of [{button:"unknown"},{button,user:{owner_mode:false}},{button,duplicate:true}]){
+      assert.deepEqual((await simulate(provider,bad)).commands,[]);
+    }
+    assert.deepEqual((await simulate(provider,{button,revoke:"report"})).events,[]);
+  });
+}
+test("Baileys supports the quick reply payload and native response IDs",()=>{
+  const menu=controls.ownerButtons(new Set(["sales_center"]),"menu");
+  assert.doesNotThrow(()=>replyButtonsToInteractive(menu));
+  const response=getInteractiveResponse({interactiveResponseMessage:{nativeFlowResponseMessage:{name:"quick_reply",paramsJson:JSON.stringify({id:menu.buttons[0].id})}}});
+  assert.equal(controls.ownerButtonCommand(response.id),"المبيعات");
+});

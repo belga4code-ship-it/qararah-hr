@@ -68,6 +68,8 @@ export const shortcuts = new Map([
 
 // Short, unambiguous words for the simplified menu. Only route these after checking owner_mode.
 export const ownerWords = new Map([
+  ["المزيد", "more"],
+  ["الفروع والمندوبين", "team"],
   ["اليوم", "today"],
   ["شن بعنا اليوم", "today"],
   ["كم بعنا اليوم", "today"],

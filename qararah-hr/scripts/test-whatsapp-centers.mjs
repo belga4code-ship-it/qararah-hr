@@ -325,3 +325,16 @@ test("owner words open the matching period and financial reports still require e
   assert.equal((await send("3")).legacy, "2");
   assert.equal((await send("الأرباح")).legacy, "9");
 });
+
+test("owner quick replies paginate, omit revoked permissions and keep the number menu",async()=>{
+  const {user,send}=setup();
+  user.owner_mode=true;
+  const open=await send("00");
+  assert.match(open.text,/مبيعات اليوم/);
+  assert.equal(open.quickMenu.buttons.length,3);
+  assert.deepEqual((await send("المزيد")).quickMenu.buttons.map(b=>b.text),["🏢 الفروع والمندوبين"]);
+  assert.equal((await send("الفروع والمندوبين")).quickMenu.buttons.length,3);
+  assert.ok((await send("المبيعات")).quickMenu);
+  user.owner_mode=false;
+  assert.equal((await send("00")).quickMenu,undefined);
+});

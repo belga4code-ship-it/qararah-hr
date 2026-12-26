@@ -1,3 +1,4 @@
+import { ownerButtonCommand } from "@/lib/whatsapp-owner";
 import { ownerImage } from "@/lib/whatsapp-owner-image";
 import { isHoldingOwner, readOwnerVoice, qrVoice } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
@@ -7,7 +8,7 @@ import { readBotCatalog } from "@/lib/whatsapp-catalog-drive";
 import "server-only";
 import QRCode from "qrcode";
 import pino from "pino";
-import makeWASocket, { downloadContentFromMessage, DisconnectReason, type WASocket, type WAMessage } from "@whiskeysockets/baileys";
+import makeWASocket, { getInteractiveResponse, downloadContentFromMessage, DisconnectReason, type WASocket, type WAMessage } from "@whiskeysockets/baileys";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isRetryPdfCommand, isNumericReportCommand, isReportAlias, resolveReportCommand, splitWhatsAppText } from "@/lib/whatsapp-report-policy";
@@ -100,12 +101,16 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   if (!found) return;
   const audio = message.message.audioMessage;
   if (audio && !/@(s\.whatsapp\.net|lid)$/.test(found.jid)) return;
-  let phrase = audio ? "[voice]" : normalizeCommand(message.message.conversation || message.message.extendedTextMessage?.text || "");
+  const content = message.message;
+  const interactive = content.templateButtonReplyMessage || content.buttonsResponseMessage || content.interactiveResponseMessage;
+  const button = interactive ? ownerButtonCommand(getInteractiveResponse(content)?.id) : undefined;
+  if (interactive && (!button || audio)) return;
+  let phrase = audio ? "[voice]" : button || normalizeCommand(message.message.conversation || message.message.extendedTextMessage?.text || "");
   if (!phrase) return;
   const db = createAdminClient();
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
-  if (audio) {
+  if (audio || button) {
     if (!await isHoldingOwner(db, found.phone)) return;
   } else {
     const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
@@ -165,7 +170,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       return;
     }
     const result = await evaluateReportRequest(found.phone, phrase, { saveInteraction: true });
-    if ((audio || "imageReport" in result) && !await isHoldingOwner(db, found.phone)) {
+    if ((audio || button || "quickMenu" in result || "imageReport" in result) && !await isHoldingOwner(db, found.phone)) {
       await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
       return;
     }
@@ -181,6 +186,10 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
           const image = await ownerImage(result.imageReport);
           await socket.sendMessage(found.jid, { image, mimetype: "image/png" });
         } catch { /* The text report was delivered. */ }
+      }
+      if ("quickMenu" in result && result.quickMenu) {
+        try { await socket.sendMessage(found.jid, { replyButtons: result.quickMenu }); }
+        catch { /* The text menu is also usable on clients without quick replies. */ }
       }
       if ("catalog" in result && result.catalog) {
         sendStarted = true;

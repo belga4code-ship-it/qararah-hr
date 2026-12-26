@@ -71,3 +71,37 @@ export function ownerSummary(report: ReportExport, action: string) {
   if (!output.length) output.push("ما فيش بيانات متاحة للتقرير.");
   return output.join("\n\n");
 }
+
+// Stable actions, independent of the numbering of the currently open menu.
+const quickReplies = [
+  ["sales", "💰 المبيعات", "المبيعات", "sales_center"],
+  ["receipts", "💵 التحصيل", "التحصيل", "sales_center"],
+  ["more", "📋 المزيد", "المزيد", ""],
+  ["debt", "📒 الديون", "الديون", "receivables"],
+  ["profit", "📈 الأرباح", "الأرباح", "customer_group_profit"],
+  ["team", "🏢 الفروع والمندوبين", "الفروع والمندوبين", ""],
+  ["branches", "🏢 الفروع", "الفروع", "sales_center"],
+  ["reps", "🏆 المندوبين", "المندوبين", "reps_center"],
+  ["home", "🏠 الرئيسية", "00", ""],
+] as const;
+
+const buttonId = (key: string) => "qararah.owner.v1." + key;
+export function ownerButtonCommand(id: unknown) {
+  return quickReplies.find(([key]) => buttonId(key) === id)?.[2];
+}
+
+export function ownerButtons(keys: Set<string>, page: string) {
+  const start = page === "more" ? 3 : page === "team" ? 6 : 0;
+  const buttons = quickReplies.slice(start, start + 3)
+    .filter(([, , , permission]) => !permission || keys.has(permission))
+    .map(([key, text]) => ({ id: buttonId(key), text }));
+  return { body: "اضغط على التقرير اللي تبيه", buttons };
+}
+
+export function cloudButtonPayload(menu: ReturnType<typeof ownerButtons>) {
+  return {
+    type: "button",
+    body: { text: menu.body },
+    action: { buttons: menu.buttons.map(({id,text}) => ({type:"reply",reply:{id,title:text}})) },
+  };
+}

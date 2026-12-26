@@ -1,3 +1,4 @@
+import { ownerButtonCommand, cloudButtonPayload } from "@/lib/whatsapp-owner";
 import { ownerImage } from "@/lib/whatsapp-owner-image";
 import { isHoldingOwner, readOwnerVoice, cloudVoice, type CloudAudio } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   const body = await request.text();
   if (!validMetaSignature(body, request.headers.get("x-hub-signature-256")))
     return new Response("Forbidden", { status: 403 });
-  let payload: { entry?: { changes?: { value?: { messages?: { id?: string; from?: string; type?: string; audio?: CloudAudio; text?: { body?: string } }[] } }[] }[] };
+  let payload: { entry?: { changes?: { value?: { messages?: { id?: string; from?: string; type?: string; audio?: CloudAudio; interactive?: { type?: string; button_reply?: { id?: string } }; text?: { body?: string } }[] } }[] }[] };
   try { payload = JSON.parse(body); } catch { return new Response("Bad request", { status: 400 }); }
   const db = createAdminClient();
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).maybeSingle();
@@ -33,11 +34,13 @@ export async function POST(request: Request) {
     entry.changes?.flatMap(change => change.value?.messages || []) || []) || [];
   await Promise.all(messages.map(async message => {
     const audio = message.type === "audio" ? message.audio : undefined;
-    if (!message.id || !message.from || (!audio && (message.type !== "text" || !message.text?.body))) return;
+    const button = message.type === "interactive" && message.interactive?.type === "button_reply"
+      ? ownerButtonCommand(message.interactive.button_reply?.id) : undefined;
+    if (!message.id || !message.from || (!audio && !button && (message.type !== "text" || !message.text?.body))) return;
     const sender = normalizePhone(message.from);
     if (!sender) return;
-    let phrase = audio ? "[voice]" : normalizeCommand(message.text?.body || "");
-    if (audio) {
+    let phrase = audio ? "[voice]" : button || normalizeCommand(message.text?.body || "");
+    if (audio || button) {
       if (!await isHoldingOwner(db, sender)) return;
     } else {
       const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
@@ -93,7 +96,7 @@ export async function POST(request: Request) {
         return;
       }
       const result = await evaluateReportRequest(sender, phrase, { saveInteraction: true });
-      if ((audio || "imageReport" in result) && !await isHoldingOwner(db, sender)) {
+      if ((audio || button || "quickMenu" in result || "imageReport" in result) && !await isHoldingOwner(db, sender)) {
         await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
         return;
       }
@@ -112,6 +115,10 @@ export async function POST(request: Request) {
           if ("imageReport" in result && result.imageReport) {
             try { await sendCloudImage(sender, await ownerImage(result.imageReport)); }
             catch { /* The text report was delivered. */ }
+          }
+          if ("quickMenu" in result && result.quickMenu) {
+            try { await sendCloudButtons(sender, cloudButtonPayload(result.quickMenu)); }
+            catch { /* The text menu has already been delivered. */ }
           }
           operation.stopWaiting();
           if (retryId) await finishPdfRetry(retryId, true);
@@ -174,5 +181,16 @@ async function sendCloudImage(sender: string, png: Buffer) {
   await fetch(`${base}/messages`, {
     ...options, headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ messaging_product: "whatsapp", to: sender.replace(/^\+/, ""), type: "image", image: { id: media.id } }),
+  });
+}
+
+async function sendCloudButtons(sender: string, interactive: ReturnType<typeof cloudButtonPayload>) {
+  const token = process.env.WHATSAPP_CLOUD_TOKEN;
+  const id = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  if (!token || !id) return;
+  await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(id)}/messages`, {
+    method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messaging_product: "whatsapp", to: sender.replace(/^\+/, ""), type: "interactive", interactive }),
   });
 }
