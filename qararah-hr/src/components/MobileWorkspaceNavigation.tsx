@@ -19,7 +19,7 @@ const primaryRoutes = ["/", "/effects", "/goals", "/attendance"];
 
 export default function MobileWorkspaceNavigation({ items, roleLabel, breadcrumb }: { items: NavigationItem[]; roleLabel: string; breadcrumb: string }) {
   const [moreOpen, setMoreOpen] = useState(false);
-  const isBasicEmployee = roleLabel.startsWith("موظف");
+  const isBasicEmployee = roleLabel.startsWith("موظف") && !items.some(item => item.href === "/qararah365");
   const shortcuts = isBasicEmployee
     ? [...employeeShortcuts, ...items.filter((item) => item.href === "/meeting-followup")]
     : primaryRoutes.flatMap((href) => {

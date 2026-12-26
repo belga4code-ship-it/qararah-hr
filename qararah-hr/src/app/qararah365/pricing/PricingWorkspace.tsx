@@ -11,7 +11,7 @@ type Item = { code: string; name: string; group: string; unit: string; qty: numb
 type Inputs = { items: Item[]; invoicesChecked: number; branch: string; rate: Rate };
 const format = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 });
 
-export default function PricingWorkspace({ branches }: { branches: { id: string; name: string; configured: boolean }[] }) {
+export default function PricingWorkspace({ branches, canManage }: { canManage: boolean; branches: { id: string; name: string; configured: boolean }[] }) {
   const [rates, setRates] = useState<Rate[]>([]);
   const [today, setToday] = useState("");
   const [rateInput, setRateInput] = useState("");
@@ -116,12 +116,12 @@ export default function PricingWorkspace({ branches }: { branches: { id: string;
   return <main className="bi-page page-content" dir="rtl">
     <header><p className="bi-eyebrow">قرارة 365 — ذكاء الأعمال</p><h1>محاكاة تسعير البضاعة</h1></header>
     <section className="bi-cards"><article><span>سعر الدولار المسجل اليوم</span><strong>{current ? format.format(Number(current.usd_lyd)) + " د.ل" : "لم يسجل بعد"}</strong>{current && <small>{current.source} · {current.rate_date}</small>}</article></section>
-    <form className="bi-filters" onSubmit={saveRate}>
+    {canManage && <form className="bi-filters" onSubmit={saveRate}>
       <label>سعر الدولار بالدينار<input required type="number" min="0.000001" max="999.999999" step="0.000001" value={rateInput} onChange={e => setRateInput(e.target.value)} /></label>
       <label>مصدر السعر<input required maxLength={240} value={source} placeholder="مثلاً السعر الذي أكدته الإدارة المالية" onChange={e => setSource(e.target.value)} /></label>
       <label>ملاحظات<input maxLength={1000} value={notes} onChange={e => setNotes(e.target.value)} /></label>
       <button disabled={busy}>حفظ سعر اليوم</button>
-    </form>
+    </form>}
     {error && <p className="bi-error" role="alert">{error}</p>}{message && <p className="bi-summary">{message}</p>}
     <details className="bi-tools"><summary>سجل أسعار الصرف</summary><div className="bi-table"><table>
       <thead><tr><th>التاريخ</th><th>السعر</th><th>المصدر</th><th>وقت التسجيل</th></tr></thead>

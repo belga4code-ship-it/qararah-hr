@@ -1,10 +1,10 @@
-import { qararahReportUser } from "@/lib/qararah-report-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import { renderInventoryAnalysisPdf } from "@/lib/inventory-analysis-pdf";
 import type { InventoryAnalysis } from "@/lib/inventory-analysis";
 
 export const maxDuration = 180;
 export async function GET(request: Request) {
-  const access = await qararahReportUser();
+  const access = await qararahReportReader();
   if (!access) return Response.json({ error: "غير مصرح." }, { status: 403 });
   const id = new URL(request.url).searchParams.get("id");
   if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return Response.json({ error: "معرّف التقرير غير صالح." }, { status: 400 });

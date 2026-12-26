@@ -1,11 +1,11 @@
-import { canViewQararahReports } from "@/lib/qararah-report-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import { cachedQararahReport, reportCacheKey } from "@/lib/qararah-report-cache";
 import { fetchCustomerGroupCollections } from "@/lib/erpnext-group-collections";
 
 export const maxDuration = 300;
 
 export async function GET(request: Request) {
-  if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح." }, { status: 403 });
+  if (!await qararahReportReader()) return Response.json({ error: "غير مصرح." }, { status: 403 });
   const query = new URL(request.url).searchParams;
   const branch = query.get("branch") || "enbaak";
   const year = Number(query.get("year"));

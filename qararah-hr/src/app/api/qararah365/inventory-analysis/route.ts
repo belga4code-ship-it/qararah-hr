@@ -1,4 +1,4 @@
-import { qararahReportUser } from "@/lib/qararah-report-access";
+import { qararahReportReader, qararahReportUser } from "@/lib/qararah-report-access";
 import { branchConnections } from "@/lib/erpnext-sales";
 import { analyzeInventory, type InventoryAnalysis, type InventoryAnalysisOptions,
   type InventoryItemSetting } from "@/lib/inventory-analysis";
@@ -41,7 +41,7 @@ function parseRequest(value: unknown) {
 }
 
 export async function GET(request: Request) {
-  const access = await qararahReportUser();
+  const access = await qararahReportReader();
   if (!access) return Response.json({ error: "غير مصرح." }, { status: 403, headers });
   const id = new URL(request.url).searchParams.get("id");
   if (id && !uuid(id)) return Response.json({ error: "معرّف التقرير غير صالح." }, { status: 400, headers });

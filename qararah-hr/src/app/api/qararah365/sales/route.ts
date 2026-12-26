@@ -1,10 +1,10 @@
-import { canViewQararahReports } from "@/lib/qararah-report-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import { fetchSalesReport, validateSalesFilters } from "@/lib/erpnext-sales";
 import { cachedQararahReport, reportCacheKey } from "@/lib/qararah-report-cache";
 import { salesFromDrive } from "@/lib/qararah-drive-fallback";
 
 export async function GET(request: Request) {
-  if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح بعرض التقارير المالية." }, { status: 403 });
+  if (!await qararahReportReader()) return Response.json({ error: "غير مصرح بعرض التقارير المالية." }, { status: 403 });
   const params = new URL(request.url).searchParams;
   const filters = { from: params.get("from") || "", to: params.get("to") || "",
     group: params.get("group") || "", measure: params.get("measure") || "", branch: params.get("branch") || "enbaak" };

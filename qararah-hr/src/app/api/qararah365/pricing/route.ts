@@ -1,11 +1,11 @@
-import { financeUser } from "@/lib/qararah-finance-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import { tripoliDate } from "@/lib/qararah-exchange";
 import { fetchPricingInputs } from "@/lib/qararah-pricing";
 
 export const maxDuration = 120;
 
 export async function GET(request: Request) {
-  const access = await financeUser();
+  const access = await qararahReportReader();
   if (!access) return Response.json({ error: "غير مصرح." }, { status: 403 });
   const branch = new URL(request.url).searchParams.get("branch") || "holding";
   if (!["holding", "gr", "enbaak", "tameer"].includes(branch)) return Response.json({ error: "فرع غير صالح." }, { status: 400 });

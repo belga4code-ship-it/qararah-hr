@@ -21,7 +21,7 @@ type Reconciliation = { status: "match" | "difference" | "unavailable"; checkedA
   label: string; status: "match" | "difference" | "unavailable"; shown: number | null; erp: number | null; detail?: string;
 }[] };
 
-export default function ManagementReport({ branches }: { branches: { id: string; name: string; configured: boolean }[] }) {
+export default function ManagementReport({ branches, canManage }: { canManage: boolean; branches: { id: string; name: string; configured: boolean }[] }) {
   const [branch, setBranch] = useState(branches[0].id);
   const [from, setFrom] = useState(() => tripoliDate().slice(0, 8) + "01");
   const [to, setTo] = useState(tripoliDate);
@@ -57,12 +57,14 @@ export default function ManagementReport({ branches }: { branches: { id: string;
     setReconciliation(null);
     setInventory(null); setInventoryMessage("");
     let source = "auto";
-    try {
-      const check = await fetch(`/api/qararah365/sync?check=${encodeURIComponent(branch)}`, {
-        cache: "no-store", signal: AbortSignal.timeout(20000),
-      });
-      if (!check.ok) source = "drive";
-    } catch { source = "drive"; }
+    if (canManage) {
+      try {
+        const check = await fetch(`/api/qararah365/sync?check=${encodeURIComponent(branch)}`, {
+          cache: "no-store", signal: AbortSignal.timeout(20000),
+        });
+        if (!check.ok) source = "drive";
+      } catch { source = "drive"; }
+    }
     async function get<T>(path: string, params: Record<string, string>, set: (s: Section<T>) => void): Promise<Cached<T> | null> {
       try {
         const response = await fetch(path + "?" + new URLSearchParams({ ...params, branch, refresh, source }), { cache: "no-store" });
@@ -307,7 +309,7 @@ export default function ManagementReport({ branches }: { branches: { id: string;
       <label><span><input type="checkbox" name="refresh" value="1" /> تحديث مباشر من ERPNext</span></label>
       <label><span><input type="checkbox" checked={autoRefresh} onChange={e => setAutoRefresh(e.target.checked)} /> تحديث كل 15 دقيقة أثناء فتح الشاشة</span></label>
       <button disabled={busy || invalidPeriod || !branches.find(b => b.id === branch)?.configured}>{busy ? "جارٍ إعداد التقرير…" : "إعداد تقرير المدير"}</button>
-      <button type="button" onClick={() => void clearCache()} disabled={busy}>مسح النسخ المؤقتة</button>
+      {canManage && <button type="button" onClick={() => void clearCache()} disabled={busy}>مسح النسخ المؤقتة</button>}
     </form>
     {busy && <p className="report-freshness" role="status">جارٍ {stage || "إعداد التقرير"}… تظهر الأقسام تدريجياً، ويُستخدم Google Drive عند انقطاع ERPNext.</p>}
     {invalidPeriod && <p className="bi-error">اختر فترة مرتبة لا تتجاوز سنة.</p>}

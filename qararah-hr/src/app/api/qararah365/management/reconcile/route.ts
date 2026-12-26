@@ -1,4 +1,4 @@
-import { canViewQararahReports } from "@/lib/qararah-report-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import { branchConnections, fetchSalesReport, validateSalesFilters } from "@/lib/erpnext-sales";
 import { stockRequest } from "@/lib/erpnext-stock";
 
@@ -14,7 +14,7 @@ function compare(label: string, shown: number | null, erp: number): Comparison {
 }
 
 export async function POST(request: Request) {
-  if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح." }, { status: 403 });
+  if (!await qararahReportReader()) return Response.json({ error: "غير مصرح." }, { status: 403 });
   let input: { branch?: string; from?: string; to?: string; sales?: number | null;
     invoices?: number | null; receivables?: Record<string, number> | null; payables?: Record<string, number> | null };
   try {

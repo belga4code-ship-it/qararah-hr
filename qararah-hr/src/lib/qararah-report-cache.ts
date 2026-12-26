@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { qararahReportUser } from "@/lib/qararah-report-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import type { DriveFallback } from "./qararah-drive-fallback";
 
 const TTL = 15 * 60 * 1000;
@@ -20,7 +20,7 @@ export async function cachedQararahReport<T extends object>(
   preferDrive = false,
 ): Promise<T & { _cache: { savedAt: string; stale: boolean; stored: boolean; source: "live" | "cache" | "drive";
   coverage?: { from: string; to: string }; driveFileId?: string; note?: string } }> {
-  const access = await qararahReportUser();
+  const access = await qararahReportReader();
   if (!access) throw new Error("غير مصرح.");
   const db = access.supabase;
   const { data: record } = await db.from("qararah365_report_cache").select("payload,saved_at")
@@ -49,7 +49,7 @@ export async function cachedQararahReport<T extends object>(
     const payload = await load();
     const savedAt = new Date().toISOString();
     const stored = Buffer.byteLength(JSON.stringify(payload), "utf8") <= MAX_BYTES;
-    if (stored) {
+    if (access.canManage && stored) {
       const { error } = await db.from("qararah365_report_cache").upsert({
         cache_key: key, payload, saved_at: savedAt, created_by: access.user.id,
       }, { onConflict: "cache_key" });

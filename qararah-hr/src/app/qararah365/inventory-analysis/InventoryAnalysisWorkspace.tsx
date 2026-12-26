@@ -29,7 +29,7 @@ function download(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-export default function InventoryAnalysisWorkspace({ branches }: { branches: Branch[] }) {
+export default function InventoryAnalysisWorkspace({ branches, canManage }: { canManage: boolean; branches: Branch[] }) {
   const first = branches.find(branch => branch.id === "enbaak" && branch.configured)?.id ??
     branches.find(branch => branch.configured)?.id ?? branches[0]?.id ?? "enbaak";
   const [branch, setBranch] = useState(first);
@@ -103,6 +103,7 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
     setFxRates(body.rates || []);
   }
   useEffect(() => {
+    if (!canManage) return;
     let active = true;
     void fetch("/api/qararah365/inventory-analysis/fx-rates", { cache: "no-store" })
       .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error); return body; })
@@ -113,9 +114,9 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
       } })
       .catch(cause => { if (active) setError(cause.message); });
     return () => { active = false; };
-  }, []);
+  }, [canManage]);
   useEffect(() => {
-    if (branch === "all") return;
+    if (!canManage || branch === "all") return;
     let active = true;
     queueMicrotask(() => { if (active) { setMonthChecking(true); setMonthStates([]); setDriveConfigured(null); } });
     const query = new URLSearchParams({ branch, from, to });
@@ -125,7 +126,7 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
       .catch(() => { if (active) { setMonthStates([]); setDriveConfigured(null); } })
       .finally(() => { if (active) setMonthChecking(false); });
     return () => { active = false; };
-  }, [branch, from, to]);
+  }, [branch, from, to, canManage]);
   async function saveFx(event: FormEvent) {
     event.preventDefault(); setSavingFx(true); setError(""); setMessage("");
     try {
@@ -333,6 +334,7 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
     <header className="ia-hero"><div><p className="bi-eyebrow">قرارة 365 — إدارة المخزون</p>
       <h1>تحليل المخزون والتوصيات</h1><p>تحليل الرصيد الرسمي وصافي المبيعات، مع بيان مصدر البيانات وحدود التأكد قبل أي قرار.</p></div>
       <Image src="/qararah-mark.jpeg" alt="شعار قرارة" width={68} height={68} /></header>
+    {canManage && <>
     <div className="ia-navigation">
       <button type="button" onClick={() => { setImportOpen(true); void refreshMonths().catch(cause => setError(cause.message)); }}>استيراد البيانات</button>
       <button type="button" onClick={() => { setImportOpen(false); document.getElementById("analysis-report")?.scrollIntoView({ behavior: "smooth" }); }}>الرجوع للتقرير</button>
@@ -409,6 +411,7 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
       <button type="button" disabled={busy || !upload || branch === "all"} onClick={() => void uploadExcel()}>استيراد وحفظ مسودة</button>
     </details>
     </details>
+    </>}
     {error && <p className="bi-error" role="alert">{error}</p>}{message && <p className="ia-message" role="status">{message}</p>}
     {report && <div id="analysis-report" className="ia-report"><>
       <section className="ia-source"><div><strong>{loaded?.status === "approved" ? "تقرير معتمد" : "مسودة"}</strong>
@@ -446,7 +449,7 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
           {Object.entries(statusNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         <button type="button" disabled={exporting} onClick={() => void exportExcel()}>{exporting ? "جارٍ التصدير…" : "تصدير Excel"}</button>
         <a className="ia-button" href={`/api/qararah365/inventory-analysis/pdf?id=${encodeURIComponent(loaded?.id ?? "")}`}>تصدير PDF</a>
-        <button type="button" disabled={busy || loaded?.status === "approved" || report.summary.partial} onClick={() => void approve()}>اعتماد التقرير</button>
+        {canManage && <button type="button" disabled={busy || loaded?.status === "approved" || report.summary.partial} onClick={() => void approve()}>اعتماد التقرير</button>}
       </div>
       <p className="ia-note">الأرقام المحاسبية من ERPNext. «حد تغطية التكلفة» تقديري وقبل هامش الربح والمصاريف والضرائب. الأرصدة غير الصالحة مستبعدة من المؤشرات بقيمة {money(report.summary.excludedValue)} د.ل.</p>
       <div className="ia-table"><table><thead><tr><th>الأولوية / الصنف</th><th>الفرع والمستودعات</th><th>الرصيد</th><th>القيمة د.ل</th>
@@ -458,14 +461,14 @@ export default function InventoryAnalysisWorkspace({ branches }: { branches: Bra
           <td>خروج: {item.daysWithoutOut === null ? "غير مؤكد" : `${item.daysWithoutOut} يوم+`}
             <small>بيع: {item.daysWithoutSale === null ? "غير مؤكد" : `${item.daysWithoutSale} يوم+`}</small></td>
           <td>{money(item.unitCost)}</td><td><select aria-label={`منشأ ${item.name}`} value={item.origin}
-            disabled={savingItem === item.branchId + item.code}
+            disabled={!canManage || savingItem === item.branchId + item.code}
             onChange={event => void setOrigin(item, event.target.value as ItemOrigin, event.target.value === "local" ? 0 : item.dollarShare)}>
             <option value="unknown">غير محدد</option><option value="imported">مستورد</option><option value="local">محلي</option></select>
             {item.origin === "imported" && <small>جزء الدولار %<input type="number" min="0" max="100" step="0.1"
-              defaultValue={item.dollarShare} aria-label={`نسبة الدولار للصنف ${item.name}`}
+              disabled={!canManage} defaultValue={item.dollarShare} aria-label={`نسبة الدولار للصنف ${item.name}`}
               onBlur={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= 0 && value <= 100 && value !== item.dollarShare)
                 void setOrigin(item, "imported", value); }} /></small>}
-            {item.origin === "imported" && <small>شهر الشراء<input type="month" defaultValue={item.purchaseMonth || ""}
+            {item.origin === "imported" && <small>شهر الشراء<input type="month" disabled={!canManage} defaultValue={item.purchaseMonth || ""}
               aria-label={`شهر شراء الصنف ${item.name}`} onBlur={event => {
                 const month = event.target.value || null;
                 if (month !== (item.purchaseMonth ?? null))

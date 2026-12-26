@@ -1,4 +1,4 @@
-import { canViewQararahReports } from "@/lib/qararah-report-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import { branchConnections, validateSalesFilters } from "@/lib/erpnext-sales";
 import { stockRequest } from "@/lib/erpnext-stock";
 
@@ -6,7 +6,7 @@ export const maxDuration = 120;
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
 export async function GET(request: Request) {
-  if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح." }, { status: 403, headers });
+  if (!await qararahReportReader()) return Response.json({ error: "غير مصرح." }, { status: 403, headers });
   const params = new URL(request.url).searchParams;
   const branch = params.get("branch") || "";
   const from = params.get("from") || "";

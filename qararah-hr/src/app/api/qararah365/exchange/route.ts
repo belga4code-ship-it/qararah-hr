@@ -1,8 +1,9 @@
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import { financeUser } from "@/lib/qararah-finance-access";
 import { tripoliDate } from "@/lib/qararah-exchange";
 
 export async function GET() {
-  const access = await financeUser();
+  const access = await qararahReportReader();
   if (!access) return Response.json({ error: "غير مصرح." }, { status: 403 });
   const today = tripoliDate();
   const { data, error } = await access.supabase.from("qararah365_exchange_rates")

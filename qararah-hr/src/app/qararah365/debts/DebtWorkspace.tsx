@@ -21,7 +21,7 @@ function totals(rows: DebtRow[], days: number) {
   return [...currencies].map(([currency, values]) => ({ currency, ...values }));
 }
 
-export default function DebtWorkspace({ branches }: { branches: { id: string; name: string; configured: boolean }[] }) {
+export default function DebtWorkspace({ branches, canManage }: { canManage: boolean; branches: { id: string; name: string; configured: boolean }[] }) {
   const today = new Date().toISOString().slice(0, 10);
   const [branch, setBranch] = useState(branches[0].id);
   const [date, setDate] = useState(today);
@@ -137,10 +137,10 @@ export default function DebtWorkspace({ branches }: { branches: { id: string; na
       <ReportPrintButtons />
       <div className="report-detail">
       {drafts.map((draft, index) => <p key={index} className="bi-summary">{draft}</p>)}
-      <div className="bi-table report-responsive"><table><thead><tr><th>تحديد</th><th>العميل</th><th>الهاتف</th><th>المجموعة</th><th>المديونية</th><th>العملة</th><th>آخر دفعة</th><th>أيام دون سداد</th><th>المتأخر حسب الأيام</th><th>المتابعة</th></tr></thead>
+      <div className="bi-table report-responsive"><table><thead><tr><th>تحديد</th><th>العميل</th><th>الهاتف</th><th>المجموعة</th><th>المديونية</th><th>العملة</th><th>آخر دفعة</th><th>أيام دون سداد</th><th>المتأخر حسب الأيام</th>{canManage && <th>المتابعة</th>}</tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}><td data-label="تحديد"><input type="checkbox" checked={selected.includes(row.id)} onChange={event => setSelected(current => event.target.checked ? [...current, row.id] : current.filter(id => id !== row.id))} /></td>
           <td data-label="العميل">{row.name}</td><td data-label="الهاتف"><span dir="ltr">{row.phone ?? "—"}</span> {row.phone && <button onClick={() => void navigator.clipboard.writeText(row.phone!).catch(() => setError("تعذر نسخ الرقم."))}>نسخ</button>}</td><td data-label="المجموعة">{row.group}</td><td data-label="المديونية">{format.format(row.balance)} {row.balance > noticeLimit && <span title="فوق حد التنبيه">⚠</span>}</td><td data-label="العملة">{row.currency}</td><td data-label="آخر دفعة">{row.lastPayment ?? "غير متاح"}</td>
-          <td data-label="أيام دون سداد">{row.daysSincePayment ?? "غير متاح"}</td><td data-label="المتأخر حسب الأيام">{report.agingAvailable ? format.format(overdueAt(row, days)) : "غير متاح"}</td><td data-label="المتابعة"><button onClick={() => setFollowup(row)}>متابعة</button></td></tr>)}</tbody></table></div>
+          <td data-label="أيام دون سداد">{row.daysSincePayment ?? "غير متاح"}</td><td data-label="المتأخر حسب الأيام">{report.agingAvailable ? format.format(overdueAt(row, days)) : "غير متاح"}</td>{canManage && <td data-label="المتابعة"><button onClick={() => setFollowup(row)}>متابعة</button></td>}</tr>)}</tbody></table></div>
       {followup && <FollowupEditor key={followup.id} row={followup} branch={report.branchId} close={() => setFollowup(null)} />}
       </div>
       </>}

@@ -1,4 +1,4 @@
-import { canViewQararahReports } from "@/lib/qararah-report-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import { renderManagementPdf } from "@/lib/management-pdf";
 import type { ManagementPdfPayload } from "@/lib/management-pdf-types";
 
@@ -55,7 +55,7 @@ function validPayload(value: unknown): value is ManagementPdfPayload {
 }
 
 export async function POST(request: Request) {
-  if (!await canViewQararahReports()) return Response.json({ error: "غير مصرح." }, { status: 403, headers });
+  if (!await qararahReportReader()) return Response.json({ error: "غير مصرح." }, { status: 403, headers });
   if (request.headers.get("x-qararah-action") !== "management-pdf")
     return Response.json({ error: "طلب التصدير غير صالح." }, { status: 403, headers });
   if (Number(request.headers.get("content-length")) > maxRequestBytes)

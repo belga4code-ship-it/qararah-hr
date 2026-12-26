@@ -6,7 +6,7 @@ import MobileWorkspaceNavigation from "@/components/MobileWorkspaceNavigation";
 import EmployeeQuickSearch from "@/components/EmployeeQuickSearch";
 import EmployeeSidebarNavigation from "@/components/EmployeeSidebarNavigation";
 import { createClient } from "@/lib/supabase/server";
-import { canViewQararahReports } from "@/lib/qararah-report-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 
 const catalogAdminUrl = "https://qararah-catalog.onrender.com/catalog-admin?utm_source=chatgpt.com";
 
@@ -67,12 +67,12 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
   const permissions = (accessProfile?.additional_permissions as string[] | null) ?? [];
   const hasRole = (...values: string[]) => values.some((value) => roles.includes(value));
   const hasPermission = (...values: string[]) => values.some((value) => permissions.includes(value));
-  const isQararahReportViewer = email.toLowerCase() === "belga@qararah.test" && await canViewQararahReports();
+  const reportAccess = await qararahReportReader();
   const isBasicEmployee = hasRole("employee") && !hasRole("admin", "hr", "branch_manager", "accountant", "auditor", "yard_supervisor");
   const canSee = (href: string) => {
-    if (href === "/whatsapp-reports") return isQararahReportViewer;
+    if (href === "/whatsapp-reports" || href === "/qararah365/sync") return !!reportAccess?.canManage;
     if (href === catalogAdminUrl) return true;
-    if (href.startsWith("/qararah365")) return isQararahReportViewer;
+    if (href.startsWith("/qararah365")) return !!reportAccess;
     if (href === "/") return true;
     if (href === "/employees") return hasRole("admin", "hr", "branch_manager", "auditor") || hasPermission("employees.view_all", "employees.edit", "employees.manage_accounts");
     if (href === "/attendance/import") return hasRole("admin", "hr") || hasPermission("attendance.import");

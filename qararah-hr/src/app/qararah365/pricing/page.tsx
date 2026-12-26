@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import EmployeeWorkspace from "@/components/EmployeeWorkspace";
-import { financeUser } from "@/lib/qararah-finance-access";
+import { qararahReportReader } from "@/lib/qararah-report-access";
 import { salesConnections } from "@/lib/erpnext-sales";
 import PricingWorkspace from "./PricingWorkspace";
 import "../sales.css";
@@ -11,10 +11,10 @@ export const instant = false;
 
 export default async function PricingPage() {
   await connection();
-  const access = await financeUser();
+  const access = await qararahReportReader();
   if (!access) redirect("/");
   return <EmployeeWorkspace userName={access.user.email || "مستخدم النظام"} email={access.user.email || ""}
     roleLabel="" breadcrumb="محاكاة التسعير">
-    <PricingWorkspace branches={await salesConnections()} />
+    <PricingWorkspace canManage={access.canManage} branches={await salesConnections()} />
   </EmployeeWorkspace>;
 }
