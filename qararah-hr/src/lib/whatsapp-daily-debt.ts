@@ -44,7 +44,7 @@ export function dailyDebtReport(date: string, results: ReadonlyMap<string, Custo
       const code = currency.trim().toUpperCase() || "عملة غير محددة";
       // Reconcile every group to the ledger, but disclose only verified rep groups in the detail.
       totals.set(code, (totals.get(code) ?? 0) + closingDebt);
-      if (Object.hasOwn(approved, group)) rows.push([report.branch, group, code, closingDebt]);
+      if (Object.hasOwn(approved, group)) rows.push([report.branch, approved[group], code, closingDebt]);
     }
     if (totals.size === 0) {
       branchRows.push([report.branch, "", 0, "متاح"]);

@@ -76,6 +76,26 @@ test("unapproved groups count toward balances without appearing in WhatsApp or E
   assert.match(debtMessage(report), /لا توجد مجموعات مندوبين معتمدة/);
 });
 
+test("Wadi shows only the seven additions and the existing rep with full ledger totals", () => {
+  const names = [
+    "مجموعة نبيل العلاقي", "مجموعة نجمي 2022", "مجموعة محمد سلامة", "مجموعة ربيع 2021",
+    "مجموعة أحمد عبدالستار", "مجموعة عملاء سفيان", "مجموعة صلاح البوعيشى", "حسين المسلاتي",
+    "مجموعة الخصومات", "مجموعة عمر بدر", "مديونية مصانع الشركة",
+  ];
+  const rows = names.map((group, i) => ({ group, currency: "LYD", closingDebt: 11 - i }));
+  const report = dailyDebtReport("2027-01-01", new Map([
+    ["wadi_al_rabee", { branch: "وادي الربيع", rows }],
+    ["sabaa", { branch: "السبعة", rows }],
+  ]));
+  assert.deepEqual(report.rows.map(row => row[1]), [
+    "نبيل العلاقي", "نجمي 2022", "محمد سلامة", "ربيع 2021", "أحمد عبدالستار", "سفيان", "صلاح البوعيشى", "حسين المسلاتي",
+  ]);
+  assert.ok(report.rows.every(row => row[0] === "وادي الربيع"));
+  assert.ok(report.summary.includes("وادي الربيع · 66 LYD"));
+  assert.match(debtMessage(report), /6 · سفيان \(وادي الربيع\)/);
+  assert.doesNotMatch(debtMessage(report), /الخصومات|عمر بدر|مصانع الشركة/);
+});
+
 test("a dashboard test uses the approved holding number and the scheduled report format", async t => {
   const owner = { id: "allowed", phone: "+12025550123", name: "Test account" };
   const branchUser = { id: "branch", phone: "+12025550124", name: "Branch account" };

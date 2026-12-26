@@ -27,17 +27,22 @@ export type Inputs = {
   settings: RepSettings;
 };
 // Exact customer-group names observed in ERPNext and approved as person-named groups.
-// Generic, historical and ambiguous groups are deliberately excluded.
+// Historical labels require explicit approval. Keep year suffixes distinct.
 const namedCustomerGroups: Record<string, readonly string[]> = {
   gr: ["أديب عوض الهوني GR", "فوزي لودي GR", "عبدالله ابوزقية GR"],
   enbaak: ["معتز ثابت", "احمد اسماعيل", "يوسف بالقاسم"],
   tameer: ["TR احمد خليفة", "أحمد الحراري", "TR محمد فوزي", "خالد سليم", "حسام جمال", "فوزي الكرشيني"],
   sabaa: ["احمد ابوزقية", "محمد طلوز", "مالك", "اسماعيل الغول", "محمد الشبة", "محمد الزطريني", "رمزي الغزال", "عبدالله مالك", "محمد الترهوني", "خليفه عمار"],
   ain_zara: ["الصديق الزنيتي", "محمد عمران", "حمزة برباش", "جمعة جويلي", "واصف الجربي"],
-  wadi_al_rabee: ["حسين المسلاتي"],
+  wadi_al_rabee: [
+    "حسين المسلاتي", "مجموعة نبيل العلاقي", "مجموعة نجمي 2022", "مجموعة محمد سلامة",
+    "مجموعة ربيع 2021", "مجموعة أحمد عبدالستار", "مجموعة عملاء سفيان", "مجموعة صلاح البوعيشى",
+  ],
 };
 export function approvedCustomerGroups(branch: string): Record<string, string> {
-  return Object.fromEntries((namedCustomerGroups[branch] ?? []).map(name => [name, name]));
+  return Object.fromEntries((namedCustomerGroups[branch] ?? []).map(name => [
+    name, branch === "wadi_al_rabee" ? name.replace(/^مجموعة (?:عملاء )?/, "") : name,
+  ]));
 }
 export function repCustomerAccounts(
   report: { rows: CollectionGroupRow[]; receiptsAvailable: boolean },
