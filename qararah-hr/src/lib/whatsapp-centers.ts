@@ -4,7 +4,8 @@ import { executive } from "@/lib/whatsapp-executive";
 import { readFavorites, removeFavorite, saveFavorite } from "@/lib/whatsapp-favorites";
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { centerInput, shortcuts, starts, isCenterInput } from "@/lib/whatsapp-center-input";
+import { ownerMenu, ownerSummary } from "@/lib/whatsapp-owner";
+import { centerInput, shortcuts, starts, isCenterInput, ownerWords } from "@/lib/whatsapp-center-input";
 import { canRunCommand, helpMenu, isHelpCommand } from "@/lib/whatsapp-report-policy";
 import { branchOptions, regionOptions } from "@/lib/whatsapp-branch-dialogue-policy";
 import { cancelBranchDialogue } from "@/lib/whatsapp-branch-dialogue-store";
@@ -15,9 +16,11 @@ import { centerSales } from "@/lib/whatsapp-center-sales";
 import { centerReps } from "@/lib/whatsapp-center-reps";
 
 type Command = Parameters<typeof helpMenu>[1][number];
-type User = Parameters<typeof helpMenu>[0] & { name: string };
+type User = Parameters<typeof helpMenu>[0] & { name: string; owner_mode?: boolean; greet_summary?: boolean };
 const metrics = ["sales", "profit", "collections", "growth", "customers", "fresh"] as const;
 export type CenterState = {
+  ownerPage?: boolean;
+  ownerPeriod?: string;
   brief?: boolean;
   preset?: string;
   section?: string;
@@ -48,6 +51,8 @@ export async function handleCenter(
 ) {
   const raw = centerInput(phrase);
   const input = shortcuts.get(raw) || raw;
+  const owner = user.enabled && user.owner_mode === true && user.branch_id === "holding";
+  const ownerWord = owner ? ownerWords.get(input) : undefined;
   let shortcut = starts.get(input);
   const direct = commands.find(
     (c) => ["sales_center", "reps_center"].includes(c.report_key) && c.phrase === phrase,
@@ -63,7 +68,11 @@ export async function handleCenter(
     text,
   });
   const db = createAdminClient();
-  if (!shortcut && !direct && (!isCenterInput(phrase) || isHelpCommand(phrase))) {
+  if (
+    !shortcut &&
+    !direct &&
+    (!isCenterInput(phrase) || isHelpCommand(phrase) || (!owner && ownerWords.has(input)))
+  ) {
     if (save) await clearCenter(phone);
     return null;
   }
@@ -83,19 +92,19 @@ export async function handleCenter(
       .gt("expires_at", new Date().toISOString())
       .maybeSingle();
     if (!error && data) state = data.state;
-    else if (!shortcut && !direct) {
+    else if (!shortcut && !direct && !ownerWord) {
       if (back) shortcut = "home";
       else
         return shortcuts.has(raw) || ["pdf", "excel", "اكسل", "خروج", "تحديث", "حفظ"].includes(input)
           ? reply(expired)
           : null;
     }
-    if (shortcut || direct) await cancelBranchDialogue(phone);
+    if (shortcut || direct || ownerWord) await cancelBranchDialogue(phone);
     if (["خروج", "الغاء"].includes(input)) {
       await clearCenter(phone);
       return reply(helpMenu(user, commands));
     }
-  } else if (!shortcut && !direct) return null;
+  } else if (!shortcut && !direct && !ownerWord) return null;
 
   const persist = async (s: State) => {
     if (!save) return true;
@@ -112,7 +121,70 @@ export async function handleCenter(
     .map((b) => b.id);
   const repScope = (ids: string[]) =>
     ids.filter((id) => allowed("reps_center").some((c) => c.branch_id === id));
-  const remembered = state.ids?.filter((id) => allowed(state.key).some((c) => c.branch_id === id));
+  if (owner) {
+    const keys = new Set(commands.filter((c) => canRunCommand(user, c)).map((c) => c.report_key));
+    const menu = ownerMenu(keys);
+    const greeting = input.startsWith("السلام");
+    const ownerHome = shortcut === "home" || (back && state.ownerPage);
+    const action = ownerHome
+      ? greeting && user.greet_summary && salesIds.length
+        ? "today"
+        : "menu"
+      : ownerWord || (!shortcut && !direct && state.ownerPage ? menu.choice(input) : undefined);
+    if (action === "all") {
+      return show({ step: "home" }, ["*كل التقارير*", lines(items), "00 للقائمة البسيطة"].join("\n\n"));
+    }
+    if (action === "debt" || action === "profit") {
+      if (!keys.has(action === "debt" ? "receivables" : "customer_group_profit")) return reply(unavailable);
+      if (save) await clearCenter(phone);
+      return { legacy: action === "debt" ? "2" : "9" };
+    }
+    if (action === "reps") {
+      if (!keys.has("reps_center")) return reply(unavailable);
+      shortcut = "best";
+      state = { step: "home", key: "reps_center", ids: allowed("reps_center").map((c) => c.branch_id) };
+    } else if (action) {
+      const header = greeting ? "وعليكم السلام يا " + user.name : "مرحبتين يا " + user.name;
+      const bottom = "اختار رقم أو اكتب اسم التقرير";
+      const ownerState: State = { step: "home", ownerPage: true, ownerPeriod: state.ownerPeriod };
+      if (action === "menu") return show(ownerState, [header, menu.text, bottom].join("\n\n"));
+      if (!salesIds.length) return reply(unavailable);
+      const when = action === "image" ? state.ownerPeriod || "today" : action;
+      ownerState.ownerPeriod = when;
+      const range = period(when === "month" ? 3 : when === "yesterday" ? 1 : 0, today);
+      try {
+        assertAccess();
+        const report = await centerSales(salesIds, range.from, range.to);
+        const saved = await persist(ownerState);
+        const title = when === "month" ? "من أول الشهر" : when === "yesterday" ? "أمس" : "اليوم";
+        const text = [
+          greeting ? header : "",
+          "*" + title + "*  ·  " + range.to,
+          ownerSummary(report, when),
+          saved ? menu.text : "تعذر حفظ القائمة. اكتب اسم التقرير.",
+          saved ? bottom : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        return {
+          ...reply(text),
+          reportKey: "sales_center",
+          branch: "holding",
+          source: report.source,
+          ...(save ? { imageReport: report } : {}),
+        };
+      } catch {
+        return show(ownerState, ["تعذر تجهيز التقرير. جرّب بعد شوية.", menu.text, bottom].join("\n\n"));
+      }
+    } else if (state.ownerPage && !shortcut && !direct && /^\d+$/.test(input)) {
+      return reply("اختار رقم من القائمة\n\n" + menu.text);
+    }
+  } else if (state.ownerPage) {
+    if (save) await clearCenter(phone);
+    return reply(expired);
+  }
+  const previousKey = state.key;
+  const remembered = state.ids?.filter((id) => allowed(previousKey).some((c) => c.branch_id === id));
   const names = (ids: string[]) =>
     branchOptions
       .filter((b) => ids.includes(b.id))

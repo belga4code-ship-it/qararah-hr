@@ -47,6 +47,7 @@ export function isCenterInput(raw: string) {
   const s = centerInput(raw);
   return (
     starts.has(s) ||
+    ownerWords.has(s) ||
     legacyRequests.has(s) ||
     /^(حذف [1-8]|حفظ|تحديث|تغيير الفرع|تغيير الفتره|رجوع|الغاء|خروج|pdf|excel|اكسل|مندوب \d{1,4}|\d{1,2}|20\d\d-\d\d(?:-\d\d 20\d\d-\d\d-\d\d)?)$/.test(
       s,
@@ -63,4 +64,39 @@ export const shortcuts = new Map([
   ["44", "excel"],
   ["33", "حفظ"],
   ["22", "تحديث"],
+]);
+
+// Short, unambiguous words for the simplified menu. Only route these after checking owner_mode.
+export const ownerWords = new Map([
+  ["اليوم", "today"],
+  ["شن بعنا اليوم", "today"],
+  ["كم بعنا اليوم", "today"],
+  ["قداش بعنا اليوم", "today"],
+  ["وريني مبيعات اليوم", "today"],
+  ["قداش حصلنا اليوم", "receipts"],
+  ["قداش حصلنا", "receipts"],
+  ["تحصيل اليوم", "receipts"],
+  ["مبيعات امس", "yesterday"],
+  ["شن بعنا امس", "yesterday"],
+  ["شن بعنا الشهر هذا", "month"],
+  ["المبيعات", "today"],
+  ["مبيعات", "today"],
+  ["مبيعات اليوم", "today"],
+  ["امس", "yesterday"],
+  ["الشهر", "month"],
+  ["هذا الشهر", "month"],
+  ["مبيعات الشهر", "month"],
+  ["التحصيل", "receipts"],
+  ["تحصيل", "receipts"],
+  ["الديون", "debt"],
+  ["ديون", "debt"],
+  ["الارباح", "profit"],
+  ["ارباح", "profit"],
+  ["الربح", "profit"],
+  ["الفروع", "branches"],
+  ["المندوبين", "reps"],
+  ["صوره", "image"],
+  ["الصوره", "image"],
+  ["كل التقارير", "all"],
+  ["باقي التقارير", "all"],
 ]);

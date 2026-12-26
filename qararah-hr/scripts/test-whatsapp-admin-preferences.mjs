@@ -33,7 +33,7 @@ test("preferences default off and favorite slots are private and unique per phon
 
 const phone = "+218910000001";
 function setup() {
-  const user = { phone, enabled: true, branch_id: "holding", allowed_commands: [], greet_summary: false };
+  const user = { phone, owner_mode: false, enabled: true, branch_id: "holding", allowed_commands: [], greet_summary: false };
   const command = { report_key: "sales_center", branch_id: "gr", enabled: true, phrase: "Sales GR" };
   const tables = {
     whatsapp_report_users: [user],
@@ -41,10 +41,19 @@ function setup() {
     whatsapp_favorites: [{ phone, slot: 1 }, { phone, slot: 2 }, { phone: "+218910000002", slot: 1 }],
   };
   let admin = true;
-  const db = { from(table) {
+  const calls = [];
+  const db = { rpc(name, args) {
+    calls.push({ name, args });
+    return { data: true };
+  }, from(table) {
     let rows = tables[table], changes, remove = false;
     return {
       select() { return this; },
+      insert(values) {
+        if (rows.some(row => row.phone === values.phone)) return { error: { code: "23505" } };
+        rows.push(values);
+        return { error: null };
+      },
       update(values) { changes = values; return this; },
       delete() { remove = true; return this; },
       eq(key, value) { rows = rows.filter(r => r[key] === value); return this; },
@@ -71,7 +80,7 @@ function setup() {
   });
   new Function("exports", "require", outputText)(route, key => mocks[key]);
   const post = async body => (await route.POST(new Request("https://example.invalid", { method: "POST", body: JSON.stringify({ phone, ...body }) }))).status;
-  return { post, user, command, tables, signOut: () => { admin = false; } };
+  return { post, user, command, tables, calls, signOut: () => { admin = false; } };
 }
 
 test("only explicit holding opt-in with current sales access succeeds", async () => {
@@ -101,4 +110,39 @@ test("only an admin can remove a favorite and only the selected phone and slot c
   signOut();
   assert.equal(await remove(2), 403);
   assert.deepEqual(tables.whatsapp_favorites, [{ phone, slot: 2 }, { phone: "+218910000002", slot: 1 }]);
+});
+
+test("owner transitions require admin and exact phone confirmation in both directions", async () => {
+  const { post, calls, signOut } = setup();
+  const body = { action: "owner_mode", enabled: true };
+  assert.equal(await post(body), 400);
+  assert.equal(await post({ ...body, confirm_phone: "different" }), 400);
+  assert.equal(await post({ ...body, confirm_phone: phone, enabled: "true" }), 400);
+  assert.equal(await post({ ...body, enabled: false }), 400);
+  assert.deepEqual(calls, []);
+  for (const enabled of [true, false]) {
+    assert.equal(await post({ ...body, enabled, confirm_phone: phone }), 200);
+    assert.deepEqual(calls.pop(), { name: "set_whatsapp_report_owner", args: { p_phone: phone, p_enabled: enabled } });
+  }
+  signOut();
+  assert.equal(await post({ ...body, confirm_phone: phone }), 403);
+  assert.deepEqual(calls, []);
+});
+
+test("ordinary saves and permission edits cannot overwrite or reassign an owner", async () => {
+  const { user, post, command, tables } = setup();
+  Object.assign(user, { owner_mode: true, greet_summary: true, allowed_commands: [command.phrase] });
+  const before = structuredClone(user);
+  for (const branch_id of ["holding", "gr"])
+    assert.equal(await post({ action: "user", name: "fixture", branch_id, owner_mode: false }), 409);
+  assert.equal(await post({ action: "permissions", report_key: "sales_center", branch_id: "gr", enabled: false }), 404);
+  assert.equal(await post({ action: "user_status", enabled: false }), 404);
+  assert.equal(await post({ action: "greet_summary", enabled: false }), 403);
+  assert.deepEqual(user, before);
+  assert.equal(tables.whatsapp_report_users.length, 1);
+  user.owner_mode = false;
+  assert.equal(await post({ action: "user", name: "fixture", branch_id: "gr", owner_mode: true }), 200);
+  assert.equal(user.owner_mode, false);
+  assert.equal(user.branch_id, "gr");
+  assert.equal(user.greet_summary, false);
 });

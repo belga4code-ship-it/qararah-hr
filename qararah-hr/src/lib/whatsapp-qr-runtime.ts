@@ -1,3 +1,5 @@
+import { ownerImage } from "@/lib/whatsapp-owner-image";
+import { isHoldingOwner, readOwnerVoice, qrVoice } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
 import { isCenterInput } from "@/lib/whatsapp-center-input";
 import { isCatalogRequest } from "@/lib/whatsapp-catalog-policy";
@@ -5,7 +7,7 @@ import { readBotCatalog } from "@/lib/whatsapp-catalog-drive";
 import "server-only";
 import QRCode from "qrcode";
 import pino from "pino";
-import makeWASocket, { DisconnectReason, type WASocket, type WAMessage } from "@whiskeysockets/baileys";
+import makeWASocket, { downloadContentFromMessage, DisconnectReason, type WASocket, type WAMessage } from "@whiskeysockets/baileys";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { evaluateReportRequest, normalizeCommand, normalizePhone } from "@/lib/whatsapp-reports";
 import { canRunCommand, isHelpCommand, isRetryPdfCommand, isNumericReportCommand, isReportAlias, resolveReportCommand, splitWhatsAppText } from "@/lib/whatsapp-report-policy";
@@ -96,14 +98,20 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   if (message.key.fromMe || !message.key.id || !message.message) return;
   const found = await senderJid(socket, message);
   if (!found) return;
-  const phrase = normalizeCommand(message.message.conversation || message.message.extendedTextMessage?.text || "");
+  const audio = message.message.audioMessage;
+  if (audio && !/@(s\.whatsapp\.net|lid)$/.test(found.jid)) return;
+  let phrase = audio ? "[voice]" : normalizeCommand(message.message.conversation || message.message.extendedTextMessage?.text || "");
   if (!phrase) return;
   const db = createAdminClient();
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
-  const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-  if (!isCatalogRequest(phrase) && !isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
-    !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
+  if (audio) {
+    if (!await isHoldingOwner(db, found.phone)) return;
+  } else {
+    const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
+    if (!isCatalogRequest(phrase) && !isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+      !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
+  }
   const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
     message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",
   }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
@@ -116,6 +124,22 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   let sendStarted = false;
   let authorizedCommandPhrase = phrase;
   try {
+    if (audio) {
+      operation.stopWaiting();
+      const voice = await readOwnerVoice(() => qrVoice(audio, () => downloadContentFromMessage(audio, "audio", {
+        options: { redirect: "error", signal: AbortSignal.timeout(15000), cache: "no-store" },
+      })));
+      if (!await isHoldingOwner(db, found.phone)) {
+        await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
+        return;
+      }
+      if (voice.reply !== undefined) {
+        await socket.sendMessage(found.jid, { text: voice.reply });
+        await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "sent" }).eq("id", logged.id);
+        return;
+      }
+      phrase = voice.command;
+    }
     if (isRetryPdfCommand(phrase)) {
       const retry = await claimPdfRetry(found.phone);
       if (!retry) {
@@ -141,6 +165,10 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       return;
     }
     const result = await evaluateReportRequest(found.phone, phrase, { saveInteraction: true });
+    if ((audio || "imageReport" in result) && !await isHoldingOwner(db, found.phone)) {
+      await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
+      return;
+    }
     let sendStatus = "not_sent";
     if (result.status === "success") {
       sendStarted = "document" in result;
@@ -148,6 +176,12 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey, branch_id: result.branch, source: result.source }).eq("id", logged.id);
       await sendQrReportToJid(socket, found.jid, result.text,
         "document" in result ? result.document : undefined, { sender: found.phone, command: authorizedCommandPhrase, logId: logged.id });
+      if ("imageReport" in result && result.imageReport) {
+        try {
+          const image = await ownerImage(result.imageReport);
+          await socket.sendMessage(found.jid, { image, mimetype: "image/png" });
+        } catch { /* The text report was delivered. */ }
+      }
       if ("catalog" in result && result.catalog) {
         sendStarted = true;
         try { for (const color of result.catalog.colors) await sendQrFile(found.jid, await readBotCatalog(result.catalog.branch.id, color)); }
@@ -166,6 +200,10 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       branch_id: result.branch, source: result.source, status: result.status, send_status: sendStatus }).eq("id", logged.id);
   } catch (error) {
     operation.stopWaiting();
+    if (audio) {
+      await db.from("whatsapp_report_logs").update({ status: "failed", send_status: "failed", error: "تعذر تنفيذ الطلب الصوتي" }).eq("id", logged.id);
+      return;
+    }
     let sendStatus = "failed";
     const [{ data: user }, { data: commands }] = await Promise.all([
       db.from("whatsapp_report_users").select("enabled,branch_id,allowed_commands").eq("phone", found.phone).maybeSingle(),

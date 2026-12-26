@@ -1,3 +1,5 @@
+import { ownerImage } from "@/lib/whatsapp-owner-image";
+import { isHoldingOwner, readOwnerVoice, cloudVoice, type CloudAudio } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
 import { isCenterInput } from "@/lib/whatsapp-center-input";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -22,7 +24,7 @@ export async function POST(request: Request) {
   const body = await request.text();
   if (!validMetaSignature(body, request.headers.get("x-hub-signature-256")))
     return new Response("Forbidden", { status: 403 });
-  let payload: { entry?: { changes?: { value?: { messages?: { id?: string; from?: string; type?: string; text?: { body?: string } }[] } }[] }[] };
+  let payload: { entry?: { changes?: { value?: { messages?: { id?: string; from?: string; type?: string; audio?: CloudAudio; text?: { body?: string } }[] } }[] }[] };
   try { payload = JSON.parse(body); } catch { return new Response("Bad request", { status: 400 }); }
   const db = createAdminClient();
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).maybeSingle();
@@ -30,13 +32,18 @@ export async function POST(request: Request) {
   const messages = payload.entry?.flatMap(entry =>
     entry.changes?.flatMap(change => change.value?.messages || []) || []) || [];
   await Promise.all(messages.map(async message => {
-    if (message.type !== "text" || !message.id || !message.from || !message.text?.body) return;
+    const audio = message.type === "audio" ? message.audio : undefined;
+    if (!message.id || !message.from || (!audio && (message.type !== "text" || !message.text?.body))) return;
     const sender = normalizePhone(message.from);
     if (!sender) return;
-    const phrase = normalizeCommand(message.text.body);
-    const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-    if (!isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
-      !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
+    let phrase = audio ? "[voice]" : normalizeCommand(message.text?.body || "");
+    if (audio) {
+      if (!await isHoldingOwner(db, sender)) return;
+    } else {
+      const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
+      if (!isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+        !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
+    }
     const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
       message_id: message.id, sender, command_text: phrase.slice(0, 500), status: "received",
     }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
@@ -49,6 +56,20 @@ export async function POST(request: Request) {
     let sendingReport = false;
     let authorizedCommandPhrase = phrase;
     try {
+      if (audio) {
+        operation.stopWaiting();
+        const voice = await readOwnerVoice(() => cloudVoice(audio));
+        if (!await isHoldingOwner(db, sender)) {
+          await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
+          return;
+        }
+        if (voice.reply !== undefined) {
+          await sendWhatsAppText(sender, voice.reply);
+          await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "sent" }).eq("id", logged.id);
+          return;
+        }
+        phrase = voice.command;
+      }
       if (isRetryPdfCommand(phrase)) {
         const retry = await claimPdfRetry(sender);
         if (!retry) {
@@ -72,6 +93,10 @@ export async function POST(request: Request) {
         return;
       }
       const result = await evaluateReportRequest(sender, phrase, { saveInteraction: true });
+      if ((audio || "imageReport" in result) && !await isHoldingOwner(db, sender)) {
+        await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
+        return;
+      }
       let sendStatus = "not_sent";
       if (result.status === "success") {
         sendingReport = "document" in result;
@@ -84,6 +109,10 @@ export async function POST(request: Request) {
         }
         try {
           await sendWhatsAppReport(sender, result.text, document);
+          if ("imageReport" in result && result.imageReport) {
+            try { await sendCloudImage(sender, await ownerImage(result.imageReport)); }
+            catch { /* The text report was delivered. */ }
+          }
           operation.stopWaiting();
           if (retryId) await finishPdfRetry(retryId, true);
         } catch (error) {
@@ -101,6 +130,10 @@ export async function POST(request: Request) {
         branch_id: result.branch, source: result.source, status: result.status, send_status: sendStatus }).eq("id", logged.id);
     } catch (error) {
       operation.stopWaiting();
+      if (audio) {
+        await db.from("whatsapp_report_logs").update({ status: "failed", send_status: "failed", error: "تعذر تنفيذ الطلب الصوتي" }).eq("id", logged.id);
+        return;
+      }
       let sendStatus = "failed";
       const [{ data: user }, { data: commands }] = await Promise.all([
         db.from("whatsapp_report_users").select("enabled,branch_id,allowed_commands").eq("phone", sender).maybeSingle(),
@@ -122,4 +155,24 @@ export async function POST(request: Request) {
     }
   }));
   return Response.json({ ok: true });
+}
+
+async function sendCloudImage(sender: string, png: Buffer) {
+  const token = process.env.WHATSAPP_CLOUD_TOKEN;
+  const id = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  if (!token || !id) return;
+  const base = `https://graph.facebook.com/v23.0/${encodeURIComponent(id)}`;
+  const headers = { Authorization: `Bearer ${token}` };
+  const options: RequestInit = { method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30000) };
+  const form = new FormData();
+  form.set("messaging_product", "whatsapp");
+  form.set("file", new Blob([new Uint8Array(png)], { type: "image/png" }), "report.png");
+  const uploaded = await fetch(`${base}/media`, { ...options, headers, body: form });
+  if (!uploaded.ok) return;
+  const media = await uploaded.json();
+  if (typeof media?.id !== "string" || !media.id) return;
+  await fetch(`${base}/messages`, {
+    ...options, headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ messaging_product: "whatsapp", to: sender.replace(/^\+/, ""), type: "image", image: { id: media.id } }),
+  });
 }

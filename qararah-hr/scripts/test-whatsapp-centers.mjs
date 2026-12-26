@@ -80,10 +80,16 @@ function setup() {
   };
   const run = async (...args) => {
     calls.push(args);
-    return { summary: ["ملخص"], source: "ERPNext" };
+    return {
+      summary: ["ملخص"],
+      source: "ERPNext",
+      columns: ["الفرع", "العملة", "صافي المبيعات", "المقبوضات"],
+      rows: [["فرع", "LYD", 1234, 0]],
+    };
   };
   const api = compile("whatsapp-centers", {
     ...base,
+    "@/lib/whatsapp-owner": compile("whatsapp-owner", {}),
     "@/lib/whatsapp-sales-view": compile("whatsapp-sales-view", {}),
     "@/lib/whatsapp-menu": compile("whatsapp-menu", { "@/lib/whatsapp-report-policy": policy }),
     "@/lib/whatsapp-favorites": compile("whatsapp-favorites", {
@@ -236,4 +242,86 @@ test("back returns to the parent category and restricted sales views use correct
     { label: "B", value: 1 },
   ];
   assert.match(branchBars(report)[2], /▰▰▰▰▱▱▱▱/);
+});
+
+test("owner greeting, single word, image and numeric choices use current branch grants", async () => {
+  const { user, calls, send, sessions } = setup();
+  user.owner_mode = true;
+  user.greet_summary = true;
+  user.allowed_commands = ["sales_center gr", "reps_center gr"];
+  const result = await send("السلام عليكم");
+  assert.match(result.text, /1,234 دينار/);
+  assert.match(result.text, /0 دينار/);
+  assert.ok(result.imageReport);
+  assert.equal(sessions.get("a").state.imageReport, undefined);
+  assert.deepEqual(calls[0], [["gr"], "2026-01-18", "2026-01-18"]);
+  assert.match((await send("٢")).text, /حصّلنا/);
+  await send("الشهر");
+  assert.equal(calls.at(-1)[1], "2026-01-01");
+  await send("صورة");
+  assert.equal(calls.at(-1)[1], "2026-01-01");
+  await send("أمس");
+  assert.equal(calls.at(-1)[2], "2026-01-17");
+  await send("٦");
+  assert.deepEqual(calls.at(-1), [["gr"], "2026-01-01", "2026-01-18", "sales", undefined]);
+  await send("00");
+  assert.match((await send("7")).text, /ملخص اليوم/);
+  assert.match((await send("2")).text, /أبرز الأصناف/);
+  await send("00");
+  user.allowed_commands = [];
+  assert.equal((await send("صورة")).imageReport, undefined);
+  assert.equal(calls.length, 6);
+});
+
+test("owner pages never elevate normal users and never expose report in preview", async () => {
+  const { user, send, calls } = setup();
+  assert.equal(await send("صورة"), null);
+  user.owner_mode = true;
+  user.branch_id = "gr";
+  assert.equal(await send("اليوم"), null);
+  assert.equal(calls.length, 0);
+  user.branch_id = "holding";
+  assert.equal((await send("المبيعات", "a", false)).imageReport, undefined);
+  await send("00");
+  user.owner_mode = false;
+  assert.match((await send("1")).text, /الجلسة/);
+  assert.equal(calls.length, 1);
+});
+
+test("owner summary keeps partial branch totals, zero receipts and currencies distinct", () => {
+  const { ownerSummary } = compile("whatsapp-owner", {});
+  const text = ownerSummary(
+    {
+      columns: ["الفرع", "العملة", "صافي المبيعات", "المقبوضات"],
+      rows: [
+        ["A", "LYD", 500, 0],
+        ["B", "USD", 1, null],
+        ["C", "LYD", null, null],
+        ["D", null, 78, 1],
+      ],
+    },
+    "today",
+  );
+  assert.match(text, /500 دينار/);
+  assert.match(text, /1 USD/);
+  assert.match(text, /غير متاح/);
+  assert.match(text, /1 من 2/);
+  assert.doesNotMatch(text, /501|579/);
+});
+
+test("owner words open the matching period and financial reports still require explicit permission", async () => {
+  const { user, commands, send, calls } = setup();
+  user.owner_mode = true;
+  await send("شن بعنا اليوم؟");
+  assert.equal(calls.at(-1)[1], "2026-01-18");
+  await send("مبيعات أمس");
+  assert.equal(calls.at(-1)[1], "2026-01-17");
+  assert.match((await send("الديون")).text, /صلاحية/);
+  for (const report_key of ["receivables", "customer_group_profit"]) {
+    commands.push({ enabled: true, report_key, branch_id: "gr", phrase: report_key });
+    user.allowed_commands.push(report_key);
+  }
+  await send("00");
+  assert.equal((await send("3")).legacy, "2");
+  assert.equal((await send("الأرباح")).legacy, "9");
 });

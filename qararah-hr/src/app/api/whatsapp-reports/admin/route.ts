@@ -24,7 +24,7 @@ export async function GET() {
   const db = createAdminClient();
   const [settings, users, commands, logs, favorites] = await Promise.all([
     db.from("whatsapp_report_settings").select("enabled,phone_number,provider,updated_at").eq("id", true).maybeSingle(),
-    db.from("whatsapp_report_users").select("id,phone,name,employee_id,branch_id,enabled,allowed_commands,greet_summary").order("created_at", { ascending: false }),
+    db.from("whatsapp_report_users").select("id,phone,name,employee_id,branch_id,enabled,allowed_commands,greet_summary,owner_mode").order("created_at", { ascending: false }),
     db.from("whatsapp_report_commands").select("id,phrase,report_key,branch_id,enabled,format").order("phrase"),
     db.from("whatsapp_report_logs").select("sender,user_name,command_text,report_key,branch_id,source,status,send_status,error,requested_at,file_delivery")
       .order("requested_at", { ascending: false }).limit(50),
@@ -73,6 +73,20 @@ export async function POST(request: Request) {
     const { error } = await db.from("whatsapp_report_settings").update({ enabled: input.enabled, updated_at: new Date().toISOString() }).eq("id", true);
     return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
   }
+  if (input.action === "owner_mode") {
+    const phone = typeof input.phone === "string" ? normalizePhone(input.phone) : "";
+    if (!phone || input.phone !== phone || input.confirm_phone !== phone || typeof input.enabled !== "boolean")
+      return Response.json({ error: "أعد كتابة رقم الهاتف كاملًا لتأكيد تغيير وضع المالك." }, { status: 400 });
+    const { data, error } = await db.rpc("set_whatsapp_report_owner", {
+      p_phone: phone, p_enabled: input.enabled,
+    });
+    if (error?.code === "23505")
+      return Response.json({ error: "يوجد مالك بالفعل. ألغِ وضع المالك الحالي أولًا." }, { status: 409 });
+    if (error) return Response.json({ error: "تعذر تغيير وضع المالك." }, { status: 500 });
+    if (data !== true)
+      return Response.json({ error: "تحقق من حالة الرقم. يلزم مستخدم إدارة عامة مسجّل ومفعّل." }, { status: 409 });
+    return Response.json({ ok: true });
+  }
   if (input.action === "user") {
     const phone = normalizePhone(String(input.phone || ""));
     const name = String(input.name || "").trim();
@@ -87,17 +101,23 @@ export async function POST(request: Request) {
     if (commandError) return Response.json({ error: commandError.message }, { status: 500 });
     const allowed = (available || []).filter(command => (branch === "holding" || command.branch_id === branch) &&
       requested.includes(command.report_key)).map(command => command.phrase);
-    const { error } = await db.from("whatsapp_report_users").upsert({ phone, name, branch_id: branch,
-      employee_id: input.employee_id || null, enabled: input.enabled !== false,
-      allowed_commands: allowed, greet_summary: false }, { onConflict: "phone" });
-    return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
+    const values = { name, branch_id: branch, employee_id: input.employee_id || null,
+      enabled: input.enabled !== false, allowed_commands: allowed, greet_summary: false };
+    // Guard the write itself. A concurrent promotion or insert must never fall back to an overwrite.
+    const updated = await db.from("whatsapp_report_users").update(values)
+      .eq("phone", phone).eq("owner_mode", false).select("id").maybeSingle();
+    const { error } = updated.error || updated.data ? updated :
+      await db.from("whatsapp_report_users").insert({ phone, ...values });
+    if (error?.code === "23505")
+      return Response.json({ error: "الرقم مسجّل بالفعل. لا يمكن استبدال بيانات المالك. حدّث القائمة." }, { status: 409 });
+    return Response.json(error ? { error: "تعذر حفظ المستخدم." } : { ok: true }, { status: error ? 500 : 200 });
   }
   if (input.action === "greet_summary") {
     const phone = normalizePhone(String(input.phone || ""));
     if (!phone || typeof input.enabled !== "boolean")
       return Response.json({ error: "بيانات التحية غير صالحة." }, { status: 400 });
     const update = db.from("whatsapp_report_users").update({ greet_summary: input.enabled })
-      .eq("phone", phone).eq("branch_id", "holding");
+      .eq("phone", phone).eq("branch_id", "holding").eq("owner_mode", false);
     if (input.enabled) {
       const { data, error } = await db.from("whatsapp_report_commands").select("phrase")
         .eq("report_key", "sales_center").eq("enabled", true);
@@ -123,7 +143,7 @@ export async function POST(request: Request) {
     if (!phone || typeof input.enabled !== "boolean")
       return Response.json({ error: "بيانات المستخدم غير صالحة." }, { status: 400 });
     const { data: user, error } = await db.from("whatsapp_report_users")
-      .update({ enabled: input.enabled }).eq("phone", phone).select("id").maybeSingle();
+      .update({ enabled: input.enabled }).eq("phone", phone).eq("owner_mode", false).select("id").maybeSingle();
     if (error) return Response.json({ error: error.message }, { status: 500 });
     if (!user) return Response.json({ error: "المستخدم غير موجود." }, { status: 404 });
     return Response.json({ ok: true });
@@ -135,7 +155,7 @@ export async function POST(request: Request) {
     if (!phone || (!center && !reportTypes.some(report => report.key === key)) || typeof input.enabled !== "boolean")
       return Response.json({ error: "بيانات الصلاحية غير صالحة." }, { status: 400 });
     const { data: user, error: userError } = await db.from("whatsapp_report_users")
-      .select("branch_id,allowed_commands").eq("phone", phone).single();
+      .select("branch_id,allowed_commands").eq("phone", phone).eq("owner_mode", false).single();
     if (userError || !user) return Response.json({ error: "المستخدم غير موجود." }, { status: 404 });
     if (key === "attendance_today" && user.branch_id !== "holding")
       return Response.json({ error: "تقرير الحضور العام متاح للإدارة العامة فقط." }, { status: 403 });
@@ -150,9 +170,10 @@ export async function POST(request: Request) {
     for (const phrase of phrases) if (input.enabled) allowed.add(phrase); else allowed.delete(phrase);
     const clearGreeting = key === "sales_center" && !input.enabled &&
       !commands?.some(command => allowed.has(command.phrase));
-    const { error } = await db.from("whatsapp_report_users").update({
+    const { data: saved, error } = await db.from("whatsapp_report_users").update({
       allowed_commands: [...allowed], ...(clearGreeting ? { greet_summary: false } : {}),
-    }).eq("phone", phone);
+    }).eq("phone", phone).eq("owner_mode", false).eq("branch_id", user.branch_id).select("id").maybeSingle();
+    if (!error && !saved) return Response.json({ error: "تغيّرت حالة المستخدم. حدّث القائمة." }, { status: 409 });
     return Response.json(error ? { error: error.message } : { ok: true }, { status: error ? 500 : 200 });
   }
   if (input.action === "command") {

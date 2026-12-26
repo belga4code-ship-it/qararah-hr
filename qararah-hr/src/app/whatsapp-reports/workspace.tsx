@@ -7,7 +7,7 @@ import styles from "./workspace-classes";
 
 type Data = { settings: { enabled: boolean; phone_number: string | null; provider: "cloud" | "qr"; updated_at: string } | null;
   configured: boolean; qrAllowed: boolean; erpAccessMode: "read_only" | "elevated_pilot" | "blocked";
-  users: { id: string; phone: string; name: string; branch_id: string; enabled: boolean; allowed_commands: string[]; greet_summary: boolean }[];
+  users: { id: string; phone: string; name: string; branch_id: string; enabled: boolean; allowed_commands: string[]; greet_summary: boolean; owner_mode: boolean }[];
   favorites: { phone: string; slot: number; label: string }[];
   commands: { phrase: string; report_key: string; branch_id: string; format: string; enabled: boolean }[];
   logs: { sender: string; user_name: string | null; command_text: string; source: string | null;
@@ -82,6 +82,20 @@ export default function WhatsAppReportsWorkspace() {
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر ربط واتساب."); }
     finally { setBusy(false); }
   }
+  function changeOwner(user: Data["users"][number]) {
+    const warning = user.owner_mode
+      ? "سيُوقف الرقم ويفقد الوصول إلى دليل التقارير، وستُسحب جميع صلاحيات التقارير ويُوقف ملخص التحية. يلزم إعادة تفعيل الرقم يدويًا لاستخدامه مجددًا."
+      : "سيحصل هذا الرقم على جميع أوامر التقارير المفعّلة لكل الفروع، بما فيها التقارير المالية، وملخص المبيعات عند التحية. لا يمنح هذا الوضع أي صلاحيات أخرى.";
+    const confirmation = window.prompt(`${warning}\nللتأكيد أعد كتابة الرقم كاملًا مع علامة +\n\u2066${user.phone}\u2069`);
+    if (confirmation === null) return;
+    if (confirmation.trim() !== user.phone) {
+      setNotice("");
+      setError("رقم التأكيد غير مطابق. لم تتغير الصلاحيات.");
+      return;
+    }
+    void act({ action: "owner_mode", phone: user.phone, confirm_phone: confirmation.trim(), enabled: !user.owner_mode });
+  }
+
   async function act(input: Record<string, unknown>) {
     setBusy(true); setError(""); setNotice("");
     if (input.action === "preview" || input.action === "send_test") setTestResult("وصل طلب الاختبار · جاري استخراج التقرير...");
@@ -100,6 +114,9 @@ export default function WhatsAppReportsWorkspace() {
       if (input.action === "connection_test") setConnectionStatus(`متصل بـMeta · ${result.phone || "رقم غير معروض"}`);
       if (input.action === "settings") setNotice(input.enabled ? "البوت يعمل الآن." : "أُوقف البوت.");
       if (input.action === "user") setNotice("حُفظ الرقم وصلاحياته.");
+      if (input.action === "owner_mode") setNotice(input.enabled
+        ? "فُعّل وضع المالك وملخص المبيعات عند التحية."
+        : "أُلغي وضع المالك وأُوقف الرقم وسُحبت جميع صلاحيات التقارير وأُوقف ملخص التحية.");
       if (input.action === "user_status") setNotice(input.enabled ? "فُعّل رقم المستخدم." : "أُوقف رقم المستخدم.");
       if (input.action === "greet_summary") setNotice(input.enabled ? "فُعّل ملخص المبيعات عند التحية." : "أُوقف ملخص المبيعات عند التحية.");
       if (input.action === "remove_favorite") setNotice("أُزيل التقرير من المفضلة.");
@@ -269,10 +286,10 @@ export default function WhatsAppReportsWorkspace() {
           return <details className={styles.userCard} key={user.id}>
           <summary><span className={styles.avatar}>{user.name.slice(0, 1)}</span><span className={styles.userMain}><strong>{user.name}</strong>
             <small dir="ltr">{user.phone}</small></span><span className={user.enabled ? styles.goodBadge : styles.mutedBadge}>
-            <i />{user.enabled ? "مفعّل" : "متوقف"}</span><span className={styles.chevron}>⌄</span></summary>
+            <i />{user.owner_mode ? "مالك التقارير" : user.enabled ? "مفعّل" : "متوقف"}</span><span className={styles.chevron}>⌄</span></summary>
           <div className={styles.userDetails}><p>الفرع: <strong>{branchLabel(user.branch_id)}</strong></p>
             <div className={styles.choiceGrid}>{reportTypes.map(report => <label key={report.key} className={styles.choice}>
-              <input type="checkbox" disabled={busy || (report.key === "attendance_today" && user.branch_id !== "holding")} checked={data.commands.some(command => command.report_key === report.key &&
+              <input type="checkbox" disabled={busy || user.owner_mode || (report.key === "attendance_today" && user.branch_id !== "holding")} checked={data.commands.some(command => command.report_key === report.key &&
                 (user.branch_id === "holding" || user.branch_id === command.branch_id) && user.allowed_commands.includes(command.phrase))}
                 onChange={e => void act({ action: "permissions", phone: user.phone, report_key: report.key, enabled: e.target.checked })} />
               <span>{report.label}</span></label>)}</div>
@@ -284,7 +301,7 @@ export default function WhatsAppReportsWorkspace() {
               ["sales_center","reps_center"].includes(c.report_key) &&
               (user.branch_id === "holding" || user.branch_id === c.branch_id)).map(c =>
               <label key={c.phrase} className={styles.choice}>
-                <input type="checkbox" disabled={busy || !c.enabled} checked={user.allowed_commands.includes(c.phrase)}
+                <input type="checkbox" disabled={busy || user.owner_mode || !c.enabled} checked={user.allowed_commands.includes(c.phrase)}
                   onChange={e => void act({ action:"permissions", phone:user.phone, report_key:c.report_key,
                     branch_id:c.branch_id, enabled:e.target.checked })} />
                 <span>{c.phrase}</span>
@@ -292,11 +309,22 @@ export default function WhatsAppReportsWorkspace() {
             {user.branch_id === "holding" && <>
               <h3>التحية</h3>
               <label className={styles.choice}>
-                <input type="checkbox" checked={user.greet_summary} disabled={busy || (!user.greet_summary && !canGreet)}
+                <input type="checkbox" checked={user.greet_summary} disabled={busy || user.owner_mode || (!user.greet_summary && !canGreet)}
                   onChange={e => void act({ action: "greet_summary", phone: user.phone, enabled: e.target.checked })} />
                 <span>إرسال ملخص المبيعات عند التحية</span>
               </label>
               {!canGreet && <p>يلزم تفعيل الرقم ومنحه صلاحية مركز المبيعات لفرع واحد على الأقل.</p>}
+            </>}
+            {user.branch_id === "holding" && <>
+              <h3>وضع المالك</h3>
+              <p>رقم واحد فقط لكل أوامر التقارير المفعّلة في جميع الفروع، بما فيها التقارير المالية، مع ملخص التحية ودون أي صلاحيات أخرى.</p>
+              {user.owner_mode || !data.users.some(other => other.owner_mode)
+                ? <button type="button" disabled={busy || !user.enabled}
+                    className={user.owner_mode ? styles.textDangerButton : styles.secondaryButton}
+                    onClick={() => changeOwner(user)}>
+                    {user.owner_mode ? "إلغاء وضع المالك وإيقاف الرقم وسحب جميع صلاحيات التقارير" : "تفعيل وضع المالك"}
+                  </button>
+                : <p>ألغِ وضع المالك الحالي أولًا لتعيين رقم آخر.</p>}
             </>}
             <h3>المفضلة ({favorites.length}/8)</h3>
             {favorites.length ? favorites.map(f => <div className={styles.actions} key={f.slot}>
@@ -308,7 +336,7 @@ export default function WhatsAppReportsWorkspace() {
                 }}>إزالة</button>
             </div>) : <p>لم يحفظ المستخدم أي تقرير بعد.</p>}
             <button type="button" className={user.enabled ? styles.textDangerButton : styles.secondaryButton}
-              disabled={busy} onClick={() => void act({ action: "user_status", phone: user.phone, enabled: !user.enabled })}>
+              disabled={busy || user.owner_mode} onClick={() => void act({ action: "user_status", phone: user.phone, enabled: !user.enabled })}>
               {user.enabled ? "إيقاف هذا الرقم" : "تفعيل هذا الرقم"}</button>
           </div>
         </details>; }) : <p className={styles.empty}>لا توجد أرقام مصرح لها بعد.</p>}</div>

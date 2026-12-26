@@ -1,5 +1,5 @@
 import { handleCenter, clearCenter } from "@/lib/whatsapp-centers";
-import { centerInput, legacyRequests } from "@/lib/whatsapp-center-input";
+import { centerInput, legacyRequests, ownerWords } from "@/lib/whatsapp-center-input";
 import { isCatalogChoice, isCatalogRequest, parseCatalogRequest } from "@/lib/whatsapp-catalog-policy";
 import { beginBranchDialogue, readBranchDialogue, claimBranchDialogue, finishBranchDialogue } from "@/lib/whatsapp-branch-dialogue-store";
 import "server-only";
@@ -575,10 +575,11 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
   const phone = normalizePhone(sender);
   const raw = normalizeCommand(phrase);
   let commandText = legacyRequests.get(centerInput(raw)) || raw;
-  const { data: user, error: userError } = await db.from("whatsapp_report_users").select("name,branch_id,enabled,allowed_commands")
+  const { data: user, error: userError } = await db.from("whatsapp_report_users").select("name,branch_id,enabled,allowed_commands,owner_mode,greet_summary")
     .eq("phone", phone || "invalid").maybeSingle();
   if (userError) throw userError;
   if (!user?.enabled) return { status: "denied" as const, userName: null, reportKey: null, branch: null, source: null, text: "" };
+  if (user.owner_mode && user.branch_id === "holding" && ownerWords.has(centerInput(raw))) commandText = raw;
   if (isCatalogRequest(commandText)) {
     if (options.saveInteraction) await clearCenter(phone);
     let catalogPhrase = commandText;
