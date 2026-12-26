@@ -93,6 +93,20 @@ export type Debtor = {
   daysSincePayment: number | null;
   purchase: { date: string; amount: number } | null;
 };
+export function latestReceipt(rows: unknown, currency: string, asOf: string) {
+  if (!Array.isArray(rows)) throw Error("Invalid receipt response");
+  if (!rows.length) return { lastPayment: null, lastAmount: null, daysSincePayment: null };
+  const row = rows[0];
+  const date = row?.posting_date;
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date || date > asOf ||
+      String(row.paid_from_account_currency || "").toUpperCase() !== currency.toUpperCase())
+    throw Error("Invalid receipt date or currency");
+  const value = amount(row.paid_amount);
+  if (value < 0) throw Error("Invalid receipt amount");
+  return { lastPayment: date, lastAmount: value,
+    daysSincePayment: Math.floor((Date.parse(asOf) - Date.parse(date)) / 86400000) };
+}
 export type Report = {
   currency: string | null;
   bills: ReturnType<typeof invoiceSummary> | null;
@@ -104,6 +118,7 @@ export type Report = {
     date: string;
     customers: Debtor[];
     purchaseFailed: boolean;
+    paymentFailed: boolean;
     otherCurrencies: boolean;
   } | null;
   stock: { stagnant: number; date: string; short: string[] } | null;
@@ -153,6 +168,6 @@ export function topDebtors(scope: Row[]) {
     .slice(0, 10);
 }
 
-export function selectedBranches<T extends Branch>(branches: T[], ids: string[]) {
+export function selectedBranches<T extends Branch>(branches: T[], ids: readonly string[]) {
   return branches.filter((b) => ids.includes(b.id));
 }

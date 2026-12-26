@@ -17,6 +17,7 @@ import {
 } from "@/lib/sales-command";
 import { Trend, Branches, Ranking, number, percent } from "./Visuals";
 import { download, type Sheet } from "./export";
+import { regionOptions } from "@/lib/whatsapp-branch-dialogue-policy";
 
 const missing: Report = {
   currency: null,
@@ -94,6 +95,7 @@ function status(row: Row) {
     r.profit === null && "الربح",
     !r.debts && "الديون",
     r.debts?.purchaseFailed && "بعض بيانات آخر شراء",
+    r.debts?.paymentFailed && "بعض بيانات آخر سند قبض",
     !r.stock && "المخزون",
   ].filter(Boolean);
   return gaps.length ? "ينقصه " + gaps.join("، ") : "مكتمل";
@@ -102,7 +104,7 @@ function status(row: Row) {
 type Props = { branches: Branch[]; today: string; userId: string };
 const debtTitle = "أعلى 10 عملاء مديونية";
 const debtLabel = "إجمالي المديونية الحالية";
-const tripoli = ["sabaa", "wadi_al_rabee", "ain_zara"];
+const tripoli = regionOptions.find((region) => region.number === "11")?.ids ?? [];
 const storageKey = (userId: string) => "sales-command.branches." + userId;
 
 export default function Dashboard(props: Props) {
@@ -224,7 +226,7 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
         },
         {
           name: debtTitle,
-          headers: ["العميل", "الفرع", "الرصيد في " + debtDate, "آخر سداد", "قيمة السداد", "أيام منذ السداد"],
+          headers: ["العميل", "الفرع", "الرصيد في " + debtDate, "آخر سند قبض", "قيمة السند", "أيام منذ القبض"],
           rows: debtors.map((r) => [r.name, r.branch, r.balance, r.lastPayment, r.lastAmount, r.daysSincePayment]),
         },
         {
@@ -488,7 +490,7 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
                 <strong dir="ltr">{number(r.balance)}</strong>
               </div>
               <small>
-                آخر سداد　<bdi>{r.lastPayment || "—"}</bdi>　·　{r.lastAmount == null ? "—" : number(r.lastAmount)}
+                آخر سند قبض　<bdi>{r.lastPayment || "—"}</bdi>　·　{r.lastAmount == null ? "—" : number(r.lastAmount)}
                 {r.daysSincePayment != null && <>　·　منذ {r.daysSincePayment} يوم</>}
               </small>
               <small>
@@ -519,7 +521,7 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
         <p>
           المبيعات من الفواتير المعتمدة بعد المرتجعات وقبل الضريبة. العدد والمتوسط يستبعدان إشعارات الإرجاع. يُحسب
           العميل مرة لكل فرع. التحصيل من سندات قبض العملاء بعملة الشركة. المديونية من أرصدة العملاء المدينة الحالية
-          بعملة الشركة، مستقلة عن فترة المبيعات. آخر شراء هو إجمالي آخر فاتورة بيع معتمدة باستثناء المرتجعات.
+          بعملة الشركة، مستقلة عن فترة المبيعات. آخر سند قبض هو آخر Payment Entry معتمد للعميل بعملة حسابه، ولا يشمل قيود اليومية أو قبض POS دون سند. آخر شراء هو إجمالي آخر فاتورة بيع معتمدة باستثناء المرتجعات.
           الشرطة تعني غياب البيانات.
         </p>
         <p>

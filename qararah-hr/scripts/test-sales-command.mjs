@@ -9,7 +9,9 @@ import {
   change,
   selectedBranches,
   topDebtors,
+  latestReceipt,
 } from "../src/lib/sales-command.ts";
+import { branchOptions, regionOptions } from "../src/lib/whatsapp-branch-dialogue-policy.ts";
 
 const range = { from: "2026-01-01", to: "2026-01-02" };
 function bill(customer, base_net_total, posting_date = range.from) {
@@ -85,6 +87,20 @@ test("Multi-branch selection scopes sales and current debt, without duplicate or
   assert.deepEqual(selectedBranches(rows, []), []);
 });
 
+test("Tripoli, excluding FK holding, and a two-branch selection use the requested scope", () => {
+  const rows = branchOptions.map(({ id }, index) => ({ id, name: id, configured: true,
+    report: { ...branch, debts: { total: 10 ** index, customers: [{ name: id, balance: 10 ** index }] } } }));
+  const tripoli = selectedBranches(rows, regionOptions.find(region => region.number === "11").ids);
+  assert.deepEqual(new Set(tripoli.map(row => row.id)), new Set(["sabaa", "wadi_al_rabee", "ain_zara"]));
+  assert.equal(totals(tripoli.map(row => row.report)).debts.value, 1110000);
+  const withoutHolding = selectedBranches(rows, rows.filter(row => row.id !== "holding").map(row => row.id));
+  assert.equal(withoutHolding.some(row => row.id === "holding"), false);
+  assert.equal(withoutHolding.length, 6);
+  const pair = selectedBranches(rows, ["sabaa", "wadi_al_rabee"]);
+  assert.deepEqual(new Set(topDebtors(pair).map(row => row.branch)), new Set(["sabaa", "wadi_al_rabee"]));
+  assert.equal(totals(pair.map(row => row.report)).debts.value, 1100000);
+});
+
 test("Top ten balances keep distinct accounts and payment details across branches", () => {
   const rows = ["sabaa", "ain_zara"].map((name, i) => ({
     name, report: { debts: { customers: Array.from({length: 8}, (_, j) => ({
@@ -98,4 +114,18 @@ test("Top ten balances keep distinct accounts and payment details across branche
   assert.equal(ranking[0].daysSincePayment, 0);
   assert.equal(ranking[1].daysSincePayment, null);
   assert.equal(ranking[1].purchase.amount, 42);
+});
+
+test("last receipt uses the customer's account currency and ignores the sales period", () => {
+  assert.deepEqual(latestReceipt([{ posting_date: "2023-07-13", paid_amount: 39000,
+    paid_from_account_currency: "LYD" }], "LYD", "2026-12-26"),
+  { lastPayment: "2023-07-13", lastAmount: 39000, daysSincePayment: 1262 });
+  assert.deepEqual(latestReceipt([], "LYD", "2026-12-26"),
+    { lastPayment: null, lastAmount: null, daysSincePayment: null });
+  assert.throws(() => latestReceipt([{ posting_date: "2026-01-01", paid_amount: 4,
+    paid_from_account_currency: "USD" }], "LYD", "2026-12-26"));
+  assert.throws(() => latestReceipt([{ posting_date: "2027-01-01", paid_amount: 4,
+    paid_from_account_currency: "LYD" }], "LYD", "2026-12-26"));
+  assert.throws(() => latestReceipt([{ posting_date: "2026-01-01", paid_amount: null,
+    paid_from_account_currency: "LYD" }], "LYD", "2026-12-26"));
 });

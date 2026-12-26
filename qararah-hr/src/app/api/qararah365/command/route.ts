@@ -6,7 +6,7 @@ import { fetchDebts } from "@/lib/erpnext-debts";
 import { tripoliDate } from "@/lib/qararah-exchange";
 import type { InventoryAnalysis } from "@/lib/inventory-analysis";
 import { stockRequest } from "@/lib/erpnext-stock";
-import { amount, type Report, type Debtor } from "@/lib/sales-command";
+import { amount, latestReceipt, type Report, type Debtor } from "@/lib/sales-command";
 
 export const maxDuration = 240;
 
@@ -63,15 +63,28 @@ export async function GET(request: Request) {
       if (otherCurrencies && !rows.length) return null;
       // The combined top ten can only contain customers from each branch's top ten.
       const leaders = rows.sort((a, b) => b.balance - a.balance).slice(0, 10);
-      let purchaseFailed = false;
+      let purchaseFailed = false, paymentFailed = false;
       const customers: Debtor[] = [];
-      const deadline = Date.now() + 30000;
+      const deadline = Date.now() + 60000;
       async function latest() {
         while (leaders.length) {
-          const { customerCode, name, balance, lastPayment, lastAmount, daysSincePayment } = leaders.shift()!;
-          const customer: Debtor = { name, balance, lastPayment, lastAmount, daysSincePayment, purchase: null };
+          const { customerCode, name, balance } = leaders.shift()!;
+          const customer: Debtor = { name, balance, lastPayment: null, lastAmount: null, daysSincePayment: null, purchase: null };
           customers.push(customer);
-          try {
+          const receipt = async () => {
+            try {
+              if (request.signal.aborted || Date.now() >= deadline) throw Error();
+              const { data } = await stockRequest(config!, "/api/resource/Payment%20Entry", {
+                fields: JSON.stringify(["posting_date", "paid_amount", "paid_from_account_currency"]),
+                filters: JSON.stringify([["company", "=", company], ["docstatus", "=", 1],
+                  ["party_type", "=", "Customer"], ["party", "=", customerCode], ["payment_type", "=", "Receive"],
+                  ["paid_from_account_currency", "=", currency], ["posting_date", "<=", date]]),
+                order_by: "posting_date desc, creation desc, name desc", limit_page_length: "1",
+              }, Math.min(15000, Math.max(1, deadline - Date.now())));
+              Object.assign(customer, latestReceipt(data, currency!, date));
+            } catch { paymentFailed = true; }
+          };
+          const purchase = async () => { try {
             if (request.signal.aborted || Date.now() >= deadline) throw Error();
             const { data } = await stockRequest(
               config!,
@@ -91,7 +104,7 @@ export async function GET(request: Request) {
               Math.min(10000, Math.max(1, deadline - Date.now())),
             );
             if (!Array.isArray(data)) throw Error();
-            if (!data.length) continue;
+            if (!data.length) return;
             const invoice = data[0];
             const value = Number(invoice.base_grand_total);
             if (
@@ -104,11 +117,12 @@ export async function GET(request: Request) {
             customer.purchase = { date: invoice.posting_date, amount: value };
           } catch {
             purchaseFailed = true;
-          }
+          } };
+          await Promise.all([receipt(), purchase()]);
         }
       }
-      await Promise.all([latest(), latest()]);
-      return { total: rows.reduce((n, r) => n + r.balance, 0), otherCurrencies, customers, date, purchaseFailed };
+      await Promise.all([latest(), latest(), latest(), latest()]);
+      return { total: rows.reduce((n, r) => n + r.balance, 0), otherCurrencies, customers, date, purchaseFailed, paymentFailed };
     }),
     optional(async () => {
       const { data, error } = await access.supabase
