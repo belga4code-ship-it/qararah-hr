@@ -1,8 +1,10 @@
 import "server-only";
 import { stockRequest } from "./erpnext-stock";
+import { fetchDebts } from "./erpnext-debts";
 import { fetchBranchCompanyCurrency, type ErpConnection } from "./erpnext-sales";
 import {
   amount,
+  approvedCustomerGroups,
   performance,
   monthRange,
   type Bill,
@@ -27,8 +29,6 @@ const headerFields = [
   "return_against",
   "base_net_total",
   "base_discount_amount",
-  "party_account_currency",
-  "outstanding_amount",
 ];
 function extractTeam(row: RecordRow): TeamLine {
   return { person: text(row.sales_person), percent: amount(row.allocated_percentage) ?? 0 };
@@ -173,7 +173,6 @@ export async function repReport(
         date = text(row.posting_date);
       if (!customer || !id || net === null || !date || ![0, 1].includes(amount(row.is_return) ?? -1))
         throw Error();
-      const due = amount(row.outstanding_amount);
       return {
         id,
         net,
@@ -184,7 +183,6 @@ export async function repReport(
         original: text(row.return_against),
         team: teams.get(id) ?? null,
         discount: amount(row.base_discount_amount),
-        due: currency && row.party_account_currency === currency && due !== null ? Math.max(0, due) : null,
       };
     });
   }
@@ -208,6 +206,10 @@ export async function repReport(
       [dates, ["payment_type", "=", "Receive"], ["party_type", "=", "Customer"]],
       "Payment Entry Reference",
     );
+    if (rows.some(row => !row.reference_doctype || !row.reference_name))
+      warnings.add("توجد سندات قبض دون مرجع فاتورة؛ لا تدخل في تحصيل المندوبين.");
+    if (rows.some(row => row.reference_doctype && row.reference_doctype !== invoice))
+      warnings.add("توجد مخصصات لسندات قبض على مستندات أخرى غير فواتير البيع؛ لا تدخل في تحصيل المندوبين.");
     const payments: Payment[] = [];
     for (const row of rows) {
       if (!Object.hasOwn(row, "reference_doctype")) throw Error();
@@ -295,15 +297,34 @@ export async function repReport(
     if (map.size < current.length) warnings.add("ربح بعض الفواتير غير مطابق أو غير متاح.");
     return map;
   });
+  const groups = approvedCustomerGroups(config.id);
+  const debts = await optional("تعذر جلب تحليل المدينين؛ المديونية غير متاحة.", async () => {
+    if (!currency) throw Error("missing currency");
+    const report = await fetchDebts(config.id, to, { balancesOnly: true, withCustomerGroups: true, skipAging: true });
+    if (report.rows.some(row => row.currency.toUpperCase() !== currency)) {
+      warnings.add("توجد مديونيات بعملات مختلفة أو غير محددة؛ لم تُجمع مديونية المندوبين.");
+      return null;
+    }
+    const result = new Map<string, number>(Object.values(groups).map(person => [person, 0]));
+    let unassigned = false;
+    for (const row of report.rows) {
+      const person = Object.hasOwn(groups, row.group) ? groups[row.group] : null;
+      if (!person) { unassigned = true; continue; }
+      result.set(person, (result.get(person) ?? 0) + row.balance);
+    }
+    if (unassigned) warnings.add("توجد مديونيات في مجموعات غير معتمدة لمندوب؛ لم تُنسب لأي مندوب.");
+    return result;
+  });
   const configData = await optional("راجع إعدادات الربط والمستهدفات.", async () => settings(config.id));
   const result = performance({
     month,
     bills,
     references,
     payments,
+    debts,
     existing,
     profits,
-    settings: configData ?? {},
+    settings: { ...configData, groups: approvedCustomerGroups(config.id) },
   });
   if (!prior) for (const r of result.reps) r.growth = null;
   return {

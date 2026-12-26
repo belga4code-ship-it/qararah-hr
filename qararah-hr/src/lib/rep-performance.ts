@@ -10,7 +10,6 @@ export type Bill = {
   returned: boolean;
   original: string;
   discount: number | null;
-  due: number | null;
   team: TeamLine[] | null;
 };
 export type Payment = { bill: string; value: number };
@@ -19,10 +18,24 @@ export type Inputs = {
   bills: Bill[];
   references: Bill[];
   payments: Payment[] | null;
+  debts: Map<string, number> | null;
   profits: Map<string, number> | null;
   existing: Set<string> | null;
   settings: RepSettings;
 };
+// Exact customer-group names observed in ERPNext and approved as person-named groups.
+// Generic, historical and ambiguous groups are deliberately excluded.
+const namedCustomerGroups: Record<string, readonly string[]> = {
+  gr: ["أديب عوض الهوني GR", "فوزي لودي GR", "عبدالله ابوزقية GR"],
+  enbaak: ["معتز ثابت", "احمد اسماعيل", "يوسف بالقاسم"],
+  tameer: ["TR احمد خليفة", "أحمد الحراري", "TR محمد فوزي", "خالد سليم", "حسام جمال", "فوزي الكرشيني"],
+  sabaa: ["احمد ابوزقية", "محمد طلوز", "مالك", "اسماعيل الغول", "محمد الشبة", "محمد الزطريني", "رمزي الغزال", "عبدالله مالك", "محمد الترهوني", "خليفه عمار"],
+  ain_zara: ["الصديق الزنيتي", "محمد عمران", "حمزة برباش", "جمعة جويلي", "واصف الجربي"],
+  wadi_al_rabee: ["حسين المسلاتي"],
+};
+export function approvedCustomerGroups(branch: string): Record<string, string> {
+  return Object.fromEntries((namedCustomerGroups[branch] ?? []).map(name => [name, name]));
+}
 export function monthRange(month: string, today: string) {
   if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month) || month > today.slice(0, 7)) throw Error("Invalid month");
   const start = month + "-01";
@@ -84,7 +97,7 @@ function bucket(person: string) {
     returns: 0,
     returnCount: 0,
     discount: 0 as number | null,
-    due: 0 as number | null,
+    due: null as number | null,
     profit: 0 as number | null,
     paid: 0 as number | null,
     customers: new Set<string>(),
@@ -95,7 +108,7 @@ function add(current: number | null, value: number | null | undefined, fraction:
   return current === null || value == null ? null : current + value * fraction;
 }
 export function performance(input: Inputs) {
-  const { bills, month, settings, profits, existing, payments } = input;
+  const { bills, month, settings, profits, existing, payments, debts } = input;
   const lookup = new Map([...input.references, ...bills].map((b) => [b.id, b]));
   if (new Set(bills.map((b) => b.id)).size !== bills.length) throw Error("Duplicate invoices");
   const people = new Map<string, ReturnType<typeof bucket>>();
@@ -155,7 +168,6 @@ export function performance(input: Inputs) {
         rep.customers.add(bill.customer);
         if (existing && !existing.has(bill.customer)) rep.fresh.add(bill.customer);
         rep.discount = add(rep.discount, bill.discount, share);
-        rep.due = add(rep.due, bill.due, share);
       }
     }
   }
@@ -172,6 +184,7 @@ export function performance(input: Inputs) {
     }
   }
   audit.groups = [...groups].sort().slice(0, 15);
+  for (const [name, balance] of debts ?? []) if (balance > 0) get(name);
   const targets = settings.targets?.[month] ?? {};
   for (const name of Object.keys(targets)) if (name.trim() && Number(targets[name]) > 0) get(name);
   const reps = [...people.values()].map(({ customers, fresh, ...rep }) => {
@@ -182,6 +195,7 @@ export function performance(input: Inputs) {
       customers: customers.size,
       fresh: existing ? fresh.size : null,
       paid: payments ? rep.paid : null,
+      due: debts?.has(rep.person) ? debts.get(rep.person)! : null,
       profit: profits && hasSales ? rep.profit : null,
       growth:
         rep.prior > 0 && !audit.priorMissing && audit.count === audit.linked

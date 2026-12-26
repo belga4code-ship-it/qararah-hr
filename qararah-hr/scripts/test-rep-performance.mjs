@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { performance, monthRange } from "../src/lib/rep-performance.ts";
+import { performance, monthRange, approvedCustomerGroups } from "../src/lib/rep-performance.ts";
 
 const team = [
   { person: "A", percent: 60 },
@@ -24,6 +24,7 @@ const run = (data) =>
     bills: [bill],
     references: [],
     payments: [],
+    debts: null,
     existing: new Set(),
     profits: new Map(),
     settings: {},
@@ -37,6 +38,7 @@ test("Shared invoices, original returns, gross margin inputs, assigned receipts 
       { ...bill, id: "R", team: [], original: "F1", returned: true, net: -100 },
       { ...bill, date: "2026-02-01", id: "F0", net: 500 },
     ],
+    debts: new Map([["A", 120], ["B", 80]]),
     profits: new Map([
       ["F1", 320],
       ["R", -20],
@@ -107,4 +109,32 @@ test("Month comparisons handle year boundaries, partial months and leap years", 
   assert.equal(monthRange("2024-02", "2026-02-01").to, "2024-02-29");
   assert.throws(() => monthRange("2026-13", "2026-01-14"));
   assert.throws(() => monthRange("2026-04", "2026-01-14"));
+});
+
+
+test("Only reviewed person-named groups are attributed in their own branch", () => {
+  const groups = approvedCustomerGroups("enbaak");
+  const { audit, reps } = run({
+    bills: [
+      { ...bill, team: [], group: "معتز ثابت" },
+      { ...bill, id: "F2", team: [], group: "مجموعة عملاء فرع طريق الثمانية" },
+      { ...bill, id: "F3", team: null, group: "معتز ثابت" },
+    ],
+    settings: { groups },
+  });
+  assert.equal(audit.group, 1);
+  assert.equal(audit.unassigned, 2000);
+  assert.equal(reps[0].person, "معتز ثابت");
+  assert.equal(approvedCustomerGroups("holding")["مديونية مصانع الشركة"], undefined);
+  assert.equal(approvedCustomerGroups("tameer")["معتز ثابت"], undefined);
+});
+
+
+test("Customer ledger debts stay independent of monthly invoices and missing ledgers stay unknown", () => {
+  const result = run({ debts: new Map([["A", 450], ["B", 0], ["debt only", 75]]) });
+  assert.equal(result.reps.find(rep => rep.person === "A").due, 450);
+  assert.equal(result.reps.find(rep => rep.person === "B").due, 0);
+  assert.equal(result.reps.find(rep => rep.person === "debt only").due, 75);
+  assert.equal(run({ debts: null }).reps[0].due, null);
+  assert.equal(run({ debts: new Map([["A", 450]]) }).reps.find(rep => rep.person === "B").due, null);
 });
