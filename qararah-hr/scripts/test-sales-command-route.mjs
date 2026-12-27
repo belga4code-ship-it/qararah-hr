@@ -37,8 +37,8 @@ function setup({ failReceipt = false } = {}) {
   };
   const mod = { exports: {} };
   new Function("module", "exports", "require", code)(mod, mod.exports, key => mocks[key]);
-  return { get: async (from, to) => {
-    const response = await mod.exports.GET(new Request(`https://example.invalid/api?part=analysis&branch=sabaa&from=${from}&to=${to}`));
+  return { get: async (from, to, fields = "") => {
+    const response = await mod.exports.GET(new Request(`https://example.invalid/api?part=analysis&branch=sabaa&from=${from}&to=${to}&fields=${fields}`));
     assert.equal(response.status, 200); return response.json();
   }, calls };
 }
@@ -86,4 +86,12 @@ test("Branch-specific exclusions keep shared holding accounts and pending custom
   assert.deepEqual(customers.map(r=>r.balance),[10]);
   assert.deepEqual(breakdown.internal,[{name:"A",debit:0,credit:5}]);
   assert.equal(breakdown.advances[0].debit,20);
+});
+
+test("Inventory retry skips debtor and payment lookups", async () => {
+  const run = setup();
+  const result = await run.get("2026-12-01", "2026-12-26", "stock");
+  assert.equal(result.debts, null);
+  assert.equal(result.items, null);
+  assert.deepEqual(run.calls, []);
 });

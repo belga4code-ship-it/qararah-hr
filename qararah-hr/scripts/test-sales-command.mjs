@@ -10,6 +10,8 @@ import {
   selectedBranches,
   topDebtors,
   latestReceipt,
+  completeReport,
+  missingSources,
 } from "../src/lib/sales-command.ts";
 import { branchOptions, regionOptions } from "../src/lib/whatsapp-branch-dialogue-policy.ts";
 
@@ -128,4 +130,29 @@ test("last receipt uses the customer's account currency and ignores the sales pe
     paid_from_account_currency: "LYD" }], "LYD", "2026-12-26"));
   assert.throws(() => latestReceipt([{ posting_date: "2026-01-01", paid_amount: null,
     paid_from_account_currency: "LYD" }], "LYD", "2026-12-26"));
+});
+
+test("Retry fills only gaps, preserves zeros and rejects currency conflicts", () => {
+  const current = { ...branch, bills: null, payments: 0, profit: 0, items: [] };
+  const sales = completeReport(current, { bills: invoices, payments: 777 });
+  assert.equal(sales.payments, 0);
+  assert.equal(sales.bills.sales, 140);
+  assert.deepEqual(missingSources(sales).sales, []);
+  const stock = { date: "2026-01-02", short: [], stagnant: 0 };
+  const analysis = completeReport(sales, { stock, items: null, profit: 300, debts: null });
+  assert.equal(analysis.profit, 0);
+  assert.deepEqual(analysis.items, []);
+  assert.deepEqual(missingSources(analysis).analysis, ["الديون"]);
+  assert.deepEqual(completeReport(analysis, { stock: null, bills: null }), analysis);
+  assert.throws(() => completeReport(analysis, { currency: "USD" }));
+  assert.equal(totals([analysis]).sales.value, 140);
+});
+
+test("Partial debt retries retain receipt details until a complete result arrives", () => {
+  const current = { ...branch, debts: { total: 30, purchaseFailed:true, paymentFailed:false } };
+  const retry = completeReport(current, { debts: { total: 45, purchaseFailed:false, paymentFailed:true } });
+  assert.equal(retry.debts.total, 30);
+  const fixed = completeReport(retry, { debts: { total: 45, purchaseFailed:false, paymentFailed:false } });
+  assert.equal(fixed.debts.total, 45);
+  assert.deepEqual(missingSources(fixed).analysis, ["الأصناف","المخزون"]);
 });

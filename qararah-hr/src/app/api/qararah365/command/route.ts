@@ -44,9 +44,11 @@ export async function GET(request: Request) {
     return Response.json({ currency, bills, payments }, { headers });
   }
   if (q.get("part") !== "analysis") return Response.json({ error: "طلب غير صالح" }, { status: 400 });
+  const fields = q.get("fields")?.split(",").filter(Boolean);
+  const needs = (field: string) => !fields?.length || fields.includes(field);
   const [items, profit] = await Promise.all([
-    commandItems(branch, range),
-    optional(async () => {
+    needs("items") ? commandItems(branch, range) : null,
+    !needs("profit") ? null : optional(async () => {
       const { summary } = await financialReport(branch, company, from, to);
       const net = summary.find((r) => /net\s+(profit|loss)|صافي\s+(الربح|الأرباح|الخسار)/i.test(r.label));
       if (!currency && net && /^[A-Z]{3}$/.test(net.currency)) currency = net.currency;
@@ -55,7 +57,7 @@ export async function GET(request: Request) {
     }),
   ]);
   const [debts, stock] = await Promise.all([
-    optional(async () => {
+    !needs("debts") ? null : optional(async () => {
       if (!currency) return null;
       const date = tripoliDate();
       const report = await fetchDebts(branch, date, { balancesOnly: true, skipAging: true, classificationGroups: specialGroups });
@@ -127,7 +129,7 @@ export async function GET(request: Request) {
       await Promise.all([latest(), latest(), latest(), latest()]);
       return { breakdown, total: rows.reduce((n, r) => n + r.balance, 0), otherCurrencies, customers, date, purchaseFailed, paymentFailed };
     }),
-    optional(async () => {
+    !needs("stock") ? null : optional(async () => {
       const { data, error } = await access.supabase
         .from("qararah365_inventory_reports")
         .select("period_to,report")

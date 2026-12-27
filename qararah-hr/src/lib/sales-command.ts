@@ -173,3 +173,39 @@ export function topDebtors(scope: Row[]) {
 export function selectedBranches<T extends Branch>(branches: T[], ids: readonly string[]) {
   return branches.filter((b) => ids.includes(b.id));
 }
+
+export function missingSources(r?: Report) {
+  const sales = [
+    !r?.bills && "الفواتير",
+    r?.bills?.previous === null && "المقارنة",
+    r?.payments == null && "التحصيل",
+  ].filter(Boolean);
+  const analysis = [
+    !r?.currency && "العملة",
+    !r?.items && "الأصناف",
+    r?.profit == null && "الربح",
+    !r?.debts && "الديون",
+    r?.debts?.purchaseFailed && "بعض بيانات آخر شراء",
+    r?.debts?.paymentFailed && "بعض بيانات آخر سند قبض",
+    !r?.stock && "المخزون",
+  ].filter(Boolean);
+  return { sales, analysis };
+}
+
+export function completeReport(current: Report, incoming: Partial<Report>): Report {
+  if (current.currency && incoming.currency && current.currency !== incoming.currency)
+    throw Error("Currency changed during refresh");
+  const debts = current.debts, update = incoming.debts;
+  // Keep a coherent snapshot if retrying one debt detail loses another.
+  const useUpdate = update && (!debts ||
+    ((!update.paymentFailed || debts.paymentFailed) && (!update.purchaseFailed || debts.purchaseFailed)));
+  return {
+    currency: current.currency ?? incoming.currency ?? null,
+    bills: current.bills?.previous != null ? current.bills : incoming.bills ?? current.bills,
+    payments: current.payments ?? incoming.payments ?? null,
+    items: current.items ?? incoming.items ?? null,
+    profit: current.profit ?? incoming.profit ?? null,
+    debts: useUpdate ? update : debts,
+    stock: current.stock ?? incoming.stock ?? null,
+  };
+}

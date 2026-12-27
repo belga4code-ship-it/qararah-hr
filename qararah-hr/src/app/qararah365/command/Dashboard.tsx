@@ -7,6 +7,8 @@ import {
   days,
   change,
   totals,
+  missingSources,
+  completeReport,
   topDebtors,
   selectedBranches,
   type Branch,
@@ -30,46 +32,122 @@ const missing: Report = {
 };
 type Query = Range & { ids: string[] };
 function useReports(branches: Branch[], query: Query) {
-  const [state, set] = useState<{ query: Query; rows: Row[]; done: number }>();
+  const [state, set] = useState<{
+    query: Query;
+    rows: Row[];
+    done: number;
+    count: number;
+    pending: Set<string>;
+    attempted: Set<string>;
+    retry: (id?: string) => void;
+  }>();
   const targets = selectedBranches(branches, query.ids);
-  const count = targets.filter((b) => b.configured).length * 2;
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     const rows: Row[] = selectedBranches(branches, query.ids).map((b) => ({ ...b }));
-    let done = 0;
-    // Limit ERP load and prioritize sales before the heavier financial reports.
-    const tasks = (["sales", "analysis"] as const).flatMap((part) =>
-      rows.filter((b) => b.configured).map((row) => ({ row, part })),
-    );
-    async function worker() {
-      while (!signal.aborted) {
-        const job = tasks.shift();
-        if (!job) return;
-        const { part, row } = job;
-        try {
-          const params = new URLSearchParams({ part, branch: row.id, from: query.from, to: query.to });
-          const response = await fetch("/api/qararah365/command?" + params, {
-            cache: "no-store",
-            signal: AbortSignal.any([signal, AbortSignal.timeout(245000)]),
-          });
-          if (!response.ok) throw Error();
-          const result = await response.json();
-          const existing = row.report?.currency;
-          if (existing && result.currency && existing !== result.currency) throw Error();
-          row.report = { ...missing, ...row.report, ...result, currency: existing || result.currency };
-        } catch {
-          row.failed = true;
+    const attempted = new Set<string>();
+    const pending = new Map<string, number>();
+    let done = 0,
+      count = 0,
+      active = 0;
+    type Task = { row: Row; part: "sales" | "analysis"; fields?: string };
+    const tasks: Task[] = [];
+    function publish() {
+      if (!signal.aborted)
+        set({
+          query,
+          rows: rows.map((r) => ({ ...r })),
+          done,
+          count,
+          pending: new Set(pending.keys()),
+          attempted: new Set(attempted),
+          retry,
+        });
+    }
+    function enqueue(targets: Row[], again: boolean) {
+      for (const part of ["sales", "analysis"] as const) {
+        for (const row of targets) {
+          const gaps = missingSources(row.report)[part];
+          if (!gaps.length) continue;
+          const r = row.report;
+          const fields =
+            part === "analysis" && again && r?.currency
+              ? [
+                  !r.items && "items",
+                  r.profit === null && "profit",
+                  (!r.debts || r.debts.purchaseFailed || r.debts.paymentFailed) && "debts",
+                  !r.stock && "stock",
+                ]
+                  .filter(Boolean)
+                  .join(",")
+              : undefined;
+          tasks.push({ row, part, fields });
+          pending.set(row.id, (pending.get(row.id) ?? 0) + 1);
+          count++;
         }
-        if (!signal.aborted) set({ query, rows: rows.map((r) => ({ ...r })), done: ++done });
       }
     }
-    void worker();
-    void worker();
+    function retry(id?: string) {
+      if (signal.aborted) return;
+      const eligible = rows.filter(
+        (r) => r.configured && (!id || r.id === id) && !pending.has(r.id) && status(r) !== "مكتمل",
+      );
+      if (!eligible.length) return;
+      if (!active && !tasks.length) done = count = 0;
+      eligible.forEach((r) => attempted.add(r.id));
+      enqueue(eligible, true);
+      publish();
+      pump();
+    }
+    async function load({ row, part, fields }: Task) {
+      try {
+        const params = new URLSearchParams({ part, branch: row.id, from: query.from, to: query.to });
+        if (fields) params.set("fields", fields);
+        const response = await fetch("/api/qararah365/command?" + params, {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(245000)]),
+        });
+        if (!response.ok) throw Error();
+        const incoming = await response.json();
+        row.report = completeReport(row.report ?? missing, incoming);
+        row.failed = false;
+      } catch {
+        row.failed = true;
+      }
+      if (signal.aborted) return;
+      const left = pending.get(row.id)! - 1;
+      if (left) pending.set(row.id, left);
+      else pending.delete(row.id);
+      done++;
+      active--;
+      publish();
+      pump();
+    }
+    function pump() {
+      while (!signal.aborted && active < 2 && tasks.length) {
+        active++;
+        void load(tasks.shift()!);
+      }
+    }
+    enqueue(
+      rows.filter((r) => r.configured),
+      false,
+    );
+    pump();
     return () => controller.abort();
   }, [branches, query]);
-  const done = state?.query === query ? state.done : 0;
-  return { rows: state?.query === query ? state.rows : (targets as Row[]), done, count, busy: done < count };
+  const snapshot = state?.query === query ? state : undefined;
+  const pending = snapshot?.pending ?? new Set(targets.filter((b) => b.configured).map((b) => b.id));
+  return {
+    rows: snapshot?.rows ?? (targets as Row[]),
+    done: snapshot?.done ?? 0,
+    count: snapshot?.count ?? pending.size * 2,
+    busy: pending.size > 0,
+    pending,
+    attempted: snapshot?.attempted,
+    retry: snapshot?.retry,
+  };
 }
 
 function features(rows: Row[], field: "items" | "buyers" | "lost") {
@@ -86,18 +164,8 @@ function status(row: Row) {
   const r = row.report;
   if (!row.configured) return "غير مهيأ";
   if (!r) return row.failed ? "فشل الاتصال" : "بانتظار البيانات";
-  const gaps = [
-    !r.currency && "العملة",
-    !r.bills && "الفواتير",
-    r.bills && r.bills.previous === null && "المقارنة",
-    r.payments === null && "التحصيل",
-    !r.items && "الأصناف",
-    r.profit === null && "الربح",
-    !r.debts && "الديون",
-    r.debts?.purchaseFailed && "بعض بيانات آخر شراء",
-    r.debts?.paymentFailed && "بعض بيانات آخر سند قبض",
-    !r.stock && "المخزون",
-  ].filter(Boolean);
+  const { sales, analysis } = missingSources(r);
+  const gaps = [...sales, ...analysis];
   return gaps.length ? "ينقصه " + gaps.join("، ") : "مكتمل";
 }
 
@@ -126,7 +194,8 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
   const [currency, select] = useState("");
   const [error, warn] = useState("");
   const [exporting, setExporting] = useState(false);
-  const { rows, busy, done, count } = useReports(branches, query);
+  const { rows, busy, done, count, pending, attempted, retry } = useReports(branches, query);
+  const incomplete = rows.filter((r) => r.configured && !pending.has(r.id) && status(r) !== "مكتمل");
   const ready = rows.filter((r) => r.report);
   const currencies = [...new Set(ready.map(keyOf))].sort();
   const active = currencies.includes(currency) ? currency : currencies.includes("LYD") ? "LYD" : currencies[0];
@@ -582,16 +651,44 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
         {!notes.length && <p>لا توجد تنبيهات إضافية من المصادر المتاحة.</p>}
       </article>
       <article id="sc-sources">
-        <h2>حالة الفروع ومصادر البيانات</h2>
-        {rows.map((r) => (
-          <div className="sc-source" key={r.id}>
-            <b>{r.name}</b>
-            <span>{busy && r.configured ? "قيد التحديث" : status(r)}</span>
-            <small>
-              {r.report?.currency} {r.report?.stock && "· مخزون " + r.report.stock.date}
-            </small>
-          </div>
-        ))}
+        <div className="sc-actions">
+          <h2>حالة الفروع ومصادر البيانات</h2>
+          {incomplete.length > 1 && (
+            <button className="sc-retry" disabled={changed} onClick={() => retry?.()}>
+              ↻ إعادة محاولة الفروع الناقصة ({incomplete.length})
+            </button>
+          )}
+        </div>
+        {changed && <p>طبّق تغييرات الفروع أو الفترة من أعلى الصفحة قبل إعادة المحاولة.</p>}
+        {rows.map((r) => {
+          const loading = pending.has(r.id);
+          const tried = attempted?.has(r.id);
+          const needsRetry = incomplete.includes(r);
+          return (
+            <div className="sc-source" key={r.id}>
+              <b>{r.name}</b>
+              <span aria-live="polite">
+                {loading ? (tried ? "جارٍ استكمال البيانات…" : "قيد التحديث") : status(r)}
+              </span>
+              <small>
+                {r.report?.currency} {r.report?.stock && "· مخزون " + r.report.stock.date}
+              </small>
+              {(needsRetry || (loading && tried)) && (
+                <button
+                  className="sc-retry"
+                  disabled={changed || loading}
+                  aria-label={"إعادة المحاولة لفرع " + r.name}
+                  onClick={() => retry?.(r.id)}
+                >
+                  {loading ? "جارٍ المحاولة…" : "↻ إعادة المحاولة"}
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {rows.some((r) => r.configured && attempted?.has(r.id) && !pending.has(r.id) && !r.report?.stock) && (
+          <p>إذا استمر نقص المخزون، تأكد من وجود تقرير مخزون معتمد ومكتمل للفرع حتى نهاية الفترة.</p>
+        )}
         <p>
           المبيعات من الفواتير المعتمدة بعد المرتجعات وقبل الضريبة. العدد والمتوسط يستبعدان إشعارات الإرجاع. يُحسب
           العميل مرة لكل فرع. التحصيل من سندات قبض العملاء بعملة الشركة. مديونية الزبائن وأعلى 10 عملاء يستبعدان

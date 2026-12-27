@@ -399,3 +399,24 @@
 .sc-detail-table td[dir] {
   white-space: nowrap;
 }
+.sc .sc-source {
+  grid-template-columns: 1fr 2fr 1fr minmax(125px,auto);
+}
+.sc .sc-retry {
+  background: #eaf7f4;
+  color: #00685d;
+  border-color: #b3dcd5;
+  min-height: 42px;
+}
+.sc .sc-retry:hover:not(:disabled) {
+  background: #007e72;
+  color: white;
+}
+@media (max-width: 760px) {
+  .sc .sc-source {
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 4px 10px;
+  }
+  .sc-source > span, .sc .sc-source small {grid-column: 1}
+  .sc-source .sc-retry {grid-column: 2;grid-row: 1/4}
+}
