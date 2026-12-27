@@ -2,6 +2,7 @@ import { qararahReportReader } from "@/lib/qararah-report-access";
 import { branchConnections, fetchBranchCompanyCurrency, validateSalesFilters } from "@/lib/erpnext-sales";
 import { commandSales, commandItems } from "@/lib/whatsapp-center-sales";
 import { financialReport } from "@/lib/erp-financial";
+import { splitDebts, specialGroups } from "@/lib/command-debt";
 import { fetchDebts } from "@/lib/erpnext-debts";
 import { tripoliDate } from "@/lib/qararah-exchange";
 import type { InventoryAnalysis } from "@/lib/inventory-analysis";
@@ -57,10 +58,12 @@ export async function GET(request: Request) {
     optional(async () => {
       if (!currency) return null;
       const date = tripoliDate();
-      const report = await fetchDebts(branch, date, { balancesOnly: true, skipAging: true });
-      const rows = report.rows.filter((r) => r.currency.toUpperCase() === currency);
-      const otherCurrencies = rows.length !== report.rows.length;
-      if (otherCurrencies && !rows.length) return null;
+      const report = await fetchDebts(branch, date, { balancesOnly: true, skipAging: true, classificationGroups: specialGroups });
+      const debits = report.rows.filter((r) => r.currency.toUpperCase() === currency);
+      const credits = report.customerCredits.filter((r) => r.currency.toUpperCase() === currency);
+      const otherCurrencies = debits.length !== report.rows.length || credits.length !== report.customerCredits.length;
+      const { customers: rows, breakdown } = splitDebts(branch, debits, credits);
+      if (otherCurrencies && !debits.length && !credits.length) return null;
       // The combined top ten can only contain customers from each branch's top ten.
       const leaders = rows.sort((a, b) => b.balance - a.balance).slice(0, 10);
       let purchaseFailed = false, paymentFailed = false;
@@ -122,7 +125,7 @@ export async function GET(request: Request) {
         }
       }
       await Promise.all([latest(), latest(), latest(), latest()]);
-      return { total: rows.reduce((n, r) => n + r.balance, 0), otherCurrencies, customers, date, purchaseFailed, paymentFailed };
+      return { breakdown, total: rows.reduce((n, r) => n + r.balance, 0), otherCurrencies, customers, date, purchaseFailed, paymentFailed };
     }),
     optional(async () => {
       const { data, error } = await access.supabase

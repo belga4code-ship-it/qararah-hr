@@ -107,6 +107,7 @@ export function latestReceipt(rows: unknown, currency: string, asOf: string) {
   return { lastPayment: date, lastAmount: value,
     daysSincePayment: Math.floor((Date.parse(asOf) - Date.parse(date)) / 86400000) };
 }
+export type DebtBreakdown = Record<"internal" | "advances" | "legacy", { name: string; debit: number; credit: number }[]>;
 export type Report = {
   currency: string | null;
   bills: ReturnType<typeof invoiceSummary> | null;
@@ -117,6 +118,7 @@ export type Report = {
     total: number;
     date: string;
     customers: Debtor[];
+    breakdown: DebtBreakdown;
     purchaseFailed: boolean;
     paymentFailed: boolean;
     otherCurrencies: boolean;

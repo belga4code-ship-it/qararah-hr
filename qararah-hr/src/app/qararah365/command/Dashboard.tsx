@@ -103,7 +103,15 @@ function status(row: Row) {
 
 type Props = { branches: Branch[]; today: string; userId: string };
 const debtTitle = "أعلى 10 عملاء مديونية";
-const debtLabel = "إجمالي المديونية الحالية";
+const debtLabel = "مديونية الزبائن الفعلية";
+const separate = [
+  { key: "internal", label: "التعاملات الداخلية بين الفروع" },
+  { key: "advances", label: "السلف الداخلية" },
+  { key: "legacy", label: "المديونيات القديمة" },
+] as const;
+type DebtKind = (typeof separate)[number]["key"];
+const debtMoney = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 3 });
+
 const storageKey = (userId: string) => "sales-command.branches." + userId;
 
 export default function Dashboard(props: Props) {
@@ -158,7 +166,23 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
     { title: "أعلى الأصناف مبيعًا", rows: features(scope, "items"), available: reports.some((r) => r.items) },
     { title: "عملاء لم يكرروا الشراء", rows: features(scope, "lost"), available: !!paired.length },
   ];
-  const metrics: { label: string; count: number; value: number | null; suffix?: string }[] = [
+  const [opened, openDebt] = useState<DebtKind>();
+  const groups = separate.map(({ key, label }) => {
+    const entries = scope
+      .flatMap((b) => (b.report?.debts?.breakdown[key] ?? []).map((r) => ({ ...r, branch: b.name })))
+      .sort((a, b) => b.debit - a.debit || b.credit - a.credit);
+    const count = reports.filter((r) => r.debts?.breakdown).length;
+    return {
+      key,
+      label,
+      entries,
+      count,
+      value: count ? entries.reduce((sum, r) => sum + r.debit, 0) : null,
+      credit: count ? entries.reduce((sum, r) => sum + r.credit, 0) : null,
+    };
+  });
+  const currentDebt = groups.find((g) => g.key === opened);
+  const metrics: { key?: DebtKind; label: string; count: number; value: number | null; suffix?: string }[] = [
     { label: "صافي المبيعات", ...t.sales },
     { label: "صافي الربح", ...t.profit },
     { label: "هامش الربح", ...t.margin, suffix: "%" },
@@ -168,6 +192,7 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
     { label: "الفواتير", ...t.invoices, suffix: "" },
     { label: "العملاء حسب الفرع", ...t.customers, suffix: "" },
     { label: "المخزون الراكد", ...t.stagnant },
+    ...groups,
   ];
   const title =
     (query.ids.length === branches.length ? "جميع الفروع" : rows.map((r) => r.name).join("، ")) + " · " + unit;
@@ -183,10 +208,41 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
     draft.to <= today &&
     draft.from >= "1900-01-01" &&
     Date.parse(draft.to) - Date.parse(draft.from) <= 365 * 86400000;
-  async function save(kind: "pdf" | "xlsx") {
+  async function save(kind: "pdf" | "xlsx", detail?: typeof currentDebt) {
     warn("");
     setExporting(true);
     try {
+      if (detail) {
+        const sheets: Sheet[] = [
+          {
+            name: "ملخص الفروع",
+            headers: ["الفرع", "المدين", "الدائن"],
+            rows: scope
+              .map((b) => {
+                const list = b.report?.debts?.breakdown[detail.key];
+                return [
+                  b.name,
+                  list?.reduce((n, r) => n + r.debit, 0) ?? null,
+                  list?.reduce((n, r) => n + r.credit, 0) ?? null,
+                ];
+              })
+              .concat([["الإجمالي المتاح", detail.value, detail.credit]]),
+          },
+          {
+            name: "الأرصدة",
+            headers: ["الحساب", "الفرع", "مدين", "دائن"],
+            rows: detail.entries.map((r) => [r.name, r.branch, r.debit, r.credit]),
+          },
+        ];
+        await download(
+          kind,
+          sheets,
+          { from: debtDate, to: debtDate },
+          title + " · " + detail.count + " من " + rows.length,
+          detail.label,
+        );
+        return;
+      }
       const sheets: Sheet[] = [
         {
           name: "المؤشرات",
@@ -276,6 +332,7 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
           e.preventDefault();
           if (valid && hasSelection) {
             saveBranches(storageKey(userId), branches, draft.ids);
+            openDebt(undefined);
             run({ ...draft });
             select("");
             warn("");
@@ -364,8 +421,24 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
                 </bdi>
               </small>
             </div>
-            <strong dir="ltr">{m.value === null ? "—" : number(m.value) + (m.suffix || "")}</strong>
-            {m.label === debtLabel && <small>حتى {debtDate} · كل الفترات</small>}
+            <strong dir="ltr">
+              {m.value === null
+                ? "—"
+                : (m.key || m.label === debtLabel ? debtMoney(m.value) : number(m.value)) + (m.suffix || "")}
+            </strong>
+            {m.label === debtLabel && <small>حتى {debtDate} · بعد الاستبعادات</small>}
+            {m.key && (
+              <div className="sc-detail-action">
+                <small>مدين حتى {debtDate}</small>
+                <button
+                  aria-expanded={opened === m.key}
+                  disabled={!m.count}
+                  onClick={() => openDebt(opened === m.key ? undefined : m.key)}
+                >
+                  {opened === m.key ? "إغلاق" : "عرض التقرير"}
+                </button>
+              </div>
+            )}
             {i === 0 && t.growth !== null && (
               <small>
                 <bdi dir="ltr">{percent(t.growth)}</bdi> مقارنة بالفترة السابقة · {t.pairs} فروع
@@ -374,6 +447,64 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
           </article>
         ))}
       </section>
+      {currentDebt && (
+        <article className="sc-detail">
+          <div className="sc-actions">
+            <h2>{currentDebt.label}</h2>
+            <div className="sc-actions">
+              {(["xlsx", "pdf"] as const).map((k) => (
+                <button
+                  key={k}
+                  disabled={busy || changed || exporting || !currentDebt.count}
+                  onClick={() => save(k, currentDebt)}
+                >
+                  ↓ {k === "pdf" ? "PDF" : "Excel"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p>
+            {title} · حتى {debtDate} · تغطية {currentDebt.count} من {rows.length}
+          </p>
+          <b>
+            مدين　{currentDebt.value === null ? "—" : debtMoney(currentDebt.value)}　·　دائن　
+            {currentDebt.credit === null ? "—" : debtMoney(currentDebt.credit)}
+          </b>
+          <p>الأرصدة غير الصفرية فقط. يُعرض الدائن منفصلًا عن المديونية.</p>
+          {currentDebt.entries.length ? (
+            <div className="sc-detail-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>الحساب</th>
+                    <th>الفرع</th>
+                    <th>مدين</th>
+                    <th>دائن</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {currentDebt.entries.map((r, i) => (
+                    <tr key={i}>
+                      <td>{r.name}</td>
+                      <td>{r.branch}</td>
+                      <td dir="ltr">{debtMoney(r.debit)}</td>
+                      <td dir="ltr">{debtMoney(r.credit)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p>
+              {busy
+                ? "جارٍ التحميل…"
+                : currentDebt.count
+                  ? "لا توجد أرصدة في الفروع المتاحة"
+                  : "البيانات غير متاحة"}
+            </p>
+          )}
+        </article>
+      )}
       <div className="sc-grid">
         <article>
           <h2>حركة المبيعات اليومية</h2>
@@ -432,7 +563,8 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
                 <strong dir="ltr">{number(r.balance)}</strong>
               </div>
               <small>
-                آخر سند قبض　<bdi>{r.lastPayment || "—"}</bdi>　·　{r.lastAmount == null ? "—" : number(r.lastAmount)}
+                آخر سند قبض　<bdi>{r.lastPayment || "—"}</bdi>　·　
+                {r.lastAmount == null ? "—" : number(r.lastAmount)}
                 {r.daysSincePayment != null && <>　·　منذ {r.daysSincePayment} يوم</>}
               </small>
               <small>
@@ -462,9 +594,10 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
         ))}
         <p>
           المبيعات من الفواتير المعتمدة بعد المرتجعات وقبل الضريبة. العدد والمتوسط يستبعدان إشعارات الإرجاع. يُحسب
-          العميل مرة لكل فرع. التحصيل من سندات قبض العملاء بعملة الشركة. المديونية من أرصدة العملاء المدينة الحالية
-          بعملة الشركة، مستقلة عن فترة المبيعات. آخر سند قبض هو آخر Payment Entry معتمد للعميل بعملة حسابه، ولا يشمل قيود اليومية أو قبض POS دون سند. آخر شراء هو إجمالي آخر فاتورة بيع معتمدة باستثناء المرتجعات.
-          الشرطة تعني غياب البيانات.
+          العميل مرة لكل فرع. التحصيل من سندات قبض العملاء بعملة الشركة. مديونية الزبائن وأعلى 10 عملاء يستبعدان
+          الحسابات الداخلية المعتمدة والسلف والمديونيات القديمة. الأرصدة المدينة الحالية بعملة الشركة، مستقلة عن
+          فترة المبيعات. آخر سند قبض هو آخر Payment Entry معتمد للعميل بعملة حسابه، ولا يشمل قيود اليومية أو قبض
+          POS دون سند. آخر شراء هو إجمالي آخر فاتورة بيع معتمدة باستثناء المرتجعات. الشرطة تعني غياب البيانات.
         </p>
         <p>
           صافي الربح من قائمة الأرباح والخسائر. الهامش والمقارنة يشملان الفروع ذات البيانات المتطابقة فقط. الراكد

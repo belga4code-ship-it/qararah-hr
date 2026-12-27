@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import * as debt from "../src/lib/command-debt.ts";
 import * as sales from "../src/lib/sales-command.ts";
 
 const code = ts.transpileModule(readFileSync("src/app/api/qararah365/command/route.ts", "utf8"),
@@ -17,8 +18,10 @@ function setup({ failReceipt = false } = {}) {
       fetchBranchCompanyCurrency: async () => "LYD", validateSalesFilters() {} },
     "@/lib/whatsapp-center-sales": { commandItems: async () => [], commandSales: async () => ({ bills: null, payments: null }) },
     "@/lib/erp-financial": { financialReport: async () => ({ summary: [] }) },
-    "@/lib/erpnext-debts": { fetchDebts: async (...args) => { calls.push({ source: "debts", args }); return { rows: [
-      { customerCode: "A", name: "A", currency: "LYD", balance: 100, lastPayment: null, lastAmount: 0 },
+    "@/lib/command-debt": debt,
+    "@/lib/erpnext-debts": { fetchDebts: async (...args) => { calls.push({ source: "debts", args }); return { customerCredits: [], rows: [
+      { customerCode: "A", group: "عادية", name: "A", currency: "LYD", balance: 100, lastPayment: null, lastAmount: 0 },
+      ...Array.from({length:11}, (_,i)=>({customerCode:String(i),name:"سلفة",balance:500,currency:"LYD",group:debt.specialGroups[0]})),
       { customerCode: "B", name: "B", currency: "USD", balance: 50 },
     ] }; } },
     "@/lib/qararah-exchange": { tripoliDate: () => "2026-12-26" },
@@ -46,13 +49,15 @@ test("current debt and receipt ignore selected sales period and customer group",
   const b = await run.get("2026-12-01", "2026-12-26");
   assert.deepEqual(a.debts, b.debts);
   assert.equal(a.debts.total, 100);
+  assert.equal(a.debts.breakdown.advances.length,11);
+  assert.equal(a.debts.customers.length,1);
   assert.equal(a.debts.otherCurrencies, true);
   assert.equal(a.debts.customers[0].lastPayment, "2023-07-13");
   assert.equal(a.debts.customers[0].lastAmount, 39000);
   assert.equal(a.debts.customers[0].daysSincePayment, 1262);
   assert.deepEqual(a.debts.customers[0].purchase, { date: "2026-12-01", amount: 125 });
   for (const call of run.calls.filter(call => call.source === "debts"))
-    assert.deepEqual(call.args, ["sabaa", "2026-12-26", { balancesOnly: true, skipAging: true }]);
+    assert.deepEqual(call.args, ["sabaa", "2026-12-26", { balancesOnly: true, skipAging: true, classificationGroups: debt.specialGroups }]);
   for (const call of run.calls.filter(call => Array.isArray(call.filters))) {
     assert.equal(call.filters.some(filter => ["customer_group", "due_date"].includes(filter[0])), false);
     assert.equal(call.filters.some(filter => filter[0] === "posting_date" && filter[2] === "2026-12-26"), true);
@@ -65,4 +70,20 @@ test("receipt read failures remain unavailable and are flagged", async () => {
   assert.equal(result.debts.customers[0].lastPayment, null);
   assert.equal(result.debts.customers[0].lastAmount, null);
   assert.deepEqual(result.debts.customers[0].purchase, { date: "2026-12-01", amount: 125 });
+});
+
+test("Branch-specific exclusions keep shared holding accounts and pending customers in customer debt", () => {
+  assert.equal(debt.category("gr", "زبون", "مديونية مصانع الشركة"), "internal");
+  assert.equal(debt.category("holding", "زبون", "مديونية مصانع الشركة"), "customers");
+  assert.equal(debt.category("sabaa", "قرارة السبعهSK", "رمزي الغزال"), "customers");
+  assert.equal(debt.category("ain_zara", "فاتورة مبدئية", "مديونية فروع شركة قرارة"), "customers");
+  assert.equal(debt.category("gr", "B", "مصانع الشركة G . R"), "customers");
+  assert.equal(debt.category("holding", "new", "مديونية شركة قرارة القديمة"), "legacy");
+  const { breakdown, customers } = debt.splitDebts("gr", [
+    {customerCode:"C",name:"C",balance:10,group:"مديونية مصانع الشركة"},
+    {customerCode:"D",name:"D",balance:20,group:"مجموعة سلف الشركات الفرعية"},
+  ], [{id:"زبون|LYD",name:"A",balance:5,currency:"LYD",group:"مديونية مصانع الشركة"}]);
+  assert.deepEqual(customers.map(r=>r.balance),[10]);
+  assert.deepEqual(breakdown.internal,[{name:"A",debit:0,credit:5}]);
+  assert.equal(breakdown.advances[0].debit,20);
 });

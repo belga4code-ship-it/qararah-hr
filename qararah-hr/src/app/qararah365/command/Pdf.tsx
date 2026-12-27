@@ -42,7 +42,7 @@ export async function makePdf(title: string, dates: string, sheets: Sheet[]) {
                     {v === null
                       ? "—"
                       : typeof v === "number"
-                        ? v.toLocaleString("en-US", { maximumFractionDigits: 2 })
+                        ? v.toLocaleString("en-US", { maximumFractionDigits: 3 })
                         : v}
                   </Text>
                 ))}

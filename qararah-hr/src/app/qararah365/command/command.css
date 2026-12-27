@@ -362,3 +362,40 @@
   display: block;
   margin-top: 3px;
 }
+.sc .sc-detail-action {
+  margin-top: 6px;
+}
+.sc .sc-detail-action button {
+  color: var(--teal);
+  background: #edf8f6;
+  border: 0;
+  padding: 5px 10px;
+  min-height: 34px;
+}
+.sc .sc-detail-action button[aria-expanded="true"] {
+  color: white;
+  background: var(--teal);
+}
+.sc-detail-table {
+  overflow: auto;
+  max-height: 430px;
+}
+.sc-detail-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sc-detail-table th,
+.sc-detail-table td {
+  padding: 9px;
+  border-bottom: 1px solid var(--edge);
+}
+.sc-detail-table th {
+  position: sticky;
+  top: 0;
+  background: #edf8f6;
+}
+.sc-detail-table td[dir] {
+  white-space: nowrap;
+}

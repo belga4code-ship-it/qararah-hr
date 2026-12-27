@@ -16,7 +16,7 @@ export async function download(kind: "pdf" | "xlsx", sheets: Sheet[], range: Ran
       sheet.columns.forEach((col, i) => {
         col.width = table.headers.length === 1 ? 95 : i === 0 ? 36 : 24;
         col.alignment = { wrapText: true, vertical: "middle" };
-        col.numFmt = "#,##0.00";
+        col.numFmt = "#,##0.00#";
       });
       for (const n of [1, 2]) if (table.headers.length > 1) sheet.mergeCells(n, 1, n, table.headers.length);
       sheet.getRow(3).eachCell((cell) => {
@@ -38,7 +38,7 @@ export async function download(kind: "pdf" | "xlsx", sheets: Sheet[], range: Ran
   }
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = "Qararah-365-" + range.from + "-" + range.to + "." + kind;
+  link.download = "Qararah-365-" + report + "-" + range.from + "-" + range.to + "." + kind;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }

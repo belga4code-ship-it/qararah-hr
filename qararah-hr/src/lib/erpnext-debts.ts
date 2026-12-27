@@ -12,7 +12,7 @@ export type DirectoryCustomer = { code: string; name: string; group: string; pho
 export type CustomerCredit = { id: string; name: string; group: string; currency: string; balance: number };
 export type DebtReport = { rows: DebtRow[]; customerCredits: CustomerCredit[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean; directoryAvailable?: boolean };
 
-export async function fetchDebts(branch: string, date: string, options: { balancesOnly?: boolean; skipAging?: boolean } = {}): Promise<DebtReport> {
+export async function fetchDebts(branch: string, date: string, options: { balancesOnly?: boolean; skipAging?: boolean; classificationGroups?: string[] } = {}): Promise<DebtReport> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0, 10) !== date) throw new Error("تاريخ التقرير غير صحيح.");
   const config = (await branchConnections()).find(item => item.id === branch);
@@ -88,9 +88,14 @@ export async function fetchDebts(branch: string, date: string, options: { balanc
   const customers: DirectoryCustomer[] = [];
   const customerGroups = new Map<string, string>();
   let phoneOffset = 0;
-  while (!options.balancesOnly) {
+  const groups = options.classificationGroups;
+  while (!options.balancesOnly || groups?.length) {
     const url = new URL("/api/resource/Customer", base);
-    url.searchParams.set("fields", JSON.stringify(["name", "customer_name", "customer_group", "disabled", "mobile_no"]));
+    url.searchParams.set("fields", JSON.stringify(groups ? ["name", "customer_group"] : ["name", "customer_name", "customer_group", "disabled", "mobile_no"]));
+    if (groups) {
+      url.searchParams.set("filters", JSON.stringify([["customer_group", "in", groups]]));
+      url.searchParams.set("order_by", "name asc");
+    }
     url.searchParams.set("limit_page_length", "500");
     url.searchParams.set("limit_start", String(phoneOffset));
     const response = await fetch(url, {
@@ -104,13 +109,15 @@ export async function fetchDebts(branch: string, date: string, options: { balanc
       const code = String(customer.name);
       const debt = ledgerByCustomer.get(code);
       const customerGroup = String(customer.customer_group || "").trim();
+      if (groups && (!customer.name || !groups.includes(customerGroup) || customerGroups.has(code))) throw Error("تعذر التحقق من مجموعات المديونية.");
       if (customerGroup) customerGroups.set(code, customerGroup);
+      if (groups) continue;
       customers.push({ code, name: String(customer.customer_name || code), group: customerGroup || "غير محدد",
         phone: customer.mobile_no ? String(customer.mobile_no) : null, enabled: !Number(customer.disabled),
         active: activeCodes.has(code), sales: debt?.sales ?? 0, balance: debt?.balance ?? 0, currency: debt?.currency ?? "" });
     }
-    if (body.data.length < 500) break;
-    phoneOffset += 500;
+    if (!body.data.length || (!groups && body.data.length < 500)) break;
+    phoneOffset += body.data.length;
   }
   const phones = new Map(customers.map(customer => [customer.code, customer.phone]));
   for (const row of rows.values()) {
