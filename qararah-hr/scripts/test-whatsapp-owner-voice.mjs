@@ -154,6 +154,7 @@ async function simulate(provider, { button, user = {}, env = enabled, transcript
       sendWhatsAppReport: async (_, body) => events.push(body),
       evaluateReportRequest: async (_, command) => {
         commands.push(command);
+        if(controls.isHealthButton(command))return {status:"success",text:"health",reportKey:"branch_health",quickMenu:controls.healthButtons(true,false)};
         if (revoke === "report") owner.owner_mode = false;
         return { status: "success", text: "summary", imageReport: {}, ...(button?{quickMenu:controls.ownerButtons(new Set(["sales_center"]),"menu")}:{}) };
       },
@@ -258,3 +259,14 @@ test("Baileys supports the quick reply payload and native response IDs",()=>{
   const response=getInteractiveResponse({interactiveResponseMessage:{nativeFlowResponseMessage:{name:"quick_reply",paramsJson:JSON.stringify({id:menu.buttons[0].id})}}});
   assert.equal(controls.ownerButtonCommand(response.id),"المبيعات");
 });
+
+for (const provider of ["qr","cloud"]) {
+  test(provider+" health buttons work independently of owner mode, disabled numbers are rejected",async()=>{
+    const user={branch_id:"gr",owner_mode:false};
+    const button="qararah.health.quick";
+    const reply=await simulate(provider,{user,button});
+    assert.deepEqual(reply.commands,["فحص الفروع"]);
+    assert.deepEqual(reply.events,["health",["qararah.health.quick","qararah.health.full","qararah.health.details"]]);
+    assert.deepEqual((await simulate(provider,{user:{...user,enabled:false},button})).commands,[]);
+  });
+}

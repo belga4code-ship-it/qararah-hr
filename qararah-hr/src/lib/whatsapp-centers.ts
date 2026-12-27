@@ -1,3 +1,4 @@
+import { checkBranches, mayCheck, healthAdmin, healthScope, healthText } from "@/lib/whatsapp-branch-health";
 import { ownerFinance } from "@/lib/whatsapp-owner-finance";
 import { periodReport } from "@/lib/whatsapp-period-report";
 import { branchBars, salesView } from "@/lib/whatsapp-sales-view";
@@ -6,8 +7,21 @@ import { executive } from "@/lib/whatsapp-executive";
 import { readFavorites, removeFavorite, saveFavorite } from "@/lib/whatsapp-favorites";
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { ownerMenu, ownerSummary, ownerButtons, managementButtons } from "@/lib/whatsapp-owner";
-import { centerInput, shortcuts, starts, isCenterInput, ownerWords } from "@/lib/whatsapp-center-input";
+import {
+  healthButtons,
+  ownerMenu,
+  ownerSummary,
+  ownerButtons,
+  managementButtons,
+} from "@/lib/whatsapp-owner";
+import {
+  healthWords,
+  centerInput,
+  shortcuts,
+  starts,
+  isCenterInput,
+  ownerWords,
+} from "@/lib/whatsapp-center-input";
 import { canRunCommand, helpMenu, isHelpCommand, usesSimplifiedReports } from "@/lib/whatsapp-report-policy";
 import { branchOptions, regionOptions } from "@/lib/whatsapp-branch-dialogue-policy";
 import { cancelBranchDialogue } from "@/lib/whatsapp-branch-dialogue-store";
@@ -74,6 +88,51 @@ export async function handleCenter(
     source: null,
     text,
   });
+  const mode = healthWords.get(input);
+  if (mode) {
+    const scope = healthScope(user, commands);
+    const admin = healthAdmin(user, phone);
+    if (!mayCheck(user, phone, scope, mode)) return reply(unavailable);
+    try {
+      assertAccess();
+      const rows = await checkBranches(scope, mode, tripoliDate());
+      // A slow ERP report can outlive a role or branch grant.
+      if (save) {
+        const db = createAdminClient();
+        const [current, grants] = await Promise.all([
+          db
+            .from("whatsapp_report_users")
+            .select("enabled,branch_id,allowed_commands,owner_mode")
+            .eq("phone", phone)
+            .maybeSingle(),
+          db
+            .from("whatsapp_report_commands")
+            .select("phrase,branch_id,report_key,enabled")
+            .eq("enabled", true),
+        ]);
+        if (
+          current.error ||
+          grants.error ||
+          !current.data ||
+          !grants.data ||
+          (admin && !healthAdmin(current.data, phone))
+        )
+          return reply(unavailable);
+        const fresh = healthScope(current.data, grants.data);
+        if (!mayCheck(current.data, phone, fresh, mode)) return reply(unavailable);
+        for (const [id, keys] of scope)
+          for (const key of keys) if (!fresh.get(id)?.has(key)) return reply(unavailable);
+      }
+      return {
+        ...reply(healthText(rows, mode, admin) + "\n\nفحص الفروع · فحص شامل · آخر حركة · 00"),
+        reportKey: "branch_health",
+        source: "ERPNext",
+        ...(save ? { quickMenu: healthButtons(admin, mode === "details") } : {}),
+      };
+    } catch {
+      return reply("تعذر فحص الاتصال حالياً. جرّب بعد شوية.");
+    }
+  }
   const db = createAdminClient();
   if (
     !shortcut &&
@@ -175,7 +234,8 @@ export async function handleCenter(
       state = { step: "home", key: "reps_center", ids: allowed("reps_center").map((c) => c.branch_id) };
     } else if (action) {
       const header = greeting ? "وعليكم السلام يا " + user.name : "مرحبتين يا " + user.name;
-      const bottom = "اضغط على الزر أو اكتب رقم التقرير";
+      const bottom =
+        "اضغط على الزر أو اكتب رقم التقرير" + (healthAdmin(user, phone) ? "\n📡 اكتب فحص الفروع" : "");
       const ownerState: State = { step: "home", ownerPage: true, ownerPeriod: state.ownerPeriod };
       const controls = save
         ? {
@@ -186,7 +246,7 @@ export async function handleCenter(
         : {};
       if (owner) {
         const prompts: Record<string, string> = {
-          manage: "شن يحتاج متابعة · المندوبين",
+          manage: "شن يحتاج متابعة · المندوبين · فحص الفروع",
           periods: "آخر 6 شهور · من أول السنة · فترات سابقة",
           previous: "الأسبوع اللي فات · الشهر اللي فات · مبيعات اليوم",
         };
@@ -262,6 +322,7 @@ export async function handleCenter(
         const text = [
           greeting ? header : "",
           "*" + title + "*  ·  " + range.to,
+          ...report.summary.filter((line) => line.startsWith("بيانات جزئية")),
           ownerSummary(report, when),
           saved ? menu.text : "تعذر حفظ القائمة. اكتب اسم التقرير.",
           saved ? bottom : "",
@@ -317,6 +378,7 @@ export async function handleCenter(
         "قرارة 365 | مرحبتين بيك يا " + user.name,
         intro,
         lines(items),
+        mayCheck(user, phone, healthScope(user, commands), "quick") ? "📡 فحص الفروع · آخر حركة" : "",
         "اختار رقم القسم خلال 15 دقيقة.",
         "00 الرئيسية · 99 رجوع · «مساعدة» للأوامر القديمة",
       ]

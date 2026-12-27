@@ -1,4 +1,4 @@
-import { ownerButtonCommand } from "@/lib/whatsapp-owner";
+import { isHealthButton, ownerButtonCommand } from "@/lib/whatsapp-owner";
 import { ownerImage } from "@/lib/whatsapp-owner-image";
 import { canUseSimplifiedChannel, readOwnerVoice, qrVoice } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
@@ -111,7 +111,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
   if (audio || button) {
-    if (!await canUseSimplifiedChannel(db, found.phone, audio ? "voice" : "visual")) return;
+    if (!await canUseSimplifiedChannel(db, found.phone, audio ? "voice" : button && isHealthButton(button) ? "health" : "visual")) return;
   } else {
     const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
     if (!isCatalogRequest(phrase) && !isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
@@ -171,7 +171,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
     }
     const result = await evaluateReportRequest(found.phone, phrase, { saveInteraction: true });
     if ((audio || button || "quickMenu" in result || "imageReport" in result) &&
-        !await canUseSimplifiedChannel(db, found.phone, audio ? "voice" : "visual")) {
+        !await canUseSimplifiedChannel(db, found.phone, audio ? "voice" : result.reportKey==="branch_health" ? "health" : "visual")) {
       await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
       return;
     }

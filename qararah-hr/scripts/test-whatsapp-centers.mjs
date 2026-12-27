@@ -37,6 +37,7 @@ function setup() {
   const favorites = [];
   const db = {
     from: (table) =>
+      table === "whatsapp_report_commands"?{select:()=>({eq:()=>({data:commands})})}:
       table === "whatsapp_favorites"
         ? {
             insert: async (row) => {
@@ -89,6 +90,10 @@ function setup() {
   };
   const api = compile("whatsapp-centers", {
     ...base,
+    "@/lib/whatsapp-branch-health": {
+      ...compile("whatsapp-branch-health",{"./whatsapp-report-policy":policy,"./whatsapp-branch-dialogue-policy":branches}),
+      checkBranches:async (scope,mode)=>{calls.push([Array.from(scope.keys()),mode]);return [];},
+    },
     "@/lib/whatsapp-owner": compile("whatsapp-owner", {}),
     "@/lib/whatsapp-sales-view": compile("whatsapp-sales-view", {}),
     "@/lib/whatsapp-menu": compile("whatsapp-menu", { "@/lib/whatsapp-report-policy": policy }),
@@ -367,4 +372,25 @@ test("owner quick replies paginate, omit revoked permissions and keep the number
   assert.ok((await send("المبيعات")).quickMenu);
   user.owner_mode=false;
   assert.equal((await send("00")).quickMenu,undefined);
+});
+
+test("health buttons check role and current branch every time",async()=>{
+  const {send,user,calls,commands}=setup();
+  assert.match((await send("فحص الفروع")).text,/صلاحية/);
+  user.owner_mode=true;
+  const controls=compile("whatsapp-owner",{});
+  const open=await send("المتابعة والإدارة");
+  const reply=await send(controls.ownerButtonCommand(open.quickMenu.buttons[2].id));
+  assert.equal(reply.reportKey,"branch_health");
+  assert.equal(calls[0][0].length,7);
+  assert.match((await send("تفاصيل الاتصال")).text,/صلاحية/);
+  user.owner_mode=false;
+  user.branch_id="gr";
+  commands.push({enabled:true,branch_id:"gr",phrase:"manager",report_key:"branch_manager"});
+  user.allowed_commands.push("manager");
+  await send("آخر حركة");
+  assert.deepEqual(calls.at(-1),[["gr"],"activity"]);
+  commands.at(-1).enabled=false;
+  assert.match((await send("فحص شامل")).text,/صلاحية/);
+  assert.equal(calls.length,2);
 });

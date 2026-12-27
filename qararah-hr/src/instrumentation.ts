@@ -1,6 +1,10 @@
 // Restore the QR socket when the persistent Node server restarts.
 export function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.WHATSAPP_QR_ALLOWED !== "true") return;
+  if (process.env.NEXT_PHASE !== "phase-production-build" && process.env.WHATSAPP_BRANCH_MONITOR === "true") {
+    void import("@/lib/whatsapp-branch-monitor").then(({ startBranchMonitor }) => startBranchMonitor())
+      .catch(() => console.error("Branch monitor could not start."));
+  }
   if (process.env.NEXT_PHASE !== "phase-production-build" && process.env.WHATSAPP_OWNER_SCHEDULE === "true") {
     void import("@/lib/whatsapp-owner-schedule").then(({ startOwnerSchedule }) => startOwnerSchedule())
       .catch(() => console.error("Owner schedule could not start."));

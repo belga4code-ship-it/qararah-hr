@@ -43,9 +43,20 @@ export const starts = new Map([
   ["من اقوى مندوب", "best"],
   ["شن بعنا الشهر اللي فات", "last"],
 ]);
+export const healthWords = new Map<string, "quick" | "full" | "activity" | "details">([
+  ["فحص الفروع", "quick"],
+  ["اتصال الفروع", "quick"],
+  ["حاله الفروع", "quick"],
+  ["اعاده الفحص", "quick"],
+  ["فحص شامل", "full"],
+  ["فحص شامل للفروع", "full"],
+  ["اخر حركه", "activity"],
+  ["تفاصيل الاتصال", "details"],
+] as const);
 export function isCenterInput(raw: string) {
   const s = centerInput(raw);
   return (
+    healthWords.has(s) ||
     starts.has(s) ||
     ownerWords.has(s) ||
     legacyRequests.has(s) ||

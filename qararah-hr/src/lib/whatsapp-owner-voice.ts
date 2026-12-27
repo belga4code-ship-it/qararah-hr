@@ -4,7 +4,7 @@ import { usesSimplifiedReports } from "@/lib/whatsapp-report-policy";
 
 const maxBytes = 1024 * 1024;
 const maxSeconds = 30;
-const commands = ["الأسبوع", "الوضع المالي", "مجمل الربح", "شن يحتاج متابعة", "من أول السنة", "آخر ستة شهور", "الشهر اللي فات", "الأسبوع اللي فات", "تحصيل اليوم", "اليوم", "أمس", "الشهر", "المبيعات", "التحصيل", "الديون", "الأرباح", "الفروع", "المندوبين", "صورة", "القائمة"] as const;
+const commands = ["فحص الفروع", "فحص شامل", "آخر حركة", "الأسبوع", "الوضع المالي", "مجمل الربح", "شن يحتاج متابعة", "من أول السنة", "آخر ستة شهور", "الشهر اللي فات", "الأسبوع اللي فات", "تحصيل اليوم", "اليوم", "أمس", "الشهر", "المبيعات", "التحصيل", "الديون", "الأرباح", "الفروع", "المندوبين", "صورة", "القائمة"] as const;
 const aliases = new Map<string, typeof commands[number]>([
   ["شن بعنا اليوم", "اليوم"],
   ["قداش بعنا اليوم", "اليوم"],
@@ -25,10 +25,11 @@ const unavailable = "الأوامر الصوتية غير مفعّلة حالي�
 const failed = "تعذر فهم التسجيل. أرسل ملاحظة صوتية قصيرة حتى ٣٠ ثانية أو اكتب «القائمة».";
 
 export async function canUseSimplifiedChannel(
-  db: ReturnType<typeof createAdminClient>, phone: string, channel: "voice" | "visual",
+  db: ReturnType<typeof createAdminClient>, phone: string, channel: "voice" | "visual" | "health",
 ) {
   const { data, error } = await db.from("whatsapp_report_users")
     .select("enabled,branch_id,owner_mode,simplified_reports").eq("phone", phone).maybeSingle();
+  if(channel==="health") return !error && data?.enabled===true;
   return !error && !!data && usesSimplifiedReports(data) && (channel === "visual" || data.owner_mode === true);
 }
 

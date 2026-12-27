@@ -109,8 +109,24 @@ const quickReplies = [
 ] as const;
 
 const buttonId = (key: string) => "qararah.owner.v1." + key;
+const healthReplies = [
+  ["quick", "🔄 إعادة الفحص", "فحص الفروع"],
+  ["full", "🔍 فحص شامل", "فحص شامل"],
+  ["activity", "📅 آخر حركة", "آخر حركة"],
+  ["details", "📋 التفاصيل", "تفاصيل الاتصال"],
+] as const;
+export function isHealthButton(command: string) {
+  return healthReplies.some((item) => item[2] === command);
+}
+export function healthButtons(admin: boolean, details: boolean) {
+  const buttons = healthReplies
+    .filter(([key]) => key !== (admin && !details ? "activity" : "details"))
+    .map(([key, text]) => ({ id: "qararah.health." + key, text }));
+  return { body: "اختار الفحص · 00 للرئيسية", buttons };
+}
 export function ownerButtonCommand(id: unknown) {
   return (
+    healthReplies.find(([key]) => "qararah.health." + key === id)?.[2] ??
     quickReplies.find(([key]) => buttonId(key) === id)?.[2] ??
     managementReplies.find(([key]) => "qararah.owner.v2." + key === id)?.[2]
   );
@@ -146,6 +162,7 @@ const managementReplies = [
   ["lastWeek", "الأسبوع اللي فات", "الأسبوع اللي فات", "sales_center"],
   ["lastMonth", "الشهر اللي فات", "الشهر اللي فات", "sales_center"],
   ["today", "تفاصيل اليوم", "مبيعات اليوم", "sales_center"],
+  ["health", "📡 اتصال الفروع", "فحص الفروع", ""],
   ["attention", "🔎 شن يحتاج متابعة", "شن يحتاج متابعة", ""],
   ["reps", "🏆 المندوبين", "المندوبين", "reps_center"],
   ["gross", "📈 مجمل الربح", "مجمل الربح", "customer_group_profit"],
@@ -157,7 +174,7 @@ const pages: Record<string, string[]> = {
   week: ["lastWeek", "month", "home"],
   periods: ["six", "year", "previous"],
   previous: ["lastWeek", "lastMonth", "today"],
-  manage: ["attention", "reps", "home"],
+  manage: ["attention", "reps", "health"],
   finance: ["gross", "debt", "home"],
 };
 export function managementButtons(keys: Set<string>, page: string) {

@@ -113,7 +113,7 @@ export async function periodReport(ids: string[], mode: Mode, today: string): Pr
     group.push(branch);
     groups.set(key, group);
   }
-  if (partial.length) summary.push("بيانات جزئية • " + partial.join("، ") + " • — تعني مش متاح");
+  if (partial.length) summary.unshift("بيانات جزئية ⚠️ التقرير غير مكتمل. فروع ببيانات كاملة "+(branches.length-partial.length)+" من "+branches.length+"\nالنقص في "+partial.join("، ")+" • — تعني مش متاح");
   if (groups.size > 1) summary.push("كل عملة بروحها، والفرع اللي بياناته ناقصة معروض وحده.");
 
   for (const [key, group] of groups) {

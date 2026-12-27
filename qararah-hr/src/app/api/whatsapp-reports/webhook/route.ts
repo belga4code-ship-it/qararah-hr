@@ -1,4 +1,4 @@
-import { ownerButtonCommand, cloudButtonPayload } from "@/lib/whatsapp-owner";
+import { isHealthButton, ownerButtonCommand, cloudButtonPayload } from "@/lib/whatsapp-owner";
 import { ownerImage } from "@/lib/whatsapp-owner-image";
 import { canUseSimplifiedChannel, readOwnerVoice, cloudVoice, type CloudAudio } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     if (!sender) return;
     let phrase = audio ? "[voice]" : button || normalizeCommand(message.text?.body || "");
     if (audio || button) {
-      if (!await canUseSimplifiedChannel(db, sender, audio ? "voice" : "visual")) return;
+      if (!await canUseSimplifiedChannel(db, sender, audio ? "voice" : button && isHealthButton(button) ? "health" : "visual")) return;
     } else {
       const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
       if (!isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
@@ -97,7 +97,7 @@ export async function POST(request: Request) {
       }
       const result = await evaluateReportRequest(sender, phrase, { saveInteraction: true });
       if ((audio || button || "quickMenu" in result || "imageReport" in result) &&
-          !await canUseSimplifiedChannel(db, sender, audio ? "voice" : "visual")) {
+          !await canUseSimplifiedChannel(db, sender, audio ? "voice" : result.reportKey==="branch_health" ? "health" : "visual")) {
         await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
         return;
       }
