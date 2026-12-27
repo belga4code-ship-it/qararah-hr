@@ -1,4 +1,4 @@
-import { pilotSenderId, pilotPhone, isHealthButton, ownerButtonCommand, cloudButtonPayload } from "@/lib/whatsapp-owner";
+import { pilotSenderId, pilotPhone, isHealthButton, ownerButtonCommand, cloudListPayload, cloudButtonPayload } from "@/lib/whatsapp-owner";
 import { ownerImage } from "@/lib/whatsapp-owner-image";
 import { canUseSimplifiedChannel, readOwnerVoice, cloudVoice, type CloudAudio } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   const body = await request.text();
   if (!validMetaSignature(body, request.headers.get("x-hub-signature-256")))
     return new Response("Forbidden", { status: 403 });
-  let payload: { entry?: { changes?: { value?: { messages?: { id?: string; from?: string; type?: string; audio?: CloudAudio; interactive?: { type?: string; button_reply?: { id?: string } }; text?: { body?: string } }[] } }[] }[] };
+  let payload: { entry?: { changes?: { value?: { messages?: { id?: string; from?: string; type?: string; audio?: CloudAudio; interactive?: { type?: string; button_reply?: { id?: string }; list_reply?: { id?: string } }; text?: { body?: string } }[] } }[] }[] };
   try { payload = JSON.parse(body); } catch { return new Response("Bad request", { status: 400 }); }
   const db = createAdminClient();
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).maybeSingle();
@@ -35,7 +35,9 @@ export async function POST(request: Request) {
   await Promise.all(messages.map(async message => {
     const audio = message.type === "audio" ? message.audio : undefined;
     const sender = normalizePhone(message.from || "");
-    const buttonId=message.type==="interactive" && message.interactive?.type==="button_reply" ? message.interactive.button_reply?.id : undefined;
+    const buttonId = message.type !== "interactive" ? undefined :
+      message.interactive?.type === "list_reply" ? message.interactive.list_reply?.id :
+      message.interactive?.type === "button_reply" ? message.interactive.button_reply?.id : undefined;
     const button=buttonId?ownerButtonCommand(buttonId,sender,typeof buttonId==="string"&&buttonId.startsWith("qararah.pilot.")?await pilotSenderId(db,sender):undefined):undefined;
     if (!message.id || !message.from || (!audio && !button && (message.type !== "text" || !message.text?.body))) return;
     if (!sender) return;
@@ -121,7 +123,10 @@ export async function POST(request: Request) {
             try { await sendCloudImage(sender, await ownerImage(result.imageReport)); }
             catch { /* The text report was delivered. */ }
           }
-          if ("quickMenu" in result && result.quickMenu) {
+          if ("listMenu" in result && result.listMenu) {
+            try { await sendCloudButtons(sender, cloudListPayload(result.listMenu)); }
+            catch { /* The numbered menu remains usable. */ }
+          } else if ("quickMenu" in result && result.quickMenu) {
             try { await sendCloudButtons(sender, cloudButtonPayload(result.quickMenu)); }
             catch { /* The text menu has already been delivered. */ }
           }
@@ -189,7 +194,7 @@ async function sendCloudImage(sender: string, png: Buffer) {
   });
 }
 
-async function sendCloudButtons(sender: string, interactive: ReturnType<typeof cloudButtonPayload>) {
+async function sendCloudButtons(sender: string, interactive: ReturnType<typeof cloudButtonPayload | typeof cloudListPayload>) {
   const token = process.env.WHATSAPP_CLOUD_TOKEN;
   const id = process.env.WHATSAPP_PHONE_NUMBER_ID;
   if (!token || !id) return;

@@ -128,6 +128,8 @@ export function healthButtons(admin: boolean, details: boolean) {
 }
 export function ownerButtonCommand(id: unknown, phone = "", accountId?: string) {
   if (pilotPhone(phone, accountId) && typeof id === "string") {
+    const row = /^qararah\.pilot\.row(10|[1-9])\.([a-f0-9]{32})$/.exec(id);
+    if (row) return "اختيار القائمة " + row[1] + " #" + row[2];
     const current =
       /^qararah\.pilot\.(pick[1-9]\d?|movement|warehouses|prices|balance|download|pdf|excel)\.([a-f0-9]{32})$/.exec(
         id,
@@ -254,5 +256,23 @@ export const pilotOptions = [
   ["more", "📋 المزيد", "كل التقارير", ""],
   ["health", "📡 فحص الفروع", "فحص الفروع", ""],
   ["balance", "📦 الرصيد", "رصيد الصنف", "stock"],
+  ["sixSales", "📊 مبيعات آخر 6 شهور", "مبيعات الصنف ستة شهور", "stock"],
+  ["lastSale", "🕐 آخر عملية بيع", "آخر بيع للصنف", "stock"],
+  ["results", "↩ نتائج البحث", "نتائج البحث", "stock"],
+  ["next", "التالي", "الصفحة التالية", "stock"],
+  ["prev", "السابق", "الصفحة السابقة", "stock"],
   ["overdue", "📒 المتأخرات", "ديون العملاء", "receivables"],
 ] as const;
+
+export type PilotList = {
+  body: string;
+  buttonText: string;
+  sections: { title: string; rows: { id: string; title: string; description?: string }[] }[];
+};
+export function cloudListPayload(menu: PilotList) {
+  return {
+    type: "list" as const,
+    body: { text: menu.body },
+    action: { button: menu.buttonText, sections: menu.sections },
+  };
+}

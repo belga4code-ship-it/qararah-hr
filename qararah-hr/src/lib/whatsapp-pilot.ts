@@ -11,7 +11,7 @@ import {
   isHelpCommand,
 } from "./whatsapp-report-policy";
 import { centerInput, isCenterInput, starts } from "./whatsapp-center-input";
-import { pilotOptions, pilotPhone } from "./whatsapp-owner";
+import { pilotOptions, pilotPhone, type PilotList } from "./whatsapp-owner";
 import { ownerFinance } from "./whatsapp-owner-finance";
 import { periodReport } from "./whatsapp-period-report";
 import { searchProducts, productReport, type Product } from "./whatsapp-pilot-stock";
@@ -28,7 +28,17 @@ type User = NonNullable<Parameters<typeof canRunCommand>[0]> & {
 type Command = NonNullable<Parameters<typeof canRunCommand>[1]>;
 type Action = (typeof pilotOptions)[number][0];
 type Period = "month" | "week" | "branches";
-type Trial = { token?: string; products?: Product[]; selected?: Product; period?: Period };
+type Entry = { label: string; command: string; detail?: string };
+type ListSpec = { title: string; entries: Entry[] };
+type Trial = {
+  choices?: string[];
+  page?: number;
+  warning?: string;
+  token?: string;
+  products?: Product[];
+  selected?: Product;
+  period?: Period;
+};
 type Payload = { imageReport?: ReportExport; document?: ReportExport; retryCommand?: string };
 const fmt = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 3 });
 const aliases = new Map<string, Action>([
@@ -125,6 +135,44 @@ export async function handlePilot(
   assertAccess: () => void,
 ) {
   if (!pilotPhone(phone, user.id) || !usesSimplifiedReports(user) || user.owner_mode !== false) return null;
+  const db = createAdminClient();
+  const table = "whatsapp_center_sessions";
+  const listReply = /^اختيار القائمة (10|[1-9]) #([a-f0-9]{32})$/.exec(phrase);
+  const digit = /^(10|[1-9])$/.exec(centerInput(phrase));
+  const invalid = {
+    status: "success" as const,
+    userName: user.name,
+    reportKey: "help",
+    branch: null,
+    source: null,
+    text: "القائمة مش متاحة أو الاختيار غلط. افتح 00 أو ابعث اسم الصنف من جديد.",
+  };
+  let loaded: Trial | undefined;
+  if (save && (listReply || digit)) {
+    const { data, error } = await db
+      .from(table)
+      .select("state")
+      .eq("phone", phone)
+      .gt("expires_at", new Date().toISOString())
+      .maybeSingle();
+    if (error) return invalid;
+    loaded = data?.state?.pilot;
+    if (listReply && listReply[2] !== loaded?.token) return invalid;
+    if (listReply || loaded?.choices?.length) {
+      const selected = loaded?.choices?.[Number((listReply || digit)![1]) - 1];
+      if (!selected) return invalid;
+      phrase = selected;
+      if (["المندوبين", "فحص الفروع", "كل التقارير"].includes(selected)) {
+        const cleared = await db
+          .from(table)
+          .delete()
+          .eq("phone", phone)
+          .eq("state->pilot->>token", loaded?.token);
+        if (cleared.error) return invalid;
+        return { forward: selected };
+      }
+    }
+  } else if (listReply) return invalid;
   const token = phrase.match(/ #([a-f0-9]{32})$/)?.[1];
   const raw = centerInput(token ? phrase.slice(0, -34) : phrase);
   const action = starts.get(raw) === "home" ? "home" : aliases.get(raw);
@@ -149,7 +197,6 @@ export async function handlePilot(
   if (!choice && explicit && (isReportAlias(phrase) || commands.some((c) => c.phrase === phrase)))
     return null;
 
-  const db = createAdminClient();
   const access = new Map<string, string[]>();
   for (const c of commands) {
     if (!c.report_key || !canRunCommand(user, c) || !branchOptions.some((b) => b.id === c.branch_id))
@@ -167,7 +214,6 @@ export async function handlePilot(
     if (key === "movement") return ids("stock").some((id) => ids("sales_center").includes(id));
     return !key || access.has(key);
   };
-  const table = "whatsapp_center_sessions";
   const reply = (text: string) => ({
     status: "success" as const,
     userName: user.name,
@@ -186,21 +232,45 @@ export async function handlePilot(
     trial: Trial = {},
     key = "help",
     payload: Payload = {},
+    spec?: ListSpec,
   ) {
     const nonce = crypto.randomUUID().replaceAll("-", "");
+    let listMenu: PilotList | undefined;
+    if (spec?.entries.length) {
+      const clip = (s: string, n: number) =>
+        s.length <= n ? s : s.slice(0, n - 1).replace(/[\ud800-\udbff]$/, "") + "…";
+      const rows = spec.entries.map(({ label, detail }, i) => ({
+        id: "qararah.pilot.row" + (i + 1) + "." + nonce,
+        title: clip(i + 1 + ". " + label, 24),
+        ...(detail ? { description: clip(detail, 72) } : {}),
+      }));
+      listMenu = {
+        body: "اضغط باش تختار، أو ابعث رقم الخيار",
+        buttonText: spec.title,
+        sections: [{ title: spec.title, rows }],
+      };
+      text +=
+        "\n\n" +
+        spec.entries
+          .map(({ label, detail }, i) => "*" + (i + 1) + "*  " + label + (detail ? " · " + detail : ""))
+          .join("\n");
+    }
     const options: { id: string; text: string }[] = buttons.flatMap((name) => {
       const item = pilotOptions.find(([id]) => id === name);
       return item && allowed(item[3]) && (name !== "movement" || allowed("movement"))
         ? [{ id: "qararah.pilot." + name, text: item[1] }]
         : [];
     });
-    if (trial.products) {
+    if (trial.products && !trial.selected) {
       options.splice(
         0,
         options.length,
         ...trial.products
-          .slice(0, 3)
-          .map((_, i) => ({ id: "qararah.pilot.pick" + (i + 1) + "." + nonce, text: "صنف " + (i + 1) })),
+          .slice(trial.page ?? 0, (trial.page ?? 0) + 3)
+          .map((_, i) => ({
+            id: "qararah.pilot.pick" + ((trial.page ?? 0) + i + 1) + "." + nonce,
+            text: "صنف " + (i + 1),
+          })),
       );
     } else if (trial.selected || trial.period) {
       for (const item of options)
@@ -244,7 +314,10 @@ export async function handlePilot(
       await cancelBranchDialogue(phone);
       const { error } = await db.from(table).upsert({
         phone,
-        state: { step: "home", pilot: { ...trial, token: nonce } },
+        state: {
+          step: "home",
+          pilot: { ...trial, choices: spec?.entries.map((e) => e.command), token: nonce },
+        },
         expires_at: new Date(Date.now() + 900000).toISOString(),
       });
       if (error) return reply("تعذر حفظ الجلسة. جرب توا مرة ثانية.");
@@ -254,13 +327,67 @@ export async function handlePilot(
       reportKey: key,
       branch: "holding",
       source: key === "help" ? null : "ERPNext",
-      ...(save ? { quickMenu: { body: "اختار شن تبي", buttons: options }, ...payload } : {}),
+      ...(save ? { listMenu, quickMenu: { body: "اختار شن تبي", buttons: options }, ...payload } : {}),
     };
+  }
+  function choices(names: Action[]): Entry[] {
+    return names.flatMap((key) => {
+      const option = pilotOptions.find((item) => item[0] === key);
+      if (!option || !allowed(option[3])) return [];
+      if (["movement", "sixSales", "lastSale"].includes(key) && !allowed("movement")) return [];
+      return [{ label: key === "movement" ? "📈 مبيعات الشهر" : option[1], command: option[2] }];
+    });
+  }
+  function results(products: Product[], page = 0, warning = "") {
+    if (!products.length || page < 0 || page >= products.length) return expired();
+    if (!products.every((p) => p.ids.every((id) => ids("stock").includes(id)))) return denied();
+    const room = page ? 9 : 10;
+    const more = products.length - page > room;
+    const chunk = products.slice(page, page + room - Number(more));
+    const entries: Entry[] = chunk.map((item, i) => ({
+      label: item.name,
+      detail: item.code + " · " + item.unit,
+      command: "صنف " + (page + i + 1),
+    }));
+    if (more) entries.push({ label: "⬅ عرض باقي الأصناف", command: "الصفحة التالية" });
+    if (page) entries.push({ label: "➡ الصفحة السابقة", command: "الصفحة السابقة" });
+    return send(
+      [
+        warning,
+        "📦 *نتائج البحث* · " + (page + 1) + "–" + (page + chunk.length) + " من " + products.length,
+        "اختار الصنف من القائمة أو ابعث رقمه.",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      ["home"],
+      { products, page, warning },
+      "stock",
+      {},
+      { title: "عرض الأصناف", entries },
+    );
   }
   if (action === "home")
     return send(
-      "مرحبتين بيك يا صاحب المشروع 👋\nالمبيعات · المالية · المخزون\nأو ابعث اسم الصنف مباشرة.",
+      "مرحبتين بيك يا صاحب المشروع 👋\nاختار من قائمة قرارة أو ابعث اسم الصنف.",
       root,
+      {},
+      "help",
+      {},
+      {
+        title: "قائمة قرارة",
+        entries: choices([
+          "month",
+          "week",
+          "receipts",
+          "debts",
+          "profit",
+          "stock",
+          "branches",
+          "reps",
+          "health",
+          "more",
+        ]),
+      },
     );
   if (action === "sales")
     return send("📊 مبيعات الشهر · مبيعات الأسبوع · مقارنة الفروع", ["month", "week", "branches"]);
@@ -271,21 +398,49 @@ export async function handlePilot(
   if (action === "more")
     return send("تقدر تفتح التقارير القديمة أو تفحص الفروع. اكتب «كل التقارير» للقائمة الكاملة.", back);
   try {
-    let trial: Trial = {};
+    let trial: Trial = loaded ?? {};
     if (
       choice ||
-      (action && ["movement", "prices", "balance", "warehouses", "download", "pdf", "excel"].includes(action))
+      (action &&
+        [
+          "results",
+          "next",
+          "prev",
+          "sixSales",
+          "lastSale",
+          "movement",
+          "prices",
+          "balance",
+          "warehouses",
+          "download",
+          "pdf",
+          "excel",
+        ].includes(action))
     ) {
       if (!save) return expired();
-      const { data, error } = await db
-        .from(table)
-        .select("state")
-        .eq("phone", phone)
-        .gt("expires_at", new Date().toISOString())
-        .maybeSingle();
-      if (error || !data?.state?.pilot) return expired();
-      trial = data.state.pilot;
+      if (!loaded) {
+        const { data, error } = await db
+          .from(table)
+          .select("state")
+          .eq("phone", phone)
+          .gt("expires_at", new Date().toISOString())
+          .maybeSingle();
+        if (error || !data?.state?.pilot) return expired();
+        trial = data.state.pilot;
+      }
       if (token && token !== trial.token) return expired();
+    }
+    if (action === "results" || action === "prev" || action === "next") {
+      const offset = trial.page ?? 0;
+      const page =
+        action === "next"
+          ? offset + (offset ? 8 : 9)
+          : action === "prev"
+            ? offset === 9
+              ? 0
+              : offset - 8
+            : offset;
+      return results(trial.products ?? [], page, trial.warning);
     }
     if (action === "download") {
       if (!trial.period) return expired();
@@ -361,29 +516,43 @@ export async function handlePilot(
           {},
           "stock",
         );
-      if (found.products.length > 1) {
-        const list = found.products.map(
-          (item, i) => "*صنف " + (i + 1) + "* · " + item.name + " · " + item.code + " · " + item.unit,
-        );
-        return send(
-          [warning, "اختار بالزر أو اكتب «صنف» وبعدها الرقم، زي «صنف 1».", ...list]
-            .filter(Boolean)
-            .join("\n\n"),
-          ["stock", "home", "more"],
-          { products: found.products },
-          "stock",
-        );
-      }
+      if (found.products.length > 1) return results(found.products, 0, warning);
       product = found.products[0];
     }
     if (!product) return expired();
-    const mode = action === "warehouses" || action === "movement" || action === "prices" ? action : "balance";
-    const scope = ids("stock").filter((id) => mode !== "movement" || ids("sales_center").includes(id));
+    const mode =
+      action === "sixSales" ||
+      action === "lastSale" ||
+      action === "warehouses" ||
+      action === "movement" ||
+      action === "prices"
+        ? action
+        : "balance";
+    const scope = ids("stock").filter(
+      (id) => !["movement", "lastSale", "sixSales"].includes(mode) || ids("sales_center").includes(id),
+    );
     if (!product.ids.every((id) => scope.includes(id))) return denied();
     const report = await productReport(product, scope, today, mode);
     const buttons: Action[] =
       mode === "balance" ? ["prices", "movement", "warehouses"] : ["balance", "stock", "home"];
-    return send([warning, report].filter(Boolean).join("\n"), buttons, { selected: product }, "stock");
+    const entries = choices([
+      "prices",
+      "warehouses",
+      "movement",
+      "sixSales",
+      "lastSale",
+      "stock",
+      ...(trial.products ? ["results" as const] : []),
+      "home",
+    ]);
+    return send(
+      [warning, report].filter(Boolean).join("\n"),
+      buttons,
+      { ...trial, selected: product },
+      "stock",
+      {},
+      { title: "خيارات الصنف", entries },
+    );
   } catch {
     return reply("تعذرت قراءة التقرير. جرّب «فحص الفروع» أو 00 للرئيسية.");
   }

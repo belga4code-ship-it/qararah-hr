@@ -102,7 +102,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const audio = message.message.audioMessage;
   if (audio && !/@(s\.whatsapp\.net|lid)$/.test(found.jid)) return;
   const content = message.message;
-  const interactive = content.templateButtonReplyMessage || content.buttonsResponseMessage || content.interactiveResponseMessage;
+  const interactive = content.listResponseMessage || content.templateButtonReplyMessage || content.buttonsResponseMessage || content.interactiveResponseMessage;
   const buttonId=interactive?getInteractiveResponse(content)?.id:undefined;
   const button=buttonId?ownerButtonCommand(buttonId,found.phone,typeof buttonId==="string"&&buttonId.startsWith("qararah.pilot.")?await pilotSenderId(createAdminClient(),found.phone):undefined):undefined;
   if (interactive && (!button || audio)) return;
@@ -193,7 +193,10 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
           await socket.sendMessage(found.jid, { image, mimetype: "image/png" });
         } catch { /* The text report was delivered. */ }
       }
-      if ("quickMenu" in result && result.quickMenu) {
+      if ("listMenu" in result && result.listMenu) {
+        try { await socket.sendMessage(found.jid, { list: result.listMenu }); }
+        catch { /* The matching numbered menu already reached the chat. */ }
+      } else if ("quickMenu" in result && result.quickMenu) {
         try { await socket.sendMessage(found.jid, { replyButtons: result.quickMenu }); }
         catch { /* The text menu is also usable on clients without quick replies. */ }
       }

@@ -73,6 +73,11 @@ export async function handleCenter(
   save: boolean,
   assertAccess: () => void,
 ) {
+  if (usesSimplifiedReports(user) && user.owner_mode === false && pilotPhone(phone, user.id)) {
+    const pilot = await handlePilot(phone, phrase, user, commands, save, tripoliDate(), assertAccess);
+    if (pilot && "forward" in pilot) phrase = pilot.forward;
+    else if (pilot) return pilot;
+  }
   const raw = centerInput(phrase);
   const input = shortcuts.get(raw) || raw;
   const simplified = usesSimplifiedReports(user);
@@ -91,10 +96,6 @@ export async function handleCenter(
     source: null,
     text,
   });
-  if (simplified && user.owner_mode === false && pilotPhone(phone,user.id)) {
-    const pilot = await handlePilot(phone, phrase, user, commands, save, tripoliDate(), assertAccess);
-    if (pilot) return pilot;
-  }
   const mode = healthWords.get(input);
   if (mode) {
     const scope = healthScope(user, commands);

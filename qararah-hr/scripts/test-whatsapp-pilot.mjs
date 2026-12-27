@@ -28,7 +28,7 @@ const input = load("center-input");
 const day = "2026-03-12";
 const base = { item_code: "A1", item_name: "Dany Royal 60", stock_uom: "m2" };
 const second = { ...base, item_code: "A2", item_name: "Dany Royal 120" };
-function fixture() {
+function fixture(catalog = [base, second]) {
   const calls = [];
   let session;
   const user = {
@@ -52,6 +52,10 @@ function fixture() {
   const db = {
     from(table) {
       return {
+        delete() {
+          session = undefined;
+          return this;
+        },
         select() {
           return this;
         },
@@ -85,7 +89,7 @@ function fixture() {
     "./erpnext-stock": {
       stockRequest: async (c, path, params) => {
         calls.push([c.id, path, params]);
-        if (path.endsWith("/Item")) return { data: params.limit_start === "0" ? [base, second] : [] };
+        if (path.endsWith("/Item")) return { data: params.limit_start === "0" ? catalog : [] };
         if (path.includes("Selling")) return { data: { selling_price_list: "standard" } };
         if (path.includes("Price"))
           return {
@@ -94,6 +98,8 @@ function fixture() {
               { ...base, price_list: "standard", currency: "LYD", price_list_rate: 81 },
             ],
           };
+        if (path.includes("Sales%20Invoice"))
+          return { data: [{ item_code: "A1", posting_date: "2026-03-05" }] };
         const filters = JSON.parse(params.filters);
         assert.equal(filters.company, c.id);
         if (c.id === "sabaa") throw Error("sensitive value");
@@ -206,17 +212,81 @@ test("removed stock grant makes an old choice unusable", async () => {
   assert.equal(calls.length, count);
 });
 
-test("catalog spelling for Dino Royal matches both joined and separate Arabic words",async()=>{
-  const stock=load("pilot-stock",{
-    "./erpnext-sales":{branchConnections:async()=>[{id:"gr",company:"demo",url:"https://example.invalid",key:"mock",secret:"mock"}]},
-    "./erpnext-stock":{stockRequest:async(c,path,params)=>({data:params.limit_start==="0"?[
-      {...base,item_name:"ألواح دينورويال تركي  3 سم"},
-      {...second,item_name:"ترابيع دينو رويال ايطالي 20*90"},
-      {...base,item_code:"X",item_name:"ألواح جرانيت امبريال قولد"}
-    ]:[]})}
+test("catalog spelling for Dino Royal matches both joined and separate Arabic words", async () => {
+  const stock = load("pilot-stock", {
+    "./erpnext-sales": {
+      branchConnections: async () => [
+        { id: "gr", company: "demo", url: "https://example.invalid", key: "mock", secret: "mock" },
+      ],
+    },
+    "./erpnext-stock": {
+      stockRequest: async (c, path, params) => ({
+        data:
+          params.limit_start === "0"
+            ? [
+                { ...base, item_name: "ألواح دينورويال تركي  3 سم" },
+                { ...second, item_name: "ترابيع دينو رويال ايطالي 20*90" },
+                { ...base, item_code: "X", item_name: "ألواح جرانيت امبريال قولد" },
+              ]
+            : [],
+      }),
+    },
   });
-  for(const q of ["داني ريال","داني رويال","دانيوريال","Dino Royal","دينورويال"]){
-    assert.equal((await stock.searchProducts(["gr"],q)).products.length,2,q);
+  for (const q of ["داني ريال", "داني رويال", "دانيوريال", "Dino Royal", "دينورويال"]) {
+    assert.equal((await stock.searchProducts(["gr"], q)).products.length, 2, q);
   }
-  assert.equal((await stock.searchProducts(["gr"],"دينو رويال 3 سم")).products.length,1);
+  assert.equal((await stock.searchProducts(["gr"], "دينو رويال 3 سم")).products.length, 1);
+});
+
+const rows = (menu) => menu.listMenu.sections[0].rows;
+const select = (send, menu, n) => send(owner.ownerButtonCommand(rows(menu)[n - 1].id, phone));
+test("list IDs survive QR and Cloud formats and only work for the current pilot menu", async () => {
+  const { buildListMessage, getInteractiveResponse } = await import("@whiskeysockets/baileys");
+  const { send } = fixture();
+  const menu = await send("00");
+  assert.equal(rows(menu).length, 10);
+  const cloud = owner.cloudListPayload(menu.listMenu);
+  assert.equal(cloud.type, "list");
+  const id = buildListMessage(menu.listMenu).sections[0].rows[0].rowId;
+  assert.equal(id, cloud.action.sections[0].rows[0].id);
+  assert.equal(
+    getInteractiveResponse({ listResponseMessage: { singleSelectReply: { selectedRowId: id } } }).id,
+    id,
+  );
+  assert.equal(owner.ownerButtonCommand(id, "+10000000002"), undefined);
+  assert.match((await select(send, menu, 6)).text, /اسم الصنف/);
+  assert.match((await select(send, menu, 1)).text, /القائمة مش متاحة/);
+  await send("00");
+  assert.deepEqual(await send("١٠"), { forward: "كل التقارير" });
+});
+test("stock pages support local numbers, previous page, returning from an item and revoked permissions", async () => {
+  const { send, user } = fixture(
+    Array.from({ length: 21 }, (_, i) => ({
+      ...base,
+      item_name: "Dany Royal 60 " + String(i + 1).padStart(2, "0"),
+      item_code: "D" + i,
+    })),
+  );
+  const first = await send("داني ريال");
+  assert.equal(rows(first).length, 10);
+  const middle = await send("١٠");
+  assert.equal(rows(middle).length, 10);
+  const last = await select(send, middle, 9);
+  assert.equal(rows(last).length, 5);
+  const again = await send("5");
+  assert.equal(rows(again)[0].title, rows(middle)[0].title);
+  const item = await send("١");
+  assert.ok(item.text.includes(rows(middle)[0].title.slice(3)));
+  const back = await select(send, item, 7);
+  assert.equal(rows(back)[0].title, rows(middle)[0].title);
+  user.allowed_commands = user.allowed_commands.filter((key) => !key.startsWith("stock"));
+  assert.equal((await select(send, back, 1)).listMenu, undefined);
+});
+test("six monthly net quantities and latest posted sale", async () => {
+  const { send } = fixture();
+  const item = await send("Dany Royal 60");
+  const months = await select(send, item, 4);
+  assert.match(months.text, /2026-03 · 25 m2/);
+  assert.match(months.text, /2026-02 · 50 m2/);
+  assert.match((await select(send, months, 5)).text, /2026-03-05/);
 });

@@ -126,11 +126,11 @@ export async function searchProducts(ids: string[], query: string) {
   );
   const warning = [
     missing.length ? "⚠️ بحث غير مكتمل في " + missing.join("، ") : "",
-    sorted.length > 12 ? "أول 12 نتيجة فقط. زيد المقاس أو الكود." : "",
+    sorted.length > 90 ? "أول 90 نتيجة فقط. زيد المقاس أو الكود." : "",
   ]
     .filter(Boolean)
     .join("\n");
-  return { products: sorted.slice(0, 12), warning };
+  return { products: sorted.slice(0, 90), warning };
 }
 function rows(value: unknown): Row[] {
   if (!Array.isArray(value)) throw Error("report");
@@ -140,7 +140,7 @@ export async function productReport(
   product: Product,
   scope: string[],
   today: string,
-  mode: "balance" | "warehouses" | "movement" | "prices",
+  mode: "balance" | "warehouses" | "movement" | "prices" | "lastSale" | "sixSales",
 ) {
   const { code, unit, name } = product;
   const first = today.slice(0, 8) + "01",
@@ -166,6 +166,57 @@ export async function productReport(
           })
         )?.message?.result,
       ).filter((row) => row.item_code === code);
+    if (mode === "lastSale") {
+      const sale = rows(
+        (
+          await request("/api/resource/Sales%20Invoice", {
+            fields: JSON.stringify(["posting_date", "items.item_code"]),
+            filters: JSON.stringify([
+              ["company", "=", c.company],
+              ["docstatus", "=", 1],
+              ["is_return", "=", 0],
+              ["posting_date", "<=", today],
+              ["Sales Invoice Item", "item_code", "=", code],
+              ["Sales Invoice Item", "stock_qty", ">", 0],
+            ]),
+            order_by: "posting_date desc",
+            limit_page_length: "1",
+          })
+        )?.data,
+      );
+      if (!sale.length) return { qty: null, text: "ما فيش بيع مسجل" };
+      const date = clean(sale[0].posting_date);
+      if (!/^\d{4}-\d\d-\d\d$/.test(date) || date > today || sale[0].item_code !== code) throw Error("sale");
+      return { qty: null, text: date };
+    }
+    if (mode === "sixSales") {
+      const date = new Date(first + "T00:00:00Z");
+      date.setUTCMonth(date.getUTCMonth() - 5);
+      const from = date.toISOString().slice(0, 10);
+      const months = new Map<string, number>();
+      for (let i = 0; i < 6; i++) {
+        months.set(date.toISOString().slice(0, 7), 0);
+        date.setUTCMonth(date.getUTCMonth() + 1);
+      }
+      const sales = await report("Item-wise Sales Register", from);
+      for (const row of sales) {
+        const when = clean(row.posting_date),
+          key = when.slice(0, 7);
+        if (
+          !months.has(key) ||
+          !/^\d{4}-\d\d-\d\d$/.test(when) ||
+          when < from ||
+          when > today ||
+          (row.stock_uom && row.stock_uom !== unit)
+        )
+          throw Error("month");
+        months.set(key, months.get(key)! + amount(row.stock_qty));
+      }
+      return {
+        qty: null,
+        text: "\n" + [...months].map(([m, n]) => m + " · " + fmt(n) + " " + unit).join("\n"),
+      };
+    }
     if (mode === "prices") {
       const list = clean(
         (await request("/api/resource/Selling%20Settings/Selling%20Settings", {}))?.data?.selling_price_list,
@@ -260,6 +311,8 @@ export async function productReport(
     warehouses: "حسب المخزن",
     movement: "حركة الصنف",
     prices: "سعر البيع العام",
+    sixSales: "صافي مبيعات 6 شهور · الشهر الحالي لليوم",
+    lastSale: "آخر فاتورة بيع معتمدة",
   };
   const lines = ["*" + titles[mode] + " · " + name + "*", "#" + code + " · " + today];
   if (mode === "movement")
