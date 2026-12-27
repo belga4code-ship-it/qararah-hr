@@ -103,6 +103,10 @@ function setup() {
     "@/lib/whatsapp-branch-dialogue-store": { cancelBranchDialogue: async () => {} },
     "@/lib/qararah-exchange": { tripoliDate: () => "2026-01-18" },
     "@/lib/supabase/admin": { createAdminClient: () => db },
+    "@/lib/whatsapp-owner-finance": {ownerFinance: async (access,mode)=>JSON.stringify({access,mode})},
+    "@/lib/whatsapp-period-report": {periodReport:async(ids,mode,today)=>({
+      ...await run(ids,mode,today),title:mode,period:today,summary:[mode,"1,234 دينار","0 دينار"]
+    })},
     "@/lib/whatsapp-center-sales": { centerSales: run },
     "@/lib/whatsapp-center-reps": { centerReps: run },
   });
@@ -254,12 +258,12 @@ test("owner greeting, single word, image and numeric choices use current branch 
   assert.match(result.text, /0 دينار/);
   assert.ok(result.imageReport);
   assert.equal(sessions.get("a").state.imageReport, undefined);
-  assert.deepEqual(calls[0], [["gr"], "2026-01-18", "2026-01-18"]);
-  assert.match((await send("٢")).text, /حصّلنا/);
+  assert.deepEqual(calls[0], [["gr"], "month", "2026-01-18"]);
+  assert.match((await send("٢")).text, /week/);
   await send("الشهر");
-  assert.equal(calls.at(-1)[1], "2026-01-01");
+  assert.equal(calls.at(-1)[1], "month");
   await send("صورة");
-  assert.equal(calls.at(-1)[1], "2026-01-01");
+  assert.equal(calls.at(-1)[1], "month");
   await send("أمس");
   assert.equal(calls.at(-1)[2], "2026-01-17");
   await send("٦");
@@ -280,6 +284,9 @@ test("simplified display uses only the tester's current commands and can be revo
   const reply = await send("السلام عليكم");
   assert.ok(reply.imageReport);
   assert.ok(reply.quickMenu);
+  assert.match((await send("الوضع المالي")).text,/صلاحية/);
+  assert.match((await send("شن يحتاج متابعة")).text,/صلاحية/);
+  assert.equal(calls.length,1);
   assert.deepEqual(calls[0][0], ["gr"]);
   assert.match((await send("الديون")).text, /صلاحية/);
   assert.ok((await send("صورة")).imageReport);
@@ -337,7 +344,8 @@ test("owner words open the matching period and financial reports still require e
     user.allowed_commands.push(report_key);
   }
   await send("00");
-  assert.equal((await send("3")).legacy, "2");
+  assert.deepEqual(JSON.parse((await send("3")).text.split("\n")[0]).access.receivables, ["gr"]);
+  assert.equal((await send("الديون")).legacy, "2");
   assert.equal((await send("الأرباح")).legacy, "9");
 });
 
@@ -345,9 +353,16 @@ test("owner quick replies paginate, omit revoked permissions and keep the number
   const {user,send}=setup();
   user.owner_mode=true;
   const open=await send("00");
-  assert.match(open.text,/مبيعات اليوم/);
+  assert.match(open.text,/أداء الشهر/);
   assert.equal(open.quickMenu.buttons.length,3);
-  assert.deepEqual((await send("المزيد")).quickMenu.buttons.map(b=>b.text),["🏢 الفروع والمندوبين"]);
+  const {ownerButtonCommand}=compile("whatsapp-owner",{});
+  const click=async (menu,n)=>send(ownerButtonCommand(menu.quickMenu.buttons[n].id));
+  const monthly=await click(open,0);
+  const periods=await click(monthly,2);
+  assert.match((await click(periods,0)).text,/six/);
+  assert.match((await click(periods,1)).text,/year/);
+  assert.match((await click(await click(periods,2),0)).text,/lastWeek/);
+  assert.match((await click(await click(open,2),0)).text,/attention/);
   assert.equal((await send("الفروع والمندوبين")).quickMenu.buttons.length,3);
   assert.ok((await send("المبيعات")).quickMenu);
   user.owner_mode=false;

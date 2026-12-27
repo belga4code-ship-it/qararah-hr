@@ -1,10 +1,12 @@
+import { ownerFinance } from "@/lib/whatsapp-owner-finance";
+import { periodReport } from "@/lib/whatsapp-period-report";
 import { branchBars, salesView } from "@/lib/whatsapp-sales-view";
 import { menuFor, lines } from "@/lib/whatsapp-menu";
 import { executive } from "@/lib/whatsapp-executive";
 import { readFavorites, removeFavorite, saveFavorite } from "@/lib/whatsapp-favorites";
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { ownerMenu, ownerSummary, ownerButtons } from "@/lib/whatsapp-owner";
+import { ownerMenu, ownerSummary, ownerButtons, managementButtons } from "@/lib/whatsapp-owner";
 import { centerInput, shortcuts, starts, isCenterInput, ownerWords } from "@/lib/whatsapp-center-input";
 import { canRunCommand, helpMenu, isHelpCommand, usesSimplifiedReports } from "@/lib/whatsapp-report-policy";
 import { branchOptions, regionOptions } from "@/lib/whatsapp-branch-dialogue-policy";
@@ -16,7 +18,12 @@ import { centerSales } from "@/lib/whatsapp-center-sales";
 import { centerReps } from "@/lib/whatsapp-center-reps";
 
 type Command = Parameters<typeof helpMenu>[1][number];
-type User = Parameters<typeof helpMenu>[0] & { name: string; owner_mode?: boolean; simplified_reports?: boolean; greet_summary?: boolean };
+type User = Parameters<typeof helpMenu>[0] & {
+  name: string;
+  owner_mode?: boolean;
+  simplified_reports?: boolean;
+  greet_summary?: boolean;
+};
 const metrics = ["sales", "profit", "collections", "growth", "customers", "fresh"] as const;
 export type CenterState = {
   ownerPage?: boolean;
@@ -123,14 +130,37 @@ export async function handleCenter(
     ids.filter((id) => allowed("reps_center").some((c) => c.branch_id === id));
   if (simplified) {
     const keys = new Set(commands.filter((c) => canRunCommand(user, c)).map((c) => c.report_key));
-    const menu = ownerMenu(keys);
+    const owner = user.owner_mode === true;
+    const menu = ownerMenu(keys, owner);
     const greeting = input.startsWith("السلام");
     const ownerHome = shortcut === "home" || (back && state.ownerPage);
-    const action = ownerHome
+    let action = ownerHome
       ? greeting && user.greet_summary && salesIds.length
-        ? "today"
+        ? owner
+          ? "month"
+          : "today"
         : "menu"
       : ownerWord || (!shortcut && !direct && state.ownerPage ? menu.choice(input) : undefined);
+    if (owner && ["المبيعات", "مبيعات", "التحصيل", "تحصيل", "قداش حصلنا"].includes(input)) action = "month";
+    if (owner && action === "image") action = state.ownerPeriod || "month";
+    if (
+      !owner &&
+      action &&
+      [
+        "week",
+        "lastWeek",
+        "lastMonth",
+        "six",
+        "year",
+        "periods",
+        "previous",
+        "finance",
+        "gross",
+        "manage",
+        "attention",
+      ].includes(action)
+    )
+      return reply(unavailable);
     if (action === "all") {
       return show({ step: "home" }, ["*كل التقارير*", lines(items), "00 للقائمة البسيطة"].join("\n\n"));
     }
@@ -147,12 +177,78 @@ export async function handleCenter(
       const header = greeting ? "وعليكم السلام يا " + user.name : "مرحبتين يا " + user.name;
       const bottom = "اضغط على الزر أو اكتب رقم التقرير";
       const ownerState: State = { step: "home", ownerPage: true, ownerPeriod: state.ownerPeriod };
-      const controls = save ? { quickMenu: ownerButtons(keys, action) } : {};
+      const controls = save
+        ? {
+            quickMenu: owner
+              ? managementButtons(keys, greeting ? "menu" : action)
+              : ownerButtons(keys, action),
+          }
+        : {};
+      if (owner) {
+        const prompts: Record<string, string> = {
+          manage: "شن يحتاج متابعة · المندوبين",
+          periods: "آخر 6 شهور · من أول السنة · فترات سابقة",
+          previous: "الأسبوع اللي فات · الشهر اللي فات · مبيعات اليوم",
+        };
+        if (prompts[action])
+          return { ...(await show(ownerState, prompts[action] + "\n\n00 للرئيسية")), ...controls };
+        if (action === "finance" || action === "attention" || action === "gross") {
+          const access: Record<string, string[]> = {};
+          for (const c of commands) {
+            if (!canRunCommand(user, c) || !branchOptions.some((b) => b.id === c.branch_id)) continue;
+            const ids = (access[c.report_key] ??= []);
+            if (!ids.includes(c.branch_id)) ids.push(c.branch_id);
+          }
+          if (!Object.keys(access).length || (action === "gross" && !access.customer_group_profit))
+            return reply(unavailable);
+          try {
+            assertAccess();
+            const text = await ownerFinance(access, action === "gross" ? "profit" : action, today);
+            return { ...(await show(ownerState, text + "\n\n00 للرئيسية")), ...controls };
+          } catch {
+            return { ...(await show(ownerState, "تعذر تجهيز التقرير. جرّب بعد شوية.")), ...controls };
+          }
+        }
+        if (
+          action === "month" ||
+          action === "week" ||
+          action === "branches" ||
+          action === "lastWeek" ||
+          action === "lastMonth" ||
+          action === "six" ||
+          action === "year"
+        ) {
+          if (!salesIds.length) return reply(unavailable);
+          try {
+            assertAccess();
+            const report = await periodReport(salesIds, action, today);
+            const text = [greeting ? header : "", ...report.summary, "00 للرئيسية"]
+              .filter(Boolean)
+              .join("\n\n");
+            return {
+              ...(await show({ ...ownerState, ownerPeriod: action }, text)),
+              reportKey: "sales_center",
+              branch: "holding",
+              source: report.source,
+              ...controls,
+              ...(save ? { imageReport: report } : {}),
+            };
+          } catch {
+            return {
+              ...(await show(ownerState, "تعذر تجهيز التقرير. جرّب بعد شوية.\n00 للرئيسية")),
+              ...controls,
+            };
+          }
+        }
+      }
       if (action === "menu" || action === "more" || action === "team") {
-        const fallback = action === "more" ? "اكتب «الديون» أو «الأرباح» أو «الفروع والمندوبين»." :
-          action === "team" ? "اكتب «الفروع» أو «المندوبين» أو 00 للرئيسية." :
-          [header, menu.text, bottom].join("\n\n");
-        return { ...await show(ownerState, fallback), ...controls };
+        const fallback =
+          action === "more"
+            ? "اكتب «الديون» أو «الأرباح» أو «الفروع والمندوبين»."
+            : action === "team"
+              ? "اكتب «الفروع» أو «المندوبين» أو 00 للرئيسية."
+              : [header, menu.text, bottom].join("\n\n");
+        return { ...(await show(ownerState, fallback)), ...controls };
       }
       if (!salesIds.length) return reply(unavailable);
       const when = action === "image" ? state.ownerPeriod || "today" : action;

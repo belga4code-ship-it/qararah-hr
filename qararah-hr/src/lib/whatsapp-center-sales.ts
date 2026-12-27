@@ -17,10 +17,12 @@ async function records<T>(
   kind: "Sales Invoice" | "Payment Entry",
   signal: AbortSignal,
   deadline: number,
+  totalsOnly = false,
 ) {
   const payment = kind === "Payment Entry";
   const fields = payment
-    ? ["base_received_amount"]
+    ? totalsOnly ? ["posting_date", "base_received_amount"] : ["base_received_amount"]
+    : totalsOnly ? ["posting_date", "is_return", "base_net_total"]
     : ["posting_date", "customer", "customer_name", "is_return", "base_net_total"];
   const filters = [
     ["company", "=", config.company],
@@ -150,24 +152,71 @@ function describe(group: Result[]) {
   return parts.join(" • ") || "البيانات غير متاحة";
 }
 
-export async function centerSales(ids: string[], from: string, to: string): Promise<ReportExport> {
+type PeriodOptions = { comparison: Range } | { monthly: true };
+type Totals = { sales: number; returns: number };
+type Series = { bills: Map<string, Totals> | null; receipts: Map<string, number> | null };
+export type BranchPeriods = {
+  name: string;
+  currency: string | null;
+  current: Series;
+  prior: Series;
+};
+
+async function series(config: ErpConnection, range: Range, monthly: boolean, signal: AbortSignal, deadline: number) {
+  function bucket(date: string) {
+    if (!date || date < range.from || date > range.to) throw Error("Invalid posting date");
+    return monthly ? date.slice(0, 7) : range.from;
+  }
+  const [bills, receipts] = await Promise.all([
+    optional(async () => {
+      const rows = await records<Pick<Invoice, "posting_date" | "is_return" | "base_net_total">>(
+        config, range, "Sales Invoice", signal, deadline, true,
+      );
+      const result = new Map<string, Totals>();
+      for (const row of rows) {
+        const key = bucket(row.posting_date);
+        const total = result.get(key) ?? { sales: 0, returns: 0 };
+        const value = amount(row.base_net_total);
+        total.sales += value; // ERP credit notes already carry a negative sign.
+        if (amount(row.is_return)) total.returns -= value;
+        result.set(key, total);
+      }
+      return result;
+    }),
+    optional(async () => {
+      const rows = await records<{ posting_date: string; base_received_amount: number }>(
+        config, range, "Payment Entry", signal, deadline, true,
+      );
+      const result = new Map<string, number>();
+      for (const row of rows) {
+        const key = bucket(row.posting_date);
+        result.set(key, (result.get(key) ?? 0) + amount(row.base_received_amount));
+      }
+      return result;
+    }),
+  ]);
+  return { bills, receipts };
+}
+
+export function centerSales(ids: string[], from: string, to: string): Promise<ReportExport>;
+export function centerSales(ids: string[], from: string, to: string, options: PeriodOptions): Promise<BranchPeriods[]>;
+export async function centerSales(ids: string[], from: string, to: string, options?: PeriodOptions): Promise<ReportExport | BranchPeriods[]> {
   const range = { from, to };
   validateSalesFilters({ ...range, group: "Item", measure: "Value" });
+  const comparison = options && "comparison" in options ? options.comparison : null;
+  if (comparison) validateSalesFilters({ ...comparison, group: "Item", measure: "Value" });
   const branches = [...new Set(ids)];
   if (!branches.length) throw Error("اختر فرعاً للمقارنة.");
   const configs = await branchConnections();
   const deadline = Date.now() + 60000;
   const signal = AbortSignal.timeout(60000);
-  const results: Result[] = branches.map((id) => ({
+  const labels = branches.map((id) => ({
     name: configs.find((c) => c.id === id)?.name || id,
     currency: null,
-    bills: null,
-    payments: null,
-    items: null,
   }));
 
   // Two branches at a time. Finish core metrics before starting optional analytics.
-  async function run(work: (config: ErpConnection, result: Result) => Promise<void>) {
+  async function run<T>(results: T[], work: (config: ErpConnection, result: T) => Promise<void>) {
     const queue = branches.entries();
     async function worker() {
       for (const [i, id] of queue) {
@@ -178,14 +227,28 @@ export async function centerSales(ids: string[], from: string, to: string): Prom
     }
     await Promise.all([worker(), worker()]);
   }
-  await run(async (config, result) => {
+  if (options) {
+    const empty = () => ({ bills: null, receipts: null });
+    const periods: BranchPeriods[] = labels.map(label => ({ ...label, current: empty(), prior: empty() }));
+    await run(periods, async (config, result) => {
+      [result.currency, result.current] = await Promise.all([
+        optional(() => fetchBranchCompanyCurrency(config.id)),
+        series(config, range, "monthly" in options, signal, deadline),
+      ]);
+      if (comparison) result.prior = await series(config, comparison, false, signal, deadline);
+    });
+    return periods;
+  }
+
+  const results: Result[] = labels.map(label => ({ ...label, bills: null, payments: null, items: null }));
+  await run(results, async (config, result) => {
     const [currency, data] = await Promise.all([
       optional(() => fetchBranchCompanyCurrency(config.id)),
       commandSales(config, range, signal, deadline),
     ]);
     Object.assign(result, data, { currency });
   });
-  await run(async (config, result) => {
+  await run(results, async (config, result) => {
     if (result.bills?.invoices) result.items = await commandItems(config.id, range);
   });
 

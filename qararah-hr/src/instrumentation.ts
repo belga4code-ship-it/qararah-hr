@@ -1,6 +1,10 @@
 // Restore the QR socket when the persistent Node server restarts.
 export function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.WHATSAPP_QR_ALLOWED !== "true") return;
+  if (process.env.NEXT_PHASE !== "phase-production-build" && process.env.WHATSAPP_OWNER_SCHEDULE === "true") {
+    void import("@/lib/whatsapp-owner-schedule").then(({ startOwnerSchedule }) => startOwnerSchedule())
+      .catch(() => console.error("Owner schedule could not start."));
+  }
   if (process.env.RENDER_EXTERNAL_HOSTNAME === "qararah-hr.onrender.com" &&
       process.env.RENDER_WEB_CONCURRENCY && process.env.NEXT_PHASE !== "phase-production-build") {
     void import("@/lib/whatsapp-daily-debt").then(({ startDailyDebtSchedule }) => startDailyDebtSchedule())

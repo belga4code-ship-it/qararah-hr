@@ -9,8 +9,31 @@ const actions = [
   ["6", "مندوبين الشهر", "reps", "reps_center"],
   ["7", "كل التقارير", "all", ""],
 ];
-export function ownerMenu(keys: Set<string>) {
-  const entries = actions.filter(([, , , key]) => !key || keys.has(key));
+const management = [
+  ["1", "أداء الشهر", "month", "sales_center"],
+  ["2", "أداء الأسبوع", "week", "sales_center"],
+  ["3", "الوضع المالي", "finance", "finance"],
+  ["4", "مجمل الربح", "gross", "customer_group_profit"],
+  ["5", "مقارنة الفروع", "branches", "sales_center"],
+  ["6", "مندوبين الشهر", "reps", "reps_center"],
+  ["7", "كل التقارير", "all", ""],
+  ["8", "شن يحتاج متابعة", "attention", ""],
+  ["9", "آخر 6 شهور", "six", "sales_center"],
+];
+function available(keys: Set<string>, key: string) {
+  if (key === "finance")
+    return [
+      "sales_center",
+      "receivables",
+      "stock",
+      "customer_group_profit",
+      "customer_group_collections",
+      "branch_manager",
+    ].some((k) => keys.has(k));
+  return !key || keys.has(key);
+}
+export function ownerMenu(keys: Set<string>, owner = false) {
+  const entries = (owner ? management : actions).filter(([, , , key]) => available(keys, key));
   return {
     text: entries.map(([id, label]) => "*" + id + "*   " + label).join("\n\n"),
     choice: (n: string) => entries.find(([id]) => id === n)?.[2],
@@ -87,21 +110,60 @@ const quickReplies = [
 
 const buttonId = (key: string) => "qararah.owner.v1." + key;
 export function ownerButtonCommand(id: unknown) {
-  return quickReplies.find(([key]) => buttonId(key) === id)?.[2];
+  return (
+    quickReplies.find(([key]) => buttonId(key) === id)?.[2] ??
+    managementReplies.find(([key]) => "qararah.owner.v2." + key === id)?.[2]
+  );
 }
 
 export function ownerButtons(keys: Set<string>, page: string) {
   const start = page === "more" ? 3 : page === "team" ? 6 : 0;
-  const buttons = quickReplies.slice(start, start + 3)
+  const buttons = quickReplies
+    .slice(start, start + 3)
     .filter(([, , , permission]) => !permission || keys.has(permission))
     .map(([key, text]) => ({ id: buttonId(key), text }));
   return { body: "اضغط على التقرير اللي تبيه", buttons };
 }
 
-export function cloudButtonPayload(menu: ReturnType<typeof ownerButtons>) {
+export function cloudButtonPayload(menu: { body: string; buttons: { id: string; text: string }[] }) {
   return {
     type: "button",
     body: { text: menu.body },
-    action: { buttons: menu.buttons.map(({id,text}) => ({type:"reply",reply:{id,title:text}})) },
+    action: { buttons: menu.buttons.map(({ id, text }) => ({ type: "reply", reply: { id, title: text } })) },
   };
+}
+
+const managementReplies = [
+  ["month", "📊 أداء الشركة", "أداء الشركة", "sales_center"],
+  ["finance", "💰 الوضع المالي", "الوضع المالي", "finance"],
+  ["manage", "📋 المتابعة والإدارة", "المتابعة والإدارة", ""],
+  ["week", "📅 الأسبوع", "الأسبوع", "sales_center"],
+  ["branches", "🏢 مقارنة الفروع", "مقارنة الفروع", "sales_center"],
+  ["periods", "🗓 فترات أخرى", "فترات أخرى", "sales_center"],
+  ["six", "📊 آخر 6 شهور", "آخر 6 شهور", "sales_center"],
+  ["year", "📈 من أول السنة", "من أول السنة", "sales_center"],
+  ["previous", "🗓 فترات سابقة", "فترات سابقة", "sales_center"],
+  ["lastWeek", "الأسبوع اللي فات", "الأسبوع اللي فات", "sales_center"],
+  ["lastMonth", "الشهر اللي فات", "الشهر اللي فات", "sales_center"],
+  ["today", "تفاصيل اليوم", "مبيعات اليوم", "sales_center"],
+  ["attention", "🔎 شن يحتاج متابعة", "شن يحتاج متابعة", ""],
+  ["reps", "🏆 المندوبين", "المندوبين", "reps_center"],
+  ["gross", "📈 مجمل الربح", "مجمل الربح", "customer_group_profit"],
+  ["debt", "📒 الديون", "الديون", "receivables"],
+  ["home", "🏠 الرئيسية", "00", ""],
+];
+const pages: Record<string, string[]> = {
+  month: ["week", "branches", "periods"],
+  week: ["lastWeek", "month", "home"],
+  periods: ["six", "year", "previous"],
+  previous: ["lastWeek", "lastMonth", "today"],
+  manage: ["attention", "reps", "home"],
+  finance: ["gross", "debt", "home"],
+};
+export function managementButtons(keys: Set<string>, page: string) {
+  const buttons = (pages[page] || ["month", "finance", "manage"]).flatMap((key) => {
+    const item = managementReplies.find(([id]) => key === id);
+    return item && available(keys, item[3]) ? [{ id: "qararah.owner.v2." + key, text: item[1] }] : [];
+  });
+  return { body: "اختار شن تبي تشوف · 00 للرئيسية", buttons };
 }

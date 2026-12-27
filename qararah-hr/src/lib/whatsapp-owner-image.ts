@@ -9,7 +9,7 @@ const width = 1080;
 
 type Branch = { name: string; sales: number | null; receipts: number | null };
 
-function groups(report: ReportExport) {
+function groups(report: ReportExport, dimension: string) {
   const byCurrency = new Map<string | null, Branch[]>();
   const column = (name: string) => report.columns.indexOf(name);
   for (const row of report.rows) {
@@ -21,7 +21,7 @@ function groups(report: ReportExport) {
     const currency = typeof code === "string" && /^[A-Z]{3}$/.test(code) ? code : null;
     const branches = byCurrency.get(currency) ?? [];
     branches.push({
-      name: String(row[column("الفرع")] ?? "").trim() || "فرع غير محدد",
+      name: String(row[column(dimension)] ?? "").trim() || "فرع غير محدد",
       sales: amount("صافي المبيعات"),
       receipts: amount("المقبوضات"),
     });
@@ -61,11 +61,13 @@ export async function ownerImage(report: ReportExport): Promise<Buffer> {
     place(await renderText(value, w, size, color), x, y);
   }
 
+  const monthly = report.columns.includes("الشهر") && !report.columns.includes("الفرع");
+  const dimension = monthly ? "الشهر" : "الفرع";
   const [from, to] = report.period.split(" – ");
   const range = to && to !== from;
   box(0, 0, width, 192, navy);
   box(0, 192, width, 10, "#e8b850");
-  await label("تقرير الفروع", 800, 94, 490, 100, white);
+  await label(monthly ? "آخر 6 شهور" : "تقرير الفروع", 800, 94, 490, 100, white);
   if (range) {
     await label("من", 453, 55, 92, 56, white);
     await label(from, 210, 55, 350, 65, white);
@@ -86,14 +88,14 @@ export async function ownerImage(report: ReportExport): Promise<Buffer> {
   else if (report.summary.some(line => line.startsWith("بيانات جزئية")))
     await banner("بيانات جزئية • بعض التفاصيل غير متاحة");
 
-  for (const [currency, branches] of groups(report)) {
+  for (const [currency, branches] of groups(report, dimension)) {
     y += 32;
     if (currency) {
       box(32, y, 1016, 132, teal, 24);
-      await label("إجمالي الفروع", 787, y + 66, 470, 78, white);
+      await label(monthly ? "حسب الشهر" : "إجمالي الفروع", 787, y + 66, 470, 78, white);
       await label(currency === "LYD" ? "دينار ليبي" : currency, 312, y + 66, 490, 82, white);
       y += 132;
-      for (const [key, title] of [["sales", "صافي المبيعات"], ["receipts", "المقبوضات"]] as const) {
+      if (!monthly) for (const [key, title] of [["sales", "صافي المبيعات"], ["receipts", "المقبوضات"]] as const) {
         const values = branches.flatMap(branch => branch[key] ?? []);
         const total = values.length ? values.reduce((a, b) => a + b, 0) : null;
         const partial = values.length < branches.length;
@@ -114,7 +116,7 @@ export async function ownerImage(report: ReportExport): Promise<Buffer> {
 
     y += 26;
     box(32, y, 1016, 132, navy, 20);
-    await label("الفرع", 887, y + 66, 284, 74, white);
+    await label(dimension, 887, y + 66, 284, 74, white);
     await label("صافي المبيعات", 547, y + 66, 334, 72, white);
     await label("المقبوضات", 200, y + 66, 303, 72, white);
     y += 132;
