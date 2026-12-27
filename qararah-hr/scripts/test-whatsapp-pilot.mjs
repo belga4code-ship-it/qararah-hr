@@ -28,7 +28,7 @@ const input = load("center-input");
 const day = "2026-03-12";
 const base = { item_group: "الواح رخام", item_code: "A1", item_name: "Dany Royal 60", stock_uom: "m2" };
 const second = { ...base, item_code: "A2", item_name: "Dany Royal 120" };
-function fixture(catalog = [base, second], balances) {
+function fixture(catalog = [base, second], balances, offline = false) {
   const calls = [];
   let session;
   const user = {
@@ -106,12 +106,16 @@ function fixture(catalog = [base, second], balances) {
         const filters = JSON.parse(params.filters);
         assert.equal(filters.company, c.id);
         if (params.report_name === "Stock Balance" && !filters.include_zero_stock_items) {
+          if (offline && c.id === "sabaa") throw Error("sensitive value");
           const items = typeof catalog === "function" ? catalog(c.id) : catalog;
           return {
             message: {
               result: balances
                 ? balances(c.id, items)
-                : items.map((item) => ({ ...item, warehouse: "Demo", bal_qty: 100 })),
+                : items.flatMap((item) => [
+                    { ...item, warehouse: "Store A", bal_qty: 80 },
+                    { ...item, warehouse: "Store B", bal_qty: 20 },
+                  ]),
             },
           };
         }
@@ -197,7 +201,7 @@ test("sales menu, weekly PDF and separate currencies for receipts and debt", asy
   assert.equal((await send("مبيعات الشهر", phone, false)).imageReport, undefined);
 });
 test("Arabic and English search, variants, warehouses, returns and superseded buttons", async () => {
-  const { send, click, calls } = fixture();
+  const { send, click, calls } = fixture(undefined, undefined, true);
   const choices = await send("داني ريال");
   assert.equal(choices.quickMenu.buttons.length, 2);
   const stock = await click(choices, 0);
@@ -335,7 +339,7 @@ test("monthly cards split currencies, refresh PDF grants and reject stale detail
   assert.equal((await click(pdf, 1)).document, undefined);
 });
 test("balance card keeps price, net sold, missing values and permission scope separate", async () => {
-  const { send, user, calls } = fixture();
+  const { send, user, calls } = fixture(undefined, undefined, true);
   const item = await send("Dany Royal 60");
   assert.deepEqual(item.imageReport.rows[0].slice(1), ["m2", 100, 25, "81 LYD"]);
   assert.equal(item.imageReport.rows[1][2], null);
@@ -475,4 +479,51 @@ test("an invalid warehouse cannot turn a partial balance into available stock", 
   const result = await send("داني رويال");
   assert.match(result.text, /بحث غير مكتمل/);
   assert.equal(result.imageReport, undefined);
+});
+
+test("third choice refreshes its exact branch and code without relying on the ERP item filter", async () => {
+  const items = ["130101", "130102", "130103"].map((code, i) =>
+    product(code, "مجموعة الترابيع", "ترابيع داينو رويال " + (i + 1)),
+  );
+  let qty = 35;
+  const { send, calls } = fixture(
+    (id) => (id === "gr" ? items : []),
+    (_, items) =>
+      items.map((item) => ({ ...item, warehouse: "A", bal_qty: item.item_code === "130103" ? qty : 900 })),
+  );
+  const menu = await send("داني رويال");
+  assert.equal(rows(menu).length, 3);
+  qty = 29;
+  const chosen = await send("3");
+  assert.deepEqual(
+    chosen.imageReport.rows.map((r) => r[2]),
+    [29],
+  );
+  assert.ok(chosen.imageReport.summary.some((s) => s.includes("130103")));
+  const stockCalls = calls.filter(([, , p]) => p.report_name === "Stock Balance");
+  assert.equal(stockCalls.length, 2);
+  assert.ok(stockCalls.every(([id, , p]) => id === "gr" && !JSON.parse(p.filters).item_code));
+  const pdf = await select(send, chosen, 10);
+  assert.equal(pdf.document.rows.length, 1);
+  assert.deepEqual(pdf.document.retryPermissions.sort(), ["sales_centergr", "stockgr"]);
+});
+
+test("failed refresh offers retry without blank card or stale quantity and accepts fresh explicit zero", async () => {
+  let qty = 27;
+  const { send, click } = fixture(
+    (id) => (id === "gr" ? [base, second] : []),
+    (_, items) => {
+      if (qty === null) throw Error("sensitive");
+      return items.map((item) => ({ ...item, warehouse: "A", bal_qty: qty }));
+    },
+  );
+  await send("داني رويال");
+  qty = null;
+  const failed = await send("1");
+  assert.equal(failed.imageReport, undefined);
+  assert.match(failed.text, /تعذّر تحديث/);
+  assert.doesNotMatch(failed.text, /sensitive|27 m2/);
+  qty = 0;
+  const updated = await click(failed, 0);
+  assert.equal(updated.imageReport.rows[0][2], 0);
 });

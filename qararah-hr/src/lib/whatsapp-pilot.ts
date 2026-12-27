@@ -478,7 +478,7 @@ export async function handlePilot(
       note = "",
     ) {
       const stock = kind === "balance";
-      const branches = ids(key);
+      const branches = stock && state.selected ? state.selected.ids : ids(key);
       const table = branches.flatMap((id) => {
         const name = branchOptions.find((b) => b.id === id)?.label ?? id;
         const matches = rows.filter((row) => row[0] === id);
@@ -497,7 +497,7 @@ export async function handlePilot(
         columns,
         rows: table,
         summary: [
-          note,
+          ...note.split("\n"),
           table.some((r) => r.includes(null)) ? "بيانات جزئية • الإجمالي للمتاح فقط" : "",
         ].filter(Boolean),
       };
@@ -668,7 +668,7 @@ export async function handlePilot(
     if (!product.ids.every((id) => scope.includes(id))) return denied();
     const report = await productReport(
       product,
-      scope,
+      product.ids,
       today,
       mode,
       mode === "balance" && save
@@ -691,6 +691,18 @@ export async function handlePilot(
       "home",
     ]);
     if (mode === "balance") {
+      if (save && !rows.some((row) => typeof row[2] === "number")) {
+        return send(
+          "تعذّر تحديث رصيد " +
+            product.name +
+            " (" +
+            product.code +
+            "). جرّب الرصيد مرة ثانية أو افحص اتصال الفروع.",
+          ["balance", trial.products ? "results" : "stock", "home"],
+          { ...trial, selected: product },
+          "stock",
+        );
+      }
       summary = [warning, report].filter(Boolean).join("\n");
       entries.push(...choices(["details", "cardPdf"]));
       return card(
@@ -700,7 +712,7 @@ export async function handlePilot(
         ["الفرع", "الوحدة", "الرصيد", "بيع الشهر", "سعر الوحدة"],
         { ...trial, selected: product, warning: warning || trial.warning },
         { title: "خيارات الصنف", entries },
-        [product.name + " · " + product.code, warning || trial.warning].filter(Boolean).join(" — "),
+        [product.name, "كود الصنف · " + product.code, warning || trial.warning].filter(Boolean).join("\n"),
       );
     }
     return send(

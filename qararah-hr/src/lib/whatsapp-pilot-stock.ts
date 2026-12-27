@@ -117,6 +117,21 @@ async function run<T>(ids: string[], work: (c: ErpConnection, timeout: () => num
   await Promise.all([worker(), worker(), worker()]);
   return results;
 }
+// Use the same company-scoped stock report for discovery and selection.
+// ERP versions differ in how they interpret an item_code filter.
+async function branchStock(c: ErpConnection, today: string, timeout: () => number) {
+  const response = await stockRequest(
+    c,
+    "/api/method/frappe.desk.query_report.run",
+    {
+      report_name: "Stock Balance",
+      ignore_prepared_report: "1",
+      filters: JSON.stringify({ company: c.company, from_date: today, to_date: today }),
+    },
+    timeout(),
+  );
+  return rows(response?.message?.result);
+}
 // One balance report per matching branch, before ranking or paging results.
 async function availableCodes(c: ErpConnection, matches: Product[], today: string, timeout: () => number) {
   const positive = new Set<string>();
@@ -125,22 +140,7 @@ async function availableCodes(c: ErpConnection, matches: Product[], today: strin
   const invalid = new Set<string>();
   const totals = new Map<string, number>();
   try {
-    const response = await stockRequest(
-      c,
-      "/api/method/frappe.desk.query_report.run",
-      {
-        report_name: "Stock Balance",
-        ignore_prepared_report: "1",
-        filters: JSON.stringify({
-          company: c.company,
-          from_date: today,
-          to_date: today,
-          ...(matches.length === 1 ? { item_code: matches[0].code } : {}),
-        }),
-      },
-      timeout(),
-    );
-    for (const row of rows(response?.message?.result)) {
+    for (const row of await branchStock(c, today, timeout)) {
       const code = clean(row.item_code);
       if (!units.has(code)) continue;
       try {
@@ -388,7 +388,10 @@ export async function productReport(
       };
     };
     if (mode === "prices") return readPrice();
-    const stock = await report("Stock Balance", today);
+    // Re-read after a selection. Only ask for zero-balance rows if absent.
+    const currentStock = await branchStock(c, today, timeout);
+    let stock = currentStock.filter((row) => clean(row.item_code) === code);
+    if (!stock.length) stock = await report("Stock Balance", today);
     if (!stock.length) throw Error("no balance");
     const warehouses = new Map<string, number>();
     for (const r of stock) {
