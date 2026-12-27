@@ -4,7 +4,7 @@ import { stockRequest } from "./erpnext-stock";
 import { branchOptions, toWesternDigits } from "./whatsapp-branch-dialogue-policy";
 import { amount, shift } from "./sales-command";
 
-export type Product = { code: string; name: string; unit: string; ids: string[] };
+export type Product = { code: string; name: string; group: string; unit: string; ids: string[] };
 type Row = Record<string, unknown>;
 const fmt = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 3 });
 const clean = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -17,8 +17,63 @@ const words = (s: string) =>
     .replace(/[\u064B-\u065Fـ]/g, "")
     .replace(/[^\p{L}\p{N}.]+/gu, " ")
     .trim();
+// ERP item groups are authoritative. Codes overlap across groups and branches.
+export const stockCategories = [
+  ["marble", "🪨 ألواح رخام", ["الواح رخام", "الواح الرخام"]],
+  ["granite", "🪨 ألواح جرانيت", ["الواح جرانيت", "الواح الجرانيت"]],
+  ["quartz", "💎 ألواح كوارتز", ["الواح كوارتز", "الواح الكوارتز"]],
+  [
+    "tiles",
+    "🔲 ترابيع وأرضيات",
+    [
+      "ترابيع وارضيات",
+      "ترابيع",
+      "الترابيع",
+      "تربيعات",
+      "التربيعات",
+      "تربيع",
+      "التربيع",
+      "ارضيات",
+      "الارضيات",
+    ],
+  ],
+  ["stairs", "🪜 دروج", ["دروج", "الدروج", "درج", "الدرج", "سلالم"]],
+  [
+    "mirrors",
+    "📐 مرايا الدروج",
+    ["مرايا الدروج", "مرايا الدرج", "مرايا درج", "مرايات درج", "مرايا", "مرايات", "المرايا", "المرايات"],
+  ],
+  ["strips", "▤ شرائح", ["شرائح", "الشرائح"]],
+  ["all", "🔍 البحث في الكل", ["البحث في الكل"]],
+] as const;
+export type StockCategory = (typeof stockCategories)[number][0];
+export function stockQuery(text: string) {
+  for (const [category, , aliases] of stockCategories) {
+    for (const alias of aliases) {
+      if (text === alias || text.startsWith(alias + " "))
+        return { category, query: text.slice(alias.length).trim() };
+    }
+  }
+  return { category: undefined, query: text };
+}
+function commercialGroup(group: string, name: string): StockCategory | null {
+  const g = words(group);
+  if (!g || /(?:^| )(?:ال)?(?:قص|خدمات|خدمه|تشغيل|تشغيليه|غيار|صيانه)(?: |$)/.test(g)) return null;
+  if (g.includes("الدرج والمرايا") || g.includes("الدرج و المرايا")) {
+    const item = words(name);
+    if (/^(?:ال)?مراي/.test(item)) return "mirrors";
+    if (/^(?:ال)?درج/.test(item)) return "stairs";
+    return "all";
+  }
+  if (g.includes("الدرج")) return "stairs";
+  if (g.includes("مرايا") || g.includes("مرايات")) {
+    return "mirrors";
+  }
+  const type = stockQuery(g.replace(/^مجموعه /, "")).category;
+  return type ?? "all";
+}
 const synonyms = [
-  ["داني", "دانى", "دينو", "dino", "dani", "dany", "danny"],
+  ["داني", "دانى", "داينو", "دينو", "dino", "dani", "dany", "danny"],
   ["رويال", "ريال", "royale", "royal"],
 ];
 function tokens(s: string) {
@@ -28,7 +83,7 @@ function tokens(s: string) {
   return words(s).split(/ +/).filter(Boolean);
 }
 function identity(p: Product) {
-  return JSON.stringify([p.code, p.name, p.unit]);
+  return JSON.stringify([p.code, p.name, p.unit, p.group]);
 }
 const label = (id: string) => branchOptions.find((b) => b.id === id)?.label ?? id;
 async function run<T>(ids: string[], work: (c: ErpConnection, timeout: () => number) => Promise<T>) {
@@ -55,7 +110,7 @@ async function run<T>(ids: string[], work: (c: ErpConnection, timeout: () => num
   await Promise.all([worker(), worker(), worker()]);
   return results;
 }
-export async function searchProducts(ids: string[], query: string) {
+export async function searchProducts(ids: string[], query: string, category: StockCategory = "all") {
   const parts = tokens(words(query));
   if (!parts.length || parts.join("").length < 2) return { products: [], warning: "اكتب اسم أو كود أوضح." };
   const anchor = parts.reduce((a, b) => (a.length >= b.length ? a : b));
@@ -78,7 +133,7 @@ export async function searchProducts(ids: string[], query: string) {
         c,
         "/api/resource/Item",
         {
-          fields: '["item_code","item_name","stock_uom"]',
+          fields: '["item_code","item_name","stock_uom","item_group"]',
           filters: JSON.stringify([
             ["disabled", "=", 0],
             ["is_stock_item", "=", 1],
@@ -97,11 +152,15 @@ export async function searchProducts(ids: string[], query: string) {
           name = clean(row.item_name),
           unit = clean(row.stock_uom);
         if (!code || !name || !unit) throw Error("invalid");
+        const group = clean(row.item_group);
+        if (!group) throw Error("missing group");
+        const kind = commercialGroup(group, name);
+        if (!kind || (category !== "all" && kind !== category)) continue;
         const haystack = tokens(words(name + " " + code)).join(" ");
         if (
           parts.every((p) => (/^\d+$/.test(p) ? haystack.split(/[^0-9]+/).includes(p) : haystack.includes(p)))
         )
-          matches.push({ code, name, unit, ids: [c.id] });
+          matches.push({ code, name, unit, group, ids: [c.id] });
       }
       offset += res.data.length;
     }
@@ -124,7 +183,9 @@ export async function searchProducts(ids: string[], query: string) {
       a.name.localeCompare(b.name, "ar") ||
       a.code.localeCompare(b.code),
   );
+  const conflict = new Set(sorted.map((item) => item.code)).size !== sorted.length;
   const warning = [
+    conflict ? "⚠️ فيه كود بتسجيلات مختلفة. راجع الاسم والفرع قبل الاختيار." : "",
     missing.length ? "⚠️ بحث غير مكتمل في " + missing.join("، ") : "",
     sorted.length > 90 ? "أول 90 نتيجة فقط. زيد المقاس أو الكود." : "",
   ]

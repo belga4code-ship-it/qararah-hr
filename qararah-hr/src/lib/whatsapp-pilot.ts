@@ -14,7 +14,14 @@ import { centerInput, isCenterInput, starts } from "./whatsapp-center-input";
 import { pilotOptions, pilotPhone, type PilotList } from "./whatsapp-owner";
 import { ownerFinance } from "./whatsapp-owner-finance";
 import { periodReport } from "./whatsapp-period-report";
-import { searchProducts, productReport, type Product } from "./whatsapp-pilot-stock";
+import {
+  stockCategories,
+  stockQuery,
+  type StockCategory,
+  searchProducts,
+  productReport,
+  type Product,
+} from "./whatsapp-pilot-stock";
 import { fetchCustomerGroupCollections } from "./erpnext-group-collections";
 import { amount } from "./sales-command";
 import type { ReportExport } from "./whatsapp-report-export";
@@ -31,6 +38,7 @@ type Period = "month" | "week" | "branches";
 type Entry = { label: string; command: string; detail?: string };
 type ListSpec = { title: string; entries: Entry[] };
 type Trial = {
+  category?: StockCategory;
   card?: "receipts" | "debts" | "profit" | "balance";
   choices?: string[];
   page?: number;
@@ -195,7 +203,8 @@ export async function handlePilot(
       commands.some((c) => c.phrase === phrase))
   )
     return null;
-  if (!action && !choice && (!/[\p{L}]/u.test(phrase) || phrase.length > 96)) return null;
+  if (!action && !choice && ((!/[\p{L}]/u.test(phrase) && !/^\d{5,6}$/.test(raw)) || phrase.length > 96))
+    return null;
   if (!choice && explicit && (isReportAlias(phrase) || commands.some((c) => c.phrase === phrase)))
     return null;
 
@@ -346,7 +355,14 @@ export async function handlePilot(
     const chunk = products.slice(page, page + room - Number(more));
     const entries: Entry[] = chunk.map((item, i) => ({
       label: item.name,
-      detail: item.code + " · " + item.unit,
+      detail: [
+        item.code,
+        item.unit,
+        item.ids.map((id) => branchOptions.find((b) => b.id === id)?.label ?? id).join("، "),
+        item.group,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       command: "صنف " + (page + i + 1),
     }));
     if (more) entries.push({ label: "⬅ عرض باقي الأصناف", command: "الصفحة التالية" });
@@ -393,8 +409,20 @@ export async function handlePilot(
     return send("📊 مبيعات الشهر · مبيعات الأسبوع · مقارنة الفروع", ["month", "week", "branches"]);
   if (action === "finance")
     return send("💰 تحصيل الشهر · مديونيات الشهر · أرباح الشهر", ["receipts", "debts", "profit"]);
-  if (action === "stock")
-    return send("📦 ابعث اسم الصنف أو اكتب «بحث» وبعدها الكود. مثلاً داني رويال.", back);
+  if (action === "stock") {
+    if (!access.has("stock")) return denied();
+    return send(
+      "📦 اختار نوع المخزون، وبعدها ابعث اسم الصنف أو الكود.",
+      back,
+      {},
+      "stock",
+      {},
+      {
+        title: "تصنيفات المخزون",
+        entries: stockCategories.map(([, label, aliases]) => ({ label, command: aliases[0] })),
+      },
+    );
+  }
   if (action === "more")
     return send("تقدر تفتح التقارير القديمة أو تفحص الفروع. اكتب «كل التقارير» للقائمة الكاملة.", back);
   try {
@@ -587,13 +615,35 @@ export async function handlePilot(
     let product = choice ? trial.products?.[Number(choice[1]) - 1] : trial.selected;
     let warning = "";
     if (!choice && !action) {
-      const found = await searchProducts(ids("stock"), explicit?.[1] ?? phrase);
+      const parsed = stockQuery(
+        (explicit?.[1] ?? raw).replace(/^(?:نبي (?:نبحث|ندور)(?: علي| على| عن)?|دور علي|دور على) +/, ""),
+      );
+      let category = parsed.category;
+      if (!category && save) {
+        const { data, error } = await db
+          .from(table)
+          .select("state")
+          .eq("phone", phone)
+          .gt("expires_at", new Date().toISOString())
+          .maybeSingle();
+        if (error) return invalid;
+        category = data?.state?.pilot?.category;
+      }
+      const title = stockCategories.find(([key]) => key === category)?.[1];
+      if (!parsed.query && title)
+        return send(
+          title + "\nابعث اسم الصنف أو الكود. لتغيير النوع اضغط المخزون.",
+          ["stock", "home"],
+          { category },
+          "stock",
+        );
+      const found = await searchProducts(ids("stock"), parsed.query, category);
       warning = found.warning;
       if (!found.products.length)
         return send(
-          [warning, "ما لقيناش صنف مطابق. جرب الكود أو جزء من الاسم."].filter(Boolean).join("\n"),
+          [title, warning, "ما لقيناش صنف مطابق. جرب الكود أو جزء من الاسم."].filter(Boolean).join("\n"),
           ["stock", "home", "more"],
-          {},
+          { category },
           "stock",
         );
       if (found.products.length > 1) return results(found.products, 0, warning);

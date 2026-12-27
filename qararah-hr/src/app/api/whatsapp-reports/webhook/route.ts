@@ -49,7 +49,7 @@ export async function POST(request: Request) {
       const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
       if (!isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
         !commands?.some(item => normalizeCommand(item.phrase) === phrase)) {
-        if(phrase.length>96||!/[\p{L}]/u.test(phrase)||!pilotPhone(sender,await pilotSenderId(db,sender)))return;
+        if(phrase.length>96||(!/[\p{L}]/u.test(phrase) && !/^[0-9٠-٩۰-۹]{5,6}$/.test(phrase))||!pilotPhone(sender,await pilotSenderId(db,sender)))return;
         trialSearch=true;
       }
     }

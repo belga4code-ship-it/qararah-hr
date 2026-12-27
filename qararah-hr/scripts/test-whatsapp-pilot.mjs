@@ -26,7 +26,7 @@ function load(name, extra = {}, number = phone) {
 const owner = load("owner");
 const input = load("center-input");
 const day = "2026-03-12";
-const base = { item_code: "A1", item_name: "Dany Royal 60", stock_uom: "m2" };
+const base = { item_group: "الواح رخام", item_code: "A1", item_name: "Dany Royal 60", stock_uom: "m2" };
 const second = { ...base, item_code: "A2", item_name: "Dany Royal 120" };
 function fixture(catalog = [base, second]) {
   const calls = [];
@@ -89,7 +89,10 @@ function fixture(catalog = [base, second]) {
     "./erpnext-stock": {
       stockRequest: async (c, path, params) => {
         calls.push([c.id, path, params]);
-        if (path.endsWith("/Item")) return { data: params.limit_start === "0" ? catalog : [] };
+        if (path.endsWith("/Item"))
+          return {
+            data: params.limit_start === "0" ? (typeof catalog === "function" ? catalog(c.id) : catalog) : [],
+          };
         if (path.includes("Selling")) return { data: { selling_price_list: "standard" } };
         if (path.includes("Price"))
           return {
@@ -324,4 +327,94 @@ test("balance card keeps price, net sold, missing values and permission scope se
   calls.length = 0;
   assert.equal((await send("Dany Royal 60")).imageReport.rows[0][3], null);
   assert.ok(!calls.some(([, , params]) => params.report_name === "Item-wise Sales Register"));
+});
+
+const product = (item_code, item_group, item_name) => ({ ...base, item_code, item_group, item_name });
+const commercial = [
+  product("110010", "الواح رخام 2 سم", "ألواح داينو رويال"),
+  product("110011", "الواح جرانيت 3 سم", "دينو رويال"),
+  product("150010", "الواح كوارتز صناعي 3 سم", "داينو رويال"),
+  product("140678", "مجموعة الترابيع", "ترابيع دينورويال تركي لايت 30*60"),
+  product("160618", "مجموعة الدرج بدون مرايا", "داينو رويال 150 بدون مرايا"),
+  product("140235", "مجموعة الدرج والمرايا", "مرايات داينو رويال"),
+  product("120001", "شرائح جرانيت 3 سم", "دينو رويال"),
+];
+test("the eight stock choices use ERP groups, not the numeric prefix, and exclude noncommercial items", async () => {
+  const { send, calls } = fixture([
+    ...commercial,
+    ...[
+      "رخام قص",
+      "جرانيت قص",
+      "كوارتز قص",
+      "الخدمات",
+      "المواد التشغيلية و قطع الغيار",
+      "مواد التشغيل",
+      "قطع الغيار",
+    ].map((g, i) => product("41000" + i, g, "داينو رويال")),
+  ]);
+  for (const [i, p] of commercial.entries()) {
+    const menu = await send("المخزون");
+    assert.equal(rows(menu).length, 8);
+    const prompt = await select(send, menu, i + 1);
+    assert.match(prompt.text, /ابعث اسم الصنف/);
+    const result = await send("داني ريال");
+    assert.ok(result.text.includes(p.item_code), result.text);
+    assert.equal(result.imageReport.key, "pilot_balance");
+  }
+  await send("المخزون");
+  await send("٨");
+  assert.equal(rows(await send("داينو رويال")).length, 7);
+  assert.ok(
+    calls
+      .filter(([, path]) => path.endsWith("/Item"))
+      .every(([, , p]) => JSON.parse(p.fields).includes("item_group")),
+  );
+  assert.match((await send("410000")).text, /ما لقيناش/);
+});
+test("stock category survives a miss, resets on home, supports Arabic codes and direct searches", async () => {
+  const { send } = fixture(commercial);
+  await send("المخزون");
+  await send("٤");
+  assert.match((await send("160618")).text, /ما لقيناش/);
+  assert.match((await send("داني رويال")).text, /140678/);
+  await send("الدروج");
+  await send("00");
+  assert.match((await send("١٤٠٦٧٨")).text, /140678/);
+  assert.match((await send("أرضيات داينو رويال")).text, /140678/);
+  assert.match((await send("دروج داني رويال")).text, /160618/);
+});
+test("same code across branches stays separate for stair and mirror; no balance request to other branch", async () => {
+  const { send, calls } = fixture((id) => [
+    id === "gr"
+      ? product("140235", "مجموعة الدرج - قطع", "درج تندرا قري")
+      : product("140235", "مجموعة الدرج والمرايا", "مرايات تندرا قري"),
+  ]);
+  const list = await send("140235");
+  assert.match(list.text, /تسجيلات مختلفة/);
+  assert.equal(rows(list).length, 2);
+  assert.match(list.text, /السبعة/);
+  const stairs = await send("دروج تندرا");
+  assert.match(stairs.text, /درج تندرا/);
+  assert.ok(calls.every(([id, path]) => id === "gr" || path.endsWith("/Item")));
+});
+
+test("direct Libyan phrasing, service exclusions and category permission recheck", async () => {
+  const { send, user, calls } = fixture(commercial);
+  assert.match((await send("نبي نبحث على الترابيع داني رويال")).text, /140678/);
+  const menu = await send("المخزون");
+  user.allowed_commands = user.allowed_commands.filter((key) => !key.startsWith("stock"));
+  calls.length = 0;
+  assert.match((await select(send, menu, 4)).text, /صلاحية/);
+  assert.equal(calls.length, 0);
+  assert.equal(await send("١٤٠٦٧٨", "+10000000002"), null);
+});
+
+test("identical names and codes in distinct ERP groups never merge", async () => {
+  const { send } = fixture((id) => [
+    product("130096", id === "gr" ? "مجموعة الترابيع" : "الواح رخام", "داينو رويال"),
+  ]);
+  const menu = await send("130096");
+  assert.equal(rows(menu).length, 2);
+  assert.match(menu.text, /تسجيلات مختلفة/);
+  assert.match(menu.text, /مجموعة الترابيع/);
 });
