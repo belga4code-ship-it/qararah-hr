@@ -124,7 +124,21 @@ export function healthButtons(admin: boolean, details: boolean) {
     .map(([key, text]) => ({ id: "qararah.health." + key, text }));
   return { body: "اختار الفحص · 00 للرئيسية", buttons };
 }
-export function ownerButtonCommand(id: unknown) {
+export function ownerButtonCommand(id: unknown, phone = "") {
+  if (pilotPhone(phone) && typeof id === "string") {
+    const current =
+      /^qararah\.pilot\.(pick[1-9]\d?|movement|warehouses|prices|balance|download|pdf|excel)\.([a-f0-9]{32})$/.exec(
+        id,
+      );
+    if (current) {
+      const command = current[1].startsWith("pick")
+        ? "صنف " + current[1].slice(4)
+        : pilotOptions.find(([key]) => key === current[1])?.[2];
+      return command ? command + " #" + current[2] : undefined;
+    }
+    const option = pilotOptions.find(([key]) => "qararah.pilot." + key === id);
+    if (option) return option[2];
+  }
   return (
     healthReplies.find(([key]) => "qararah.health." + key === id)?.[2] ??
     quickReplies.find(([key]) => buttonId(key) === id)?.[2] ??
@@ -184,3 +198,31 @@ export function managementButtons(keys: Set<string>, page: string) {
   });
   return { body: "اختار شن تبي تشوف · 00 للرئيسية", buttons };
 }
+
+// Single opt-in on the server. Never infer trial access from position or ownership.
+export function pilotPhone(phone: string) {
+  return /^\+[1-9]\d{7,14}$/.test(phone) && phone === process.env.WHATSAPP_PILOT_PHONE;
+}
+export const pilotOptions = [
+  ["sales", "📊 المبيعات", "قسم المبيعات", "sales_center"],
+  ["finance", "💰 المالية", "المالية", "finance"],
+  ["stock", "📦 المخزون", "بحث المخزون", "stock"],
+  ["month", "📅 مبيعات الشهر", "مبيعات الشهر", "sales_center"],
+  ["week", "📅 مبيعات الأسبوع", "مبيعات الأسبوع", "sales_center"],
+  ["branches", "🏢 مقارنة الفروع", "مقارنة الفروع", "sales_center"],
+  ["receipts", "💵 تحصيل الشهر", "تحصيل الشهر", "customer_group_collections"],
+  ["debts", "📒 مديونيات الشهر", "مديونيات الشهر", "customer_group_collections"],
+  ["profit", "📈 أرباح الشهر", "أرباح الشهر", "customer_group_profit"],
+  ["movement", "📈 حركة الصنف", "حركة الصنف", "stock"],
+  ["warehouses", "🏢 المخازن", "مخازن الصنف", "stock"],
+  ["prices", "💵 الأسعار", "أسعار الصنف", "stock"],
+  ["reps", "🏆 المندوبين", "المندوبين", "reps_center"],
+  ["download", "📥 تحميل", "تحميل المبيعات", "sales_center"],
+  ["pdf", "📄 PDF", "ملف المبيعات PDF", "sales_center"],
+  ["excel", "📊 Excel", "ملف المبيعات Excel", "sales_center"],
+  ["home", "🏠 الرئيسية", "00", ""],
+  ["more", "📋 المزيد", "كل التقارير", ""],
+  ["health", "📡 فحص الفروع", "فحص الفروع", ""],
+  ["balance", "📦 الرصيد", "رصيد الصنف", "stock"],
+  ["overdue", "📒 المتأخرات", "ديون العملاء", "receivables"],
+] as const;

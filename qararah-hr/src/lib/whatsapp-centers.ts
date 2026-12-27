@@ -1,3 +1,4 @@
+import { handlePilot } from "@/lib/whatsapp-pilot";
 import { checkBranches, mayCheck, healthAdmin, healthScope, healthText } from "@/lib/whatsapp-branch-health";
 import { ownerFinance } from "@/lib/whatsapp-owner-finance";
 import { periodReport } from "@/lib/whatsapp-period-report";
@@ -9,6 +10,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   healthButtons,
+  pilotPhone,
   ownerMenu,
   ownerSummary,
   ownerButtons,
@@ -88,6 +90,10 @@ export async function handleCenter(
     source: null,
     text,
   });
+  if (simplified && user.owner_mode === false && pilotPhone(phone)) {
+    const pilot = await handlePilot(phone, phrase, user, commands, save, tripoliDate(), assertAccess);
+    if (pilot) return pilot;
+  }
   const mode = healthWords.get(input);
   if (mode) {
     const scope = healthScope(user, commands);

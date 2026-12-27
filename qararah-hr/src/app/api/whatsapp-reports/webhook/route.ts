@@ -1,4 +1,4 @@
-import { isHealthButton, ownerButtonCommand, cloudButtonPayload } from "@/lib/whatsapp-owner";
+import { pilotPhone, isHealthButton, ownerButtonCommand, cloudButtonPayload } from "@/lib/whatsapp-owner";
 import { ownerImage } from "@/lib/whatsapp-owner-image";
 import { canUseSimplifiedChannel, readOwnerVoice, cloudVoice, type CloudAudio } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
@@ -34,10 +34,10 @@ export async function POST(request: Request) {
     entry.changes?.flatMap(change => change.value?.messages || []) || []) || [];
   await Promise.all(messages.map(async message => {
     const audio = message.type === "audio" ? message.audio : undefined;
+    const sender = normalizePhone(message.from || "");
     const button = message.type === "interactive" && message.interactive?.type === "button_reply"
-      ? ownerButtonCommand(message.interactive.button_reply?.id) : undefined;
+      ? ownerButtonCommand(message.interactive.button_reply?.id,sender) : undefined;
     if (!message.id || !message.from || (!audio && !button && (message.type !== "text" || !message.text?.body))) return;
-    const sender = normalizePhone(message.from);
     if (!sender) return;
     let phrase = audio ? "[voice]" : button || normalizeCommand(message.text?.body || "");
     if (audio || button) {
@@ -45,10 +45,10 @@ export async function POST(request: Request) {
     } else {
       const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
       if (!isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
-        !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
+        !commands?.some(item => normalizeCommand(item.phrase) === phrase) && !(pilotPhone(sender) && phrase.length <= 96 && /[\p{L}]/u.test(phrase))) return;
     }
     const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
-      message_id: message.id, sender, command_text: phrase.slice(0, 500), status: "received",
+      message_id: message.id, sender, command_text: !audio && !button && pilotPhone(sender) ? "[pilot]" : phrase.slice(0, 500), status: "received",
     }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
     if (logError || !logged || logged.status !== "received") return;
     const operation = beginWhatsAppOperation(db, sender, phrase, text => sendWhatsAppText(sender, text));

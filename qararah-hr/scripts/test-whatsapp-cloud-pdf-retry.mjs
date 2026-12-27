@@ -13,6 +13,7 @@ test("Cloud saves a failed PDF and retries the snapshot without generating Excel
   const commands = { select() { return this; }, eq() { return this; }, then(resolve) { resolve({ data: [] }); } };
   const db = { from: name => name === "whatsapp_report_settings" ? settings : name === "whatsapp_report_commands" ? commands : chain };
   const mocks = {
+    "@/lib/whatsapp-owner": { pilotPhone: () => false },
     "@/lib/whatsapp-busy": { isEnabledWhatsAppSender: async () => true, beginWhatsAppOperation: () => ({ stopWaiting() {}, release() {} }) },
     "@/lib/whatsapp-center-input": { isCenterInput: () => false },
     "@/lib/supabase/admin": { createAdminClient: () => db },

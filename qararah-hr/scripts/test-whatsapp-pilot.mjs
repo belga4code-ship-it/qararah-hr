@@ -1,0 +1,207 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import * as policy from "../src/lib/whatsapp-report-policy.ts";
+import * as branches from "../src/lib/whatsapp-branch-dialogue-policy.ts";
+import * as sales from "../src/lib/sales-command.ts";
+const phone = "+10000000001";
+const modules = {
+  "./whatsapp-report-policy": policy,
+  "./whatsapp-branch-dialogue-policy": branches,
+  "@/lib/whatsapp-branch-dialogue-policy": branches,
+  "./sales-command": sales,
+};
+function load(name, extra = {}, number = phone) {
+  const out = {};
+  const source = readFileSync("src/lib/whatsapp-" + name + ".ts", "utf8");
+  const code = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  new Function("require", "exports", "process", code)((key) => extra[key] ?? modules[key], out, {
+    env: { WHATSAPP_PILOT_PHONE: number },
+  });
+  return out;
+}
+const owner = load("owner");
+const input = load("center-input");
+const day = "2026-03-12";
+const base = { item_code: "A1", item_name: "Dany Royal 60", stock_uom: "m2" };
+const second = { ...base, item_code: "A2", item_name: "Dany Royal 120" };
+function fixture() {
+  const calls = [];
+  let session;
+  const user = {
+    name: "demo",
+    enabled: true,
+    owner_mode: false,
+    simplified_reports: true,
+    branch_id: "holding",
+  };
+  const commands = [
+    "stock",
+    "sales_center",
+    "customer_group_collections",
+    "customer_group_profit",
+    "receivables",
+    "reps_center",
+  ].flatMap((key) =>
+    ["gr", "sabaa"].map((id) => ({ branch_id: id, report_key: key, enabled: true, phrase: key + id })),
+  );
+  user.allowed_commands = commands.map((c) => c.phrase);
+  const db = {
+    from(table) {
+      return {
+        select() {
+          return this;
+        },
+        eq() {
+          return table === "whatsapp_report_commands" ? { data: commands } : this;
+        },
+        gt() {
+          return this;
+        },
+        maybeSingle() {
+          return { data: table === "whatsapp_report_users" ? user : session };
+        },
+        upsert(data) {
+          session = data;
+          return {};
+        },
+      };
+    },
+  };
+  const stock = load("pilot-stock", {
+    "./erpnext-sales": {
+      branchConnections: async () =>
+        ["sabaa", "gr", "holding"].map((id) => ({
+          id,
+          url: "https://example.invalid",
+          key: "mock",
+          secret: "mock",
+          company: id,
+        })),
+    },
+    "./erpnext-stock": {
+      stockRequest: async (c, path, params) => {
+        calls.push([c.id, path, params]);
+        if (path.endsWith("/Item")) return { data: params.limit_start === "0" ? [base, second] : [] };
+        if (path.includes("Selling")) return { data: { selling_price_list: "standard" } };
+        if (path.includes("Price"))
+          return {
+            data: [
+              { ...base, customer: "private", price_list: "standard", currency: "LYD", price_list_rate: 333 },
+              { ...base, price_list: "standard", currency: "LYD", price_list_rate: 81 },
+            ],
+          };
+        const filters = JSON.parse(params.filters);
+        assert.equal(filters.company, c.id);
+        if (c.id === "sabaa") throw Error("sensitive value");
+        const common = { ...base, item_code: filters.item_code };
+        return {
+          message: {
+            result:
+              params.report_name === "Stock Balance"
+                ? [
+                    { ...common, warehouse: "Store A", bal_qty: 80 },
+                    { ...common, warehouse: "Store B", bal_qty: 20 },
+                  ]
+                : [
+                    { ...common, posting_date: "2026-03-05", stock_qty: 30 },
+                    { ...common, posting_date: "2026-03-06", stock_qty: -5 },
+                    { ...common, posting_date: "2026-02-03", stock_qty: 20 },
+                    { ...common, posting_date: "2026-02-20", stock_qty: 30 },
+                  ],
+          },
+        };
+      },
+    },
+  });
+  const pilot = load("pilot", {
+    "./supabase/admin": { createAdminClient: () => db },
+    "./whatsapp-owner": owner,
+    "./whatsapp-center-input": input,
+    "./whatsapp-group-interaction": { parseGroupInteraction: () => null },
+    "./whatsapp-branch-dialogue-store": { cancelBranchDialogue: async () => {} },
+    "./whatsapp-pilot-stock": stock,
+    "./whatsapp-period-report": { periodReport: async (ids, period) => ({ summary: [period, ...ids] }) },
+    "./whatsapp-owner-finance": { ownerFinance: async (access, mode) => mode + Object.keys(access) },
+    "./erpnext-group-collections": {
+      fetchCustomerGroupCollections: async (id) => ({
+        asOf: day,
+        receiptsAvailable: true,
+        rows: [
+          { currency: id === "gr" ? "LYD" : "USD", openingDebt: 20, closingDebt: 40, totalCashReceived: 15 },
+        ],
+      }),
+    },
+  });
+  const send = (text, number = phone, save = true) =>
+    pilot.handlePilot(number, text, user, commands, save, day, () => {});
+  const click = (menu, index) => send(owner.ownerButtonCommand(menu.quickMenu.buttons[index].id, phone));
+  return { send, click, user, calls, stock, commands };
+}
+test("single number only, no owner takeover or interference with legacy interactions", async () => {
+  const { send, user, calls } = fixture();
+  assert.equal(await send("داني رويال", "+10000000002"), null);
+  assert.equal(owner.ownerButtonCommand("qararah.pilot.sales", "+10000000002"), undefined);
+  assert.equal(load("owner", {}, "").pilotPhone(phone), false);
+  assert.equal(await send("مخزون السبعة"), null);
+  assert.equal(await send("كل التقارير"), null);
+  assert.equal(await send("فحص الفروع"), null);
+  assert.equal(await send("2"), null);
+  user.owner_mode = true;
+  assert.equal(await send("السلام عليكم"), null);
+  user.owner_mode = false;
+  user.simplified_reports = false;
+  assert.equal(await send("داني رويال"), null);
+  assert.equal(calls.length, 0);
+});
+test("sales menu, weekly PDF and separate currencies for receipts and debt", async () => {
+  const { send, click } = fixture();
+  const home = await send("السلام عليكم");
+  assert.deepEqual(
+    home.quickMenu.buttons.map((b) => b.text),
+    ["📊 المبيعات", "💰 المالية", "📦 المخزون"],
+  );
+  const weekly = await click(await click(home, 0), 1);
+  assert.match(weekly.text, /week/);
+  const download = await click(weekly, 2);
+  assert.deepEqual((await click(download, 0)).document.formats, ["pdf"]);
+  const finance = await click(home, 1);
+  const receipts = await click(finance, 0);
+  assert.match(receipts.text, /15 LYD/);
+  assert.match(receipts.text, /15 USD/);
+  assert.doesNotMatch(receipts.text, /30 LYD/);
+  assert.match((await click(finance, 1)).text, /الرصيد الحالي 40/);
+  assert.match((await click(finance, 2)).text, /profitcustomer_group_profit/);
+  assert.equal((await send("مبيعات الشهر", phone, false)).imageReport, undefined);
+});
+test("Arabic and English search, variants, warehouses, returns and superseded buttons", async () => {
+  const { send, click, calls } = fixture();
+  const choices = await send("داني ريال");
+  assert.equal(choices.quickMenu.buttons.length, 2);
+  const stock = await click(choices, 0);
+  assert.match(stock.text, /100 m2/);
+  assert.match(stock.text, /البيانات مش متاحة/);
+  assert.doesNotMatch(stock.text, /sensitive/);
+  assert.match((await click(stock, 2)).text, /Store B/);
+  assert.match((await click(stock, 1)).text, /انتهت/);
+  const direct = await send("داني رويال 60");
+  assert.match(direct.text, /Dany Royal 60/);
+  const motion = await click(direct, 1);
+  assert.match(motion.text, /25 مقابل 20/);
+  assert.match(motion.text, /تقديرية 2 شهر/);
+  const price = await click(await send("Dany Royal 60"), 0);
+  assert.match(price.text, /81 LYD/);
+  assert.doesNotMatch(price.text, /333|private/);
+  assert.ok(calls.every(([id]) => id !== "holding"));
+});
+test("removed stock grant makes an old choice unusable", async () => {
+  const { send, click, commands, calls } = fixture();
+  const choices = await send("داني رويال");
+  commands.find((c) => c.phrase === "stockgr").enabled = false;
+  const count = calls.length;
+  assert.match((await click(choices, 1)).text, /صلاحية/);
+  assert.equal(calls.length, count);
+});

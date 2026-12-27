@@ -41,6 +41,7 @@ test("QR and Cloud share a sender lock through evaluation, delivery and retry", 
     };
   } };
   const mocks = {
+    "@/lib/whatsapp-owner": { pilotPhone: () => false },
     "@/lib/supabase/admin": { createAdminClient: () => db },
     "@/lib/whatsapp-report-policy": policy,
     "@/lib/whatsapp-branch-dialogue-policy": dialogue,

@@ -1,4 +1,4 @@
-import { isHealthButton, ownerButtonCommand } from "@/lib/whatsapp-owner";
+import { pilotPhone, isHealthButton, ownerButtonCommand } from "@/lib/whatsapp-owner";
 import { ownerImage } from "@/lib/whatsapp-owner-image";
 import { canUseSimplifiedChannel, readOwnerVoice, qrVoice } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
@@ -103,7 +103,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   if (audio && !/@(s\.whatsapp\.net|lid)$/.test(found.jid)) return;
   const content = message.message;
   const interactive = content.templateButtonReplyMessage || content.buttonsResponseMessage || content.interactiveResponseMessage;
-  const button = interactive ? ownerButtonCommand(getInteractiveResponse(content)?.id) : undefined;
+  const button = interactive ? ownerButtonCommand(getInteractiveResponse(content)?.id,found.phone) : undefined;
   if (interactive && (!button || audio)) return;
   let phrase = audio ? "[voice]" : button || normalizeCommand(message.message.conversation || message.message.extendedTextMessage?.text || "");
   if (!phrase) return;
@@ -115,10 +115,10 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   } else {
     const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
     if (!isCatalogRequest(phrase) && !isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
-      !commands?.some(item => normalizeCommand(item.phrase) === phrase)) return;
+      !commands?.some(item => normalizeCommand(item.phrase) === phrase) && !(pilotPhone(found.phone) && phrase.length <= 96 && /[\p{L}]/u.test(phrase))) return;
   }
   const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
-    message_id: `qr:${message.key.id}`, sender: found.phone, command_text: phrase.slice(0, 500), status: "received",
+    message_id: `qr:${message.key.id}`, sender: found.phone, command_text: !audio && !button && pilotPhone(found.phone) ? "[pilot]" : phrase.slice(0, 500), status: "received",
   }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
   if (logError || !logged || logged.status !== "received") return;
   const operation = beginWhatsAppOperation(db, found.phone, phrase, text => socket.sendMessage(found.jid, { text }));
