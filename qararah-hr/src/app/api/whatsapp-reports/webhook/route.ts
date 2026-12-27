@@ -1,4 +1,4 @@
-import { pilotPhone, isHealthButton, ownerButtonCommand, cloudButtonPayload } from "@/lib/whatsapp-owner";
+import { pilotSenderId, pilotPhone, isHealthButton, ownerButtonCommand, cloudButtonPayload } from "@/lib/whatsapp-owner";
 import { ownerImage } from "@/lib/whatsapp-owner-image";
 import { canUseSimplifiedChannel, readOwnerVoice, cloudVoice, type CloudAudio } from "@/lib/whatsapp-owner-voice";
 import { beginWhatsAppOperation, isEnabledWhatsAppSender } from "@/lib/whatsapp-busy";
@@ -35,20 +35,24 @@ export async function POST(request: Request) {
   await Promise.all(messages.map(async message => {
     const audio = message.type === "audio" ? message.audio : undefined;
     const sender = normalizePhone(message.from || "");
-    const button = message.type === "interactive" && message.interactive?.type === "button_reply"
-      ? ownerButtonCommand(message.interactive.button_reply?.id,sender) : undefined;
+    const buttonId=message.type==="interactive" && message.interactive?.type==="button_reply" ? message.interactive.button_reply?.id : undefined;
+    const button=buttonId?ownerButtonCommand(buttonId,sender,typeof buttonId==="string"&&buttonId.startsWith("qararah.pilot.")?await pilotSenderId(db,sender):undefined):undefined;
     if (!message.id || !message.from || (!audio && !button && (message.type !== "text" || !message.text?.body))) return;
     if (!sender) return;
     let phrase = audio ? "[voice]" : button || normalizeCommand(message.text?.body || "");
+    let trialSearch=false;
     if (audio || button) {
       if (!await canUseSimplifiedChannel(db, sender, audio ? "voice" : button && isHealthButton(button) ? "health" : "visual")) return;
     } else {
       const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
       if (!isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
-        !commands?.some(item => normalizeCommand(item.phrase) === phrase) && !(pilotPhone(sender) && phrase.length <= 96 && /[\p{L}]/u.test(phrase))) return;
+        !commands?.some(item => normalizeCommand(item.phrase) === phrase)) {
+        if(phrase.length>96||!/[\p{L}]/u.test(phrase)||!pilotPhone(sender,await pilotSenderId(db,sender)))return;
+        trialSearch=true;
+      }
     }
     const { data: logged, error: logError } = await db.from("whatsapp_report_logs").upsert({
-      message_id: message.id, sender, command_text: !audio && !button && pilotPhone(sender) ? "[pilot]" : phrase.slice(0, 500), status: "received",
+      message_id: message.id, sender, command_text: trialSearch ? "[pilot]" : phrase.slice(0, 500), status: "received",
     }, { onConflict: "message_id", ignoreDuplicates: true }).select("id,status").maybeSingle();
     if (logError || !logged || logged.status !== "received") return;
     const operation = beginWhatsAppOperation(db, sender, phrase, text => sendWhatsAppText(sender, text));

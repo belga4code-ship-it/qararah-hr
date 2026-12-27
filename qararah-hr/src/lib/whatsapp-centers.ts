@@ -35,6 +35,7 @@ import { centerReps } from "@/lib/whatsapp-center-reps";
 
 type Command = Parameters<typeof helpMenu>[1][number];
 type User = Parameters<typeof helpMenu>[0] & {
+  id?: string;
   name: string;
   owner_mode?: boolean;
   simplified_reports?: boolean;
@@ -90,7 +91,7 @@ export async function handleCenter(
     source: null,
     text,
   });
-  if (simplified && user.owner_mode === false && pilotPhone(phone)) {
+  if (simplified && user.owner_mode === false && pilotPhone(phone,user.id)) {
     const pilot = await handlePilot(phone, phrase, user, commands, save, tripoliDate(), assertAccess);
     if (pilot) return pilot;
   }

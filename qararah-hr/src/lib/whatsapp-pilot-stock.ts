@@ -18,10 +18,11 @@ const words = (s: string) =>
     .replace(/[^\p{L}\p{N}.]+/gu, " ")
     .trim();
 const synonyms = [
-  ["داني", "دانى", "dani", "dany", "danny"],
+  ["داني", "دانى", "دينو", "dino", "dani", "dany", "danny"],
   ["رويال", "ريال", "royale", "royal"],
 ];
 function tokens(s: string) {
+  s = s.replace(/داني\s*و\s*ريال/g, "داني رويال");
   for (const group of synonyms)
     for (const spelling of group) s = s.replaceAll(spelling, " " + group[0] + " ");
   return words(s).split(/ +/).filter(Boolean);

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { createAdminClient } from "./supabase/admin";
 import type { ReportExport } from "./whatsapp-report-export";
 
 const actions = [
@@ -124,8 +126,8 @@ export function healthButtons(admin: boolean, details: boolean) {
     .map(([key, text]) => ({ id: "qararah.health." + key, text }));
   return { body: "اختار الفحص · 00 للرئيسية", buttons };
 }
-export function ownerButtonCommand(id: unknown, phone = "") {
-  if (pilotPhone(phone) && typeof id === "string") {
+export function ownerButtonCommand(id: unknown, phone = "", accountId?: string) {
+  if (pilotPhone(phone, accountId) && typeof id === "string") {
     const current =
       /^qararah\.pilot\.(pick[1-9]\d?|movement|warehouses|prices|balance|download|pdf|excel)\.([a-f0-9]{32})$/.exec(
         id,
@@ -199,9 +201,37 @@ export function managementButtons(keys: Set<string>, page: string) {
   return { body: "اختار شن تبي تشوف · 00 للرئيسية", buttons };
 }
 
-// Single opt-in on the server. Never infer trial access from position or ownership.
-export function pilotPhone(phone: string) {
-  return /^\+[1-9]\d{7,14}$/.test(phone) && phone === process.env.WHATSAPP_PILOT_PHONE;
+// The approved pair is bound to both the random registration UUID and the normalized phone.
+// No contact details are stored here. Replacing either value invalidates automatic activation.
+const approvedPilot = "dacddd4d9f46bb13964f9b7fca9e89aaf47492c1e39089a244f26bd208c0b472";
+export function pilotPhone(phone: string, accountId?: string) {
+  if (!/^\+[1-9]\d{7,14}$/.test(phone)) return false;
+  const configured = process.env.WHATSAPP_PILOT_PHONE;
+  if (configured !== undefined) return configured === phone;
+  return (
+    !!accountId &&
+    createHash("sha256")
+      .update("qararah-wa-pilot-v1:" + accountId + ":" + phone)
+      .digest("hex") === approvedPilot
+  );
+}
+// Only called for pilot button IDs and unrecognized text. The report still checks every grant.
+export async function pilotSenderId(db: ReturnType<typeof createAdminClient>, phone: string) {
+  if (process.env.WHATSAPP_PILOT_PHONE !== undefined) return undefined;
+  const { data, error } = await db
+    .from("whatsapp_report_users")
+    .select("id,enabled,branch_id,owner_mode,simplified_reports")
+    .eq("phone", phone)
+    .maybeSingle();
+  if (
+    !error &&
+    data?.enabled &&
+    data.branch_id === "holding" &&
+    data.owner_mode === false &&
+    data.simplified_reports === true
+  )
+    return data.id as string;
+  return undefined;
 }
 export const pilotOptions = [
   ["sales", "📊 المبيعات", "قسم المبيعات", "sales_center"],

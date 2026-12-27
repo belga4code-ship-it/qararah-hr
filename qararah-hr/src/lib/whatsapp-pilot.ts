@@ -20,6 +20,7 @@ import { amount } from "./sales-command";
 import type { ReportExport } from "./whatsapp-report-export";
 
 type User = NonNullable<Parameters<typeof canRunCommand>[0]> & {
+  id?: string;
   name: string;
   owner_mode?: boolean;
   simplified_reports?: boolean;
@@ -123,7 +124,7 @@ export async function handlePilot(
   today: string,
   assertAccess: () => void,
 ) {
-  if (!pilotPhone(phone) || !usesSimplifiedReports(user) || user.owner_mode !== false) return null;
+  if (!pilotPhone(phone, user.id) || !usesSimplifiedReports(user) || user.owner_mode !== false) return null;
   const token = phrase.match(/ #([a-f0-9]{32})$/)?.[1];
   const raw = centerInput(token ? phrase.slice(0, -34) : phrase);
   const action = starts.get(raw) === "home" ? "home" : aliases.get(raw);
@@ -212,7 +213,7 @@ export async function handlePilot(
         const [fresh, grants] = await Promise.all([
           db
             .from("whatsapp_report_users")
-            .select("enabled,branch_id,allowed_commands,owner_mode,simplified_reports")
+            .select("id,enabled,branch_id,allowed_commands,owner_mode,simplified_reports")
             .eq("phone", phone)
             .maybeSingle(),
           db
@@ -224,6 +225,8 @@ export async function handlePilot(
           fresh.error ||
           grants.error ||
           !fresh.data ||
+          fresh.data.id !== user.id ||
+          !pilotPhone(phone, fresh.data.id) ||
           fresh.data.owner_mode !== false ||
           !usesSimplifiedReports(fresh.data) ||
           !grants.data

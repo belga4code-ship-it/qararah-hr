@@ -575,7 +575,7 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
   const phone = normalizePhone(sender);
   const raw = normalizeCommand(phrase);
   let commandText = legacyRequests.get(centerInput(raw)) || raw;
-  const { data: user, error: userError } = await db.from("whatsapp_report_users").select("name,branch_id,enabled,allowed_commands,owner_mode,simplified_reports,greet_summary")
+  const { data: user, error: userError } = await db.from("whatsapp_report_users").select("id,name,branch_id,enabled,allowed_commands,owner_mode,simplified_reports,greet_summary")
     .eq("phone", phone || "invalid").maybeSingle();
   if (userError) throw userError;
   if (!user?.enabled) return { status: "denied" as const, userName: null, reportKey: null, branch: null, source: null, text: "" };

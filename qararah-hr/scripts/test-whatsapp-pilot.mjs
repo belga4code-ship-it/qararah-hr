@@ -205,3 +205,18 @@ test("removed stock grant makes an old choice unusable", async () => {
   assert.match((await click(choices, 1)).text, /صلاحية/);
   assert.equal(calls.length, count);
 });
+
+test("catalog spelling for Dino Royal matches both joined and separate Arabic words",async()=>{
+  const stock=load("pilot-stock",{
+    "./erpnext-sales":{branchConnections:async()=>[{id:"gr",company:"demo",url:"https://example.invalid",key:"mock",secret:"mock"}]},
+    "./erpnext-stock":{stockRequest:async(c,path,params)=>({data:params.limit_start==="0"?[
+      {...base,item_name:"ألواح دينورويال تركي  3 سم"},
+      {...second,item_name:"ترابيع دينو رويال ايطالي 20*90"},
+      {...base,item_code:"X",item_name:"ألواح جرانيت امبريال قولد"}
+    ]:[]})}
+  });
+  for(const q of ["داني ريال","داني رويال","دانيوريال","Dino Royal","دينورويال"]){
+    assert.equal((await stock.searchProducts(["gr"],q)).products.length,2,q);
+  }
+  assert.equal((await stock.searchProducts(["gr"],"دينو رويال 3 سم")).products.length,1);
+});
