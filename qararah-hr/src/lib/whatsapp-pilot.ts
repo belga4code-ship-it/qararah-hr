@@ -358,7 +358,9 @@ export async function handlePilot(
       detail: [
         item.code,
         item.unit,
-        item.ids.map((id) => branchOptions.find((b) => b.id === id)?.label ?? id).join("، "),
+        (item.availableIds ?? item.ids)
+          .map((id) => branchOptions.find((b) => b.id === id)?.label ?? id)
+          .join("، "),
         item.group,
       ]
         .filter(Boolean)
@@ -637,11 +639,13 @@ export async function handlePilot(
           { category },
           "stock",
         );
-      const found = await searchProducts(ids("stock"), parsed.query, category);
+      const found = await searchProducts(ids("stock"), parsed.query, category, today);
       warning = found.warning;
       if (!found.products.length)
         return send(
-          [title, warning, "ما لقيناش صنف مطابق. جرب الكود أو جزء من الاسم."].filter(Boolean).join("\n"),
+          [title, warning, "ما لقيناش صنف مطابق برصيد موجب مؤكّد. جرّب الكود أو جزء من الاسم."]
+            .filter(Boolean)
+            .join("\n"),
           ["stock", "home", "more"],
           { category },
           "stock",

@@ -28,7 +28,7 @@ const input = load("center-input");
 const day = "2026-03-12";
 const base = { item_group: "الواح رخام", item_code: "A1", item_name: "Dany Royal 60", stock_uom: "m2" };
 const second = { ...base, item_code: "A2", item_name: "Dany Royal 120" };
-function fixture(catalog = [base, second]) {
+function fixture(catalog = [base, second], balances) {
   const calls = [];
   let session;
   const user = {
@@ -105,6 +105,16 @@ function fixture(catalog = [base, second]) {
           return { data: [{ item_code: "A1", posting_date: "2026-03-05" }] };
         const filters = JSON.parse(params.filters);
         assert.equal(filters.company, c.id);
+        if (params.report_name === "Stock Balance" && !filters.include_zero_stock_items) {
+          const items = typeof catalog === "function" ? catalog(c.id) : catalog;
+          return {
+            message: {
+              result: balances
+                ? balances(c.id, items)
+                : items.map((item) => ({ ...item, warehouse: "Demo", bal_qty: 100 })),
+            },
+          };
+        }
         if (c.id === "sabaa") throw Error("sensitive value");
         const common = { ...base, item_code: filters.item_code };
         return {
@@ -223,22 +233,29 @@ test("catalog spelling for Dino Royal matches both joined and separate Arabic wo
       ],
     },
     "./erpnext-stock": {
-      stockRequest: async (c, path, params) => ({
-        data:
-          params.limit_start === "0"
-            ? [
-                { ...base, item_name: "ألواح دينورويال تركي  3 سم" },
-                { ...second, item_name: "ترابيع دينو رويال ايطالي 20*90" },
-                { ...base, item_code: "X", item_name: "ألواح جرانيت امبريال قولد" },
-              ]
-            : [],
-      }),
+      stockRequest: async (c, path, params) =>
+        params.report_name === "Stock Balance"
+          ? {
+              message: {
+                result: [base, second].map((item) => ({ ...item, warehouse: "Demo", bal_qty: 10 })),
+              },
+            }
+          : {
+              data:
+                params.limit_start === "0"
+                  ? [
+                      { ...base, item_name: "ألواح دينورويال تركي  3 سم" },
+                      { ...second, item_name: "ترابيع دينو رويال ايطالي 20*90" },
+                      { ...base, item_code: "X", item_name: "ألواح جرانيت امبريال قولد" },
+                    ]
+                  : [],
+            },
     },
   });
   for (const q of ["داني ريال", "داني رويال", "دانيوريال", "Dino Royal", "دينورويال"]) {
-    assert.equal((await stock.searchProducts(["gr"], q)).products.length, 2, q);
+    assert.equal((await stock.searchProducts(["gr"], q, "all", day)).products.length, 2, q);
   }
-  assert.equal((await stock.searchProducts(["gr"], "دينو رويال 3 سم")).products.length, 1);
+  assert.equal((await stock.searchProducts(["gr"], "دينو رويال 3 سم", "all", day)).products.length, 1);
 });
 
 const rows = (menu) => menu.listMenu.sections[0].rows;
@@ -393,6 +410,7 @@ test("same code across branches stays separate for stair and mirror; no balance 
   assert.match(list.text, /تسجيلات مختلفة/);
   assert.equal(rows(list).length, 2);
   assert.match(list.text, /السبعة/);
+  calls.length = 0;
   const stairs = await send("دروج تندرا");
   assert.match(stairs.text, /درج تندرا/);
   assert.ok(calls.every(([id, path]) => id === "gr" || path.endsWith("/Item")));
@@ -417,4 +435,44 @@ test("identical names and codes in distinct ERP groups never merge", async () =>
   assert.equal(rows(menu).length, 2);
   assert.match(menu.text, /تسجيلات مختلفة/);
   assert.match(menu.text, /مجموعة الترابيع/);
+});
+
+test("search hides zero, negative and net-zero balances before pagination and names only stocked branches", async () => {
+  const items = Array.from({ length: 100 }, (_, i) => ({ ...base, item_code: String(130000 + i) }));
+  const { send, calls } = fixture(items, (id, items) =>
+    items.flatMap((item, i) => [
+      { ...item, warehouse: "A", bal_qty: i === 0 ? 10 : i === 1 ? -1 : i >= 98 && id === "gr" ? 5 : 0 },
+      { ...item, warehouse: "B", bal_qty: i === 0 ? -10 : 0 },
+    ]),
+  );
+  const result = await send("داني رويال");
+  assert.equal(rows(result).length, 2);
+  assert.match(result.text, /130098/);
+  assert.match(result.text, /130099/);
+  assert.doesNotMatch(result.text, /130000|130001|السبعة/);
+  const reports = calls.filter(([, , p]) => p.report_name === "Stock Balance");
+  assert.equal(reports.length, 2);
+  for (const [company, , p] of reports)
+    assert.deepEqual(JSON.parse(p.filters), { company, from_date: day, to_date: day });
+});
+test("direct numeric lookup never opens a zero card; outages are reported separately", async () => {
+  const { send, calls } = fixture([product("140678", "مجموعة الترابيع", "ترابيع دينورويال")], (id, items) => {
+    if (id === "sabaa") throw Error("private");
+    return [{ ...items[0], warehouse: "A", bal_qty: 0 }];
+  });
+  const result = await send("١٤٠٦٧٨");
+  assert.match(result.text, /بحث غير مكتمل في السبعة/);
+  assert.match(result.text, /ما لقيناش صنف مطابق برصيد موجب/);
+  assert.doesNotMatch(result.text, /private|140678/);
+  assert.equal(result.imageReport, undefined);
+  assert.ok(calls.every(([, path, p]) => path.endsWith("/Item") || p.report_name === "Stock Balance"));
+});
+test("an invalid warehouse cannot turn a partial balance into available stock", async () => {
+  const { send } = fixture([base], () => [
+    { ...base, warehouse: "A", bal_qty: 8 },
+    { ...base, warehouse: "B", bal_qty: null },
+  ]);
+  const result = await send("داني رويال");
+  assert.match(result.text, /بحث غير مكتمل/);
+  assert.equal(result.imageReport, undefined);
 });

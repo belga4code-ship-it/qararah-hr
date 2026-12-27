@@ -4,7 +4,14 @@ import { stockRequest } from "./erpnext-stock";
 import { branchOptions, toWesternDigits } from "./whatsapp-branch-dialogue-policy";
 import { amount, shift } from "./sales-command";
 
-export type Product = { code: string; name: string; group: string; unit: string; ids: string[] };
+export type Product = {
+  code: string;
+  name: string;
+  group: string;
+  unit: string;
+  ids: string[];
+  availableIds: string[];
+};
 type Row = Record<string, unknown>;
 const fmt = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 3 });
 const clean = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -110,7 +117,56 @@ async function run<T>(ids: string[], work: (c: ErpConnection, timeout: () => num
   await Promise.all([worker(), worker(), worker()]);
   return results;
 }
-export async function searchProducts(ids: string[], query: string, category: StockCategory = "all") {
+// One balance report per matching branch, before ranking or paging results.
+async function availableCodes(c: ErpConnection, matches: Product[], today: string, timeout: () => number) {
+  const positive = new Set<string>();
+  if (!matches.length) return { positive, incomplete: false };
+  const units = new Map(matches.map((p) => [p.code, p.unit]));
+  const invalid = new Set<string>();
+  const totals = new Map<string, number>();
+  try {
+    const response = await stockRequest(
+      c,
+      "/api/method/frappe.desk.query_report.run",
+      {
+        report_name: "Stock Balance",
+        ignore_prepared_report: "1",
+        filters: JSON.stringify({
+          company: c.company,
+          from_date: today,
+          to_date: today,
+          ...(matches.length === 1 ? { item_code: matches[0].code } : {}),
+        }),
+      },
+      timeout(),
+    );
+    for (const row of rows(response?.message?.result)) {
+      const code = clean(row.item_code);
+      if (!units.has(code)) continue;
+      try {
+        if (!clean(row.warehouse) || (row.stock_uom && row.stock_uom !== units.get(code)))
+          throw Error("unit");
+        totals.set(code, (totals.get(code) ?? 0) + amount(row.bal_qty));
+      } catch {
+        invalid.add(code);
+      }
+    }
+  } catch {
+    return { positive, incomplete: true };
+  }
+  for (const [code, qty] of totals) {
+    if (!invalid.has(code) && Number(qty.toFixed(3)) > 0) positive.add(code);
+  }
+  return { positive, incomplete: invalid.size > 0 };
+}
+
+export async function searchProducts(
+  ids: string[],
+  query: string,
+  category: StockCategory | undefined,
+  today: string,
+) {
+  category ??= "all";
   const parts = tokens(words(query));
   if (!parts.length || parts.join("").length < 2) return { products: [], warning: "اكتب اسم أو كود أوضح." };
   const anchor = parts.reduce((a, b) => (a.length >= b.length ? a : b));
@@ -127,6 +183,7 @@ export async function searchProducts(ids: string[], query: string, category: Sto
       ["item_code", "item_name"].map((field) => [field, "like", "%" + t + "%"]),
     );
     const matches: Product[] = [];
+    let limited = true;
     let offset = 0;
     for (let i = 0; i < 6; i++) {
       const res = await stockRequest(
@@ -146,7 +203,10 @@ export async function searchProducts(ids: string[], query: string, category: Sto
         timeout(),
       );
       if (!Array.isArray(res?.data)) throw Error("items");
-      if (!res.data.length) return { matches, limited: false };
+      if (!res.data.length) {
+        limited = false;
+        break;
+      }
       for (const row of res.data) {
         const code = clean(row.item_code),
           name = clean(row.item_name),
@@ -160,11 +220,13 @@ export async function searchProducts(ids: string[], query: string, category: Sto
         if (
           parts.every((p) => (/^\d+$/.test(p) ? haystack.split(/[^0-9]+/).includes(p) : haystack.includes(p)))
         )
-          matches.push({ code, name, unit, group, ids: [c.id] });
+          matches.push({ code, name, unit, group, ids: [c.id], availableIds: [] });
       }
       offset += res.data.length;
     }
-    return { matches, limited: true };
+    const { positive, incomplete } = await availableCodes(c, matches, today, timeout);
+    for (const item of matches) if (positive.has(item.code)) item.availableIds.push(c.id);
+    return { matches, limited: limited || incomplete };
   });
   const products = new Map<string, Product>();
   const missing: string[] = [];
@@ -174,15 +236,20 @@ export async function searchProducts(ids: string[], query: string, category: Sto
       const key = identity(item),
         existing = products.get(key);
       if (!existing) products.set(key, item);
-      else if (!existing.ids.includes(id)) existing.ids.push(id);
+      else if (!existing.ids.includes(id)) {
+        existing.ids.push(id);
+        existing.availableIds.push(...item.availableIds);
+      }
     }
   }
-  const sorted = [...products.values()].sort(
-    (a, b) =>
-      Number(words(b.code) === words(query)) - Number(words(a.code) === words(query)) ||
-      a.name.localeCompare(b.name, "ar") ||
-      a.code.localeCompare(b.code),
-  );
+  const sorted = [...products.values()]
+    .filter((item) => item.availableIds.length)
+    .sort(
+      (a, b) =>
+        Number(words(b.code) === words(query)) - Number(words(a.code) === words(query)) ||
+        a.name.localeCompare(b.name, "ar") ||
+        a.code.localeCompare(b.code),
+    );
   const conflict = new Set(sorted.map((item) => item.code)).size !== sorted.length;
   const warning = [
     conflict ? "⚠️ فيه كود بتسجيلات مختلفة. راجع الاسم والفرع قبل الاختيار." : "",
