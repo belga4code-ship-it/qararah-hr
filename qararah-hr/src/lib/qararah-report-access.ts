@@ -9,7 +9,6 @@ export async function qararahReportReader() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return null;
   if (user.id === QARARAH_REPORT_VIEWER_ID) return { supabase, user, canManage: true };
-  if (user.email?.toLowerCase() !== "esaa@qararah.test") return null;
 
   // The same database check protects report rows and verifies the active HR link.
   const { data, error } = await supabase.rpc("is_qararah365_reader");
