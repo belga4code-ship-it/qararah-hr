@@ -1,3 +1,4 @@
+import { usesManagerMenu } from "@/lib/workspace-display";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -17,6 +18,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  const compact = usesManagerMenu(user.email);
   const { data: profile } = await loadAccessProfile<{ full_name: string | null; role: string; user_roles?: string[] | null; additional_permissions?: string[] | null }>(supabase, user.id, "full_name,role,user_roles,additional_permissions", "full_name,role");
   if (!profile) redirect("/setup-required");
   const roles = [...new Set([profile.role, ...((profile.user_roles as string[] | null) ?? [])])];
@@ -66,7 +68,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
       <main className="attendance-page page-content" dir="rtl">
         <section className="attendance-welcome">
           <div><p className="eyebrow">متابعة الدوام</p><h1>الحضور والانصراف</h1><p className="welcome-copy">الفترة المحددة: {periodSummary} · سجلات الحضور والانصراف المستوردة.</p></div>
-          <div className="attendance-page-actions">{isHR && <Link className="secondary-button" href="/attendance/devices">أجهزة البصمة والمزامنة</Link>}{canExportAttendanceReport && <AttendancePunchExport from={rangeStart} to={rangeEnd} />}<MonthlyTardinessExport month={selectedMonth} canExport={canExportReports} />{(isHR || isAuditor || isBranchManager || permissions.includes("reports.view_all") || permissions.includes("reports.export")) && <Link className="secondary-button" href="/attendance/report">إنشاء التقرير الأسبوعي</Link>}{canImportAttendance && <Link className="primary-button" href="/attendance/import"><span>⇧</span> استيراد ملف الحضور</Link>}</div>
+          <div className="attendance-page-actions">{!compact && isHR && <Link className="secondary-button" href="/attendance/devices">أجهزة البصمة والمزامنة</Link>}{canExportAttendanceReport && <AttendancePunchExport from={rangeStart} to={rangeEnd} />}<MonthlyTardinessExport month={selectedMonth} canExport={canExportReports} />{(isHR || isAuditor || isBranchManager || permissions.includes("reports.view_all") || permissions.includes("reports.export")) && <Link className="secondary-button" href="/attendance/report">إنشاء التقرير الأسبوعي</Link>}{!compact && canImportAttendance && <Link className="primary-button" href="/attendance/import"><span>⇧</span> استيراد ملف الحضور</Link>}</div>
         </section>
 
         <div className="attendance-stats">

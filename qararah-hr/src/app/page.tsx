@@ -1,3 +1,4 @@
+import { usesManagerMenu } from "@/lib/workspace-display";
 import Link from "next/link";
 import { connection } from "next/server";
 import { loadAccessProfile } from "@/lib/supabase/profile";
@@ -33,6 +34,7 @@ export default async function Home() {
 
   const { data: profile } = await loadAccessProfile<{full_name:string | null;role:string;branch_id:string | null;employee_id:string | null}>(supabase,user.id,"full_name,role,branch_id,employee_id,user_roles,additional_permissions","full_name,role,branch_id,employee_id");
   if (!profile) redirect("/setup-required");
+  const compact = usesManagerMenu(user.email);
   const roles = [...new Set([profile.role,...((profile.user_roles as string[] | null) ?? [])])];
   const permissions = (profile.additional_permissions as string[] | null) ?? [];
   const isBranchManager = roles.includes("branch_manager");
@@ -57,7 +59,7 @@ export default async function Home() {
   const reminderEnd = reminderEndDate.toISOString().slice(0, 10);
 
   const requestSummary = async () => {
-    if (!canReviewRequests) return { requests: [] as PendingRequest[], count: 0 };
+    if (compact || !canReviewRequests) return { requests: [] as PendingRequest[], count: 0 };
     const [{ data: directSteps }, { data: sharedSteps }] = await Promise.all([
       supabase.from("hr_event_approval_steps").select("event_id").eq("status", "pending").eq("approver_profile_id", user.id),
       supabase.from("hr_event_approval_steps").select("event_id").eq("status", "pending").contains("approver_profile_ids", [user.id]),
@@ -72,7 +74,7 @@ export default async function Home() {
   };
 
   const evaluationSummary = async () => {
-    if (!canEvaluateAssigned) return { evaluations: [] as Array<{ id: string; name: string; employeeNumber: string }>, count: 0 };
+    if (compact || !canEvaluateAssigned) return { evaluations: [] as Array<{ id: string; name: string; employeeNumber: string }>, count: 0 };
     const monthStart = `${new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Tripoli", year: "numeric", month: "2-digit" }).format(now)}-01`;
     const { data: assignmentData } = await supabase.from("employee_evaluators")
       .select("employee_id,evaluator_profile_id,evaluator_employee_id")
@@ -93,10 +95,10 @@ export default async function Home() {
   };
 
   const [{ data: reminderData }, { count: overdueCount }, requestResult, evaluationResult] = await Promise.all([
-    supabase.from("employee_goal_tasks")
+    compact ? Promise.resolve({ data: [] }) : supabase.from("employee_goal_tasks")
       .select("id,title,due_date,goal:employee_goals!inner(title,employee:employees!inner(full_name,first_name,last_name,employee_number))")
       .eq("is_completed", false).not("due_date", "is", null).lte("due_date", reminderEnd).order("due_date").limit(12),
-    isHeadOffice
+    !compact && isHeadOffice
       ? supabase.from("employee_goal_tasks").select("id", { count: "exact", head: true }).eq("is_completed", false).not("due_date", "is", null).lt("due_date", today)
       : Promise.resolve({ count: 0 }),
     requestSummary(),
@@ -172,9 +174,9 @@ export default async function Home() {
   return (
     <EmployeeWorkspace userName={displayName} email={user.email ?? ""} roleLabel={roleLabel} breadcrumb="الرئيسية" initialAccessProfile={profile}>
         <div className="page-content">
-          <div className="welcome-row"><div><p className="eyebrow">{todayLabel}</p><h1>الرئيسية</h1><p className="welcome-copy">نظرة عامة على شؤون الموظفين والحضور في الفروع المصرح بها لحسابك.</p></div>{profile.role !== "employee" && <Link className="primary-button" href="/employees"><span>♙</span> إدارة الموظفين</Link>}</div>
+          <div className="welcome-row"><div><p className="eyebrow">{todayLabel}</p><h1>الرئيسية</h1><p className="welcome-copy">نظرة عامة على شؤون الموظفين والحضور في الفروع المصرح بها لحسابك.</p></div>{profile.role !== "employee" && <Link className="primary-button" href="/employees"><span>♙</span> {compact ? "عرض الموظفين" : "إدارة الموظفين"}</Link>}</div>
 
-          <section className="work-inbox" aria-label="صندوق مهامك">
+          {!compact && <section className="work-inbox" aria-label="صندوق مهامك">
             <div className="work-inbox-heading"><div><span className="work-inbox-icon">✓</span><span><h2>صندوق مهامك</h2><small>الطلبات والتقييمات ومواعيد المهام التي تحتاج متابعتك</small></span></div><span className="work-inbox-count">{toWesternDigits(inboxTaskCount)} مهمة</span></div>
             {inboxTasks.length ? <div className="work-inbox-list">{[...inboxTasks].sort((a, b) => Number(Boolean(b.stale)) - Number(Boolean(a.stale)) || Number(b.urgent) - Number(a.urgent)).slice(0, 9).map((task) => <article className={`work-inbox-item ${task.kind}${task.urgent ? " urgent" : ""}${task.stale ? " stale" : ""}`} key={task.id}>
               <span className="work-inbox-item-icon" aria-hidden="true">{task.kind === "request" ? "◷" : task.kind === "evaluation" ? "☆" : task.kind === "goal" ? "◎" : "◉"}</span>
@@ -183,7 +185,7 @@ export default async function Home() {
               <Link href={task.href} aria-label={`${task.label}: ${task.title}`}>فتح <span aria-hidden="true">←</span></Link>
             </article>)}</div> : <p className="work-inbox-empty">ما عندكش مهام مستحقة الآن. ستظهر هنا الطلبات والتقييمات ومواعيد المهام عند الحاجة.</p>}
             {hasMoreInboxTasks && <div className="work-inbox-footer">{managerRequestCount > 5 && <Link href="/effects">عرض الطلبات <span aria-hidden="true">←</span></Link>}{managerEvaluationCount > managerEvaluations.length && <Link href="/evaluations">عرض التقييمات <span aria-hidden="true">←</span></Link>}{goalReminders.length > 4 && <Link href="/goals">عرض مهام الأهداف <span aria-hidden="true">←</span></Link>}{reviewCount > 0 && <Link href="/attendance">فتح الحضور <span aria-hidden="true">←</span></Link>}</div>}
-          </section>
+          </section>}
 
           <div className="stats-grid">
             <article className="stat-card"><div className="stat-top"><span className="stat-label">الموظفون النشطون</span><span className="stat-icon blue">♙</span></div><div className="stat-value">{employees.length}</div><div className="stat-foot"><span>حسب بيانات قاعدة الشركة</span></div></article>

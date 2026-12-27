@@ -1,3 +1,4 @@
+import { usesManagerMenu, workspaceMenu } from "@/lib/workspace-display";
 import Link from "next/link";
 import Image from "next/image";
 import type { ReactNode } from "react";
@@ -91,8 +92,9 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
     if (href === "/meeting-followup") return isHeadOfficeMisrata;
     return false;
   };
-  const roleDisplay = [...new Set([...(accessProfile?.user_roles as string[] | null ?? []), accessProfile?.role].filter((role): role is string => Boolean(role)))].map((role) => roleNames[role] ?? role).join(" · ") || roleLabel;
-  const visibleNavigation = navigation.filter((item): item is typeof item & { href: string } => typeof item.href === "string" && canSee(item.href));
+  const compact = usesManagerMenu(email);
+  const roleDisplay = compact ? "المدير" : [...new Set([...(accessProfile?.user_roles as string[] | null ?? []), accessProfile?.role].filter((role): role is string => Boolean(role)))].map((role) => roleNames[role] ?? role).join(" · ") || roleLabel;
+  const visibleNavigation = workspaceMenu(navigation.filter((item): item is typeof item & { href: string } => typeof item.href === "string" && canSee(item.href)), compact);
   const mobileItems = visibleNavigation;
   return <main className={`app-shell employee-shell${isBasicEmployee ? " mobile-employee-shell" : ""}`} dir="rtl">
     <aside className="sidebar employee-sidebar">
@@ -104,9 +106,9 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
       <div className="employee-sidebar-footer"><div className="employee-sidebar-user"><span className="employee-sidebar-avatar">{userName.trim().charAt(0) || "م"}</span><div><strong>{userName}</strong><small>{roleDisplay}</small></div></div><div className="employee-sidebar-status"><i />نظام الموارد البشرية</div><LogoutButton /></div>
     </aside>
     <section className="workspace employee-workspace">
-      <header className="topbar"><div className="breadcrumb"><Link href="/">نظام الموارد البشرية</Link><span>/</span>{breadcrumb}</div>{canSee("/employees") && <EmployeeQuickSearch initialValue={searchValue} />}<div className="mobile-account-actions"><LogoutButton /></div><div className="profile"><div className="avatar">{userName.trim().charAt(0) || "م"}</div><div><strong>{userName}</strong><span>{roleDisplay} · {email}</span></div></div></header>
+      <header className="topbar"><div className="breadcrumb"><Link href="/">نظام الموارد البشرية</Link><span>/</span>{breadcrumb}</div>{(!compact || breadcrumb === "الرئيسية" || breadcrumb === "الموظفون") && canSee("/employees") && <EmployeeQuickSearch initialValue={searchValue} />}<div className="mobile-account-actions"><LogoutButton /></div><div className="profile"><div className="avatar">{userName.trim().charAt(0) || "م"}</div><div><strong>{userName}</strong><span>{roleDisplay} · {email}</span></div></div></header>
       {children}
     </section>
-    <MobileWorkspaceNavigation items={mobileItems} roleLabel={roleLabel} breadcrumb={breadcrumb} />
+    <MobileWorkspaceNavigation compact={compact} items={mobileItems} roleLabel={roleLabel} breadcrumb={breadcrumb} />
   </main>;
 }
