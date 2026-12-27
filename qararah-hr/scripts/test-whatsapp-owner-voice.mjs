@@ -99,7 +99,7 @@ test("Cloud rejects untrusted media origins, paths, metadata and oversized strea
 });
 
 const controls=compile("lib/whatsapp-owner.ts")();
-async function simulate(provider, { button, user = {}, env = enabled, transcript = "شن بعنا اليوم؟",
+async function simulate(provider, { pilotCard, button, user = {}, env = enabled, transcript = "شن بعنا اليوم؟",
   revoke = false, failure, text = false, duplicate = false } = {}) {
   const events = [], logs = [], requests = [], commands = [];
   const owner = { enabled: true, branch_id: "holding", owner_mode: true, ...user };
@@ -130,6 +130,7 @@ async function simulate(provider, { button, user = {}, env = enabled, transcript
       return Response.json({ id: "mock-image" });
     }
     if (url.endsWith("/messages")) {
+      if (failure === "message") return new Response(null,{status:400});
       const data=JSON.parse(options.body);
       events.push(data.interactive?.action.buttons.map(b=>b.reply.id) || data.image.id);
     }
@@ -156,7 +157,7 @@ async function simulate(provider, { button, user = {}, env = enabled, transcript
         commands.push(command);
         if(controls.isHealthButton(command))return {status:"success",text:"health",reportKey:"branch_health",quickMenu:controls.healthButtons(true,false)};
         if (revoke === "report") owner.owner_mode = false;
-        return { status: "success", text: "summary", imageReport: {}, ...(button?{quickMenu:controls.ownerButtons(new Set(["sales_center"]),"menu")}:{}) };
+        return { status: "success", text: "summary", imageReport: pilotCard ? {key:"pilot_profit"} : {}, ...(button?{quickMenu:controls.ownerButtons(new Set(["sales_center"]),"menu")}:{}) };
       },
     },
     "@whiskeysockets/baileys": { getInteractiveResponse, downloadContentFromMessage: async () => {
@@ -230,6 +231,13 @@ for (const provider of ["cloud", "qr"]) {
       assert.equal(requests.at(-2)[1].body.get("file").type, "image/png");
       assert.deepEqual(events, ["transcribe", "summary", "render", "upload", "mock-image"]);
     } else assert.deepEqual(events, ["download", "transcribe", "summary", "render", Buffer.from("mock PNG")]);
+  });
+  test(provider + " pilot sends only the chart with text fallback on failure",async()=>{
+    for (const failure of [undefined,"render","send",...(provider==="cloud"?["message"]:[])]) {
+      const {events} = await simulate(provider,{pilotCard:true,text:true,failure});
+      assert.equal(events[0],"render");
+      assert.equal(events.filter(e=>e==="summary").length,failure?1:0,JSON.stringify({failure,events}));
+    }
   });
   test(provider + " preserves successful text on image generation and transport failures", async () => {
     for (const failure of ["render", "send"]) {

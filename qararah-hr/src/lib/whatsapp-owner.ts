@@ -131,7 +131,7 @@ export function ownerButtonCommand(id: unknown, phone = "", accountId?: string) 
     const row = /^qararah\.pilot\.row(10|[1-9])\.([a-f0-9]{32})$/.exec(id);
     if (row) return "اختيار القائمة " + row[1] + " #" + row[2];
     const current =
-      /^qararah\.pilot\.(pick[1-9]\d?|movement|warehouses|prices|balance|download|pdf|excel)\.([a-f0-9]{32})$/.exec(
+      /^qararah\.pilot\.(pick[1-9]\d?|movement|warehouses|prices|balance|download|details|cardPdf|pdf|excel)\.([a-f0-9]{32})$/.exec(
         id,
       );
     if (current) {
@@ -256,6 +256,8 @@ export const pilotOptions = [
   ["more", "📋 المزيد", "كل التقارير", ""],
   ["health", "📡 فحص الفروع", "فحص الفروع", ""],
   ["balance", "📦 الرصيد", "رصيد الصنف", "stock"],
+  ["details", "📄 التفاصيل", "تفاصيل الصورة", ""],
+  ["cardPdf", "📥 PDF", "تحميل الصورة pdf", ""],
   ["sixSales", "📊 مبيعات آخر 6 شهور", "مبيعات الصنف ستة شهور", "stock"],
   ["lastSale", "🕐 آخر عملية بيع", "آخر بيع للصنف", "stock"],
   ["results", "↩ نتائج البحث", "نتائج البحث", "stock"],

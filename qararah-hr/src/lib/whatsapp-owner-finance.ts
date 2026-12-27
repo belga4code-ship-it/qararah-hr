@@ -104,6 +104,7 @@ export async function ownerFinance(
   access: Record<string, string[]>,
   mode: "finance" | "attention" | "profit" | "alerts",
   today: string,
+  onProfit?: (id: string, unit: string, gross: number, margin: number | null, delta: number | null) => void,
 ): Promise<string> {
   const flags = mode === "attention" || mode === "alerts";
   if (!/^20\d\d-\d\d-\d\d$/.test(today) || !Number.isFinite(Date.parse(today)) || shift(today, 0) !== today)
@@ -135,6 +136,7 @@ export async function ownerFinance(
       const lines: string[] = [];
       for (const [unit, { gross, margin }] of current) {
         const old = prior?.get(unit);
+        if (mode === "profit" && !signal.aborted) onProfit?.(id, unit, gross, margin, old ? gross - old.gross : null);
         if (flags) {
           if (margin == null || old?.margin == null) continue;
           if (old.margin - margin >= 2)

@@ -117,7 +117,7 @@ function fixture(catalog = [base, second]) {
                     { ...common, posting_date: "2026-03-06", stock_qty: -5 },
                     { ...common, posting_date: "2026-02-03", stock_qty: 20 },
                     { ...common, posting_date: "2026-02-20", stock_qty: 30 },
-                  ],
+                  ].filter((row) => row.posting_date >= filters.from_date),
           },
         };
       },
@@ -289,4 +289,39 @@ test("six monthly net quantities and latest posted sale", async () => {
   assert.match(months.text, /2026-03 · 25 m2/);
   assert.match(months.text, /2026-02 · 50 m2/);
   assert.match((await select(send, months, 5)).text, /2026-03-05/);
+});
+
+test("monthly cards split currencies, refresh PDF grants and reject stale details", async () => {
+  const { send, click, user } = fixture();
+  const receipts = await send("تحصيل الشهر");
+  assert.equal(receipts.imageReport.key, "pilot_receipts");
+  assert.deepEqual(
+    receipts.imageReport.rows.map((r) => r.slice(1)),
+    [
+      ["LYD", 15],
+      ["USD", 15],
+    ],
+  );
+  const details = await click(receipts, 0);
+  assert.match(details.text, /15 USD/);
+  assert.equal(details.imageReport, undefined);
+  assert.match((await click(receipts, 1)).text, /انتهت/);
+  const debt = await send("مديونيات الشهر");
+  const pdf = await click(debt, 1);
+  assert.deepEqual(pdf.document.rows[0].slice(2), [20, 40, 20]);
+  assert.deepEqual(pdf.document.formats, ["pdf"]);
+  assert.equal(pdf.document.retryPermissions.length, 2);
+  user.allowed_commands = [];
+  assert.equal((await click(pdf, 1)).document, undefined);
+});
+test("balance card keeps price, net sold, missing values and permission scope separate", async () => {
+  const { send, user, calls } = fixture();
+  const item = await send("Dany Royal 60");
+  assert.deepEqual(item.imageReport.rows[0].slice(1), ["m2", 100, 25, "81 LYD"]);
+  assert.equal(item.imageReport.rows[1][2], null);
+  assert.equal((await select(send, item, 9)).document.key, "pilot_balance");
+  user.allowed_commands = user.allowed_commands.filter((k) => !k.startsWith("sales_center"));
+  calls.length = 0;
+  assert.equal((await send("Dany Royal 60")).imageReport.rows[0][3], null);
+  assert.ok(!calls.some(([, , params]) => params.report_name === "Item-wise Sales Register"));
 });

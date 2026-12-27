@@ -31,6 +31,7 @@ type Period = "month" | "week" | "branches";
 type Entry = { label: string; command: string; detail?: string };
 type ListSpec = { title: string; entries: Entry[] };
 type Trial = {
+  card?: "receipts" | "debts" | "profit" | "balance";
   choices?: string[];
   page?: number;
   warning?: string;
@@ -59,7 +60,7 @@ const aliases = new Map<string, Action>([
   ["الرئيسيه", "home"],
 ]);
 
-async function monthlyFinance(ids: string[], today: string, debt: boolean) {
+async function monthlyFinance(ids: string[], today: string, debt: boolean, rows: ReportExport["rows"]) {
   const from = today.slice(0, 8) + "01";
   const lines = ["*" + (debt ? "مديونيات الشهر" : "تحصيل الشهر") + "* · " + from + " – " + today];
   const totals = new Map<string, { open: number; end: number; paid: number }>();
@@ -90,6 +91,7 @@ async function monthlyFinance(ids: string[], today: string, debt: boolean) {
         }
         const result: string[] = [];
         for (const [unit, v] of grouped) {
+          rows.push([id, unit, ...(debt ? [v.open, v.end, v.end - v.open] : [v.paid])]);
           const sum = totals.get(unit) ?? { open: 0, end: 0, paid: 0 };
           sum.open += v.open;
           sum.end += v.end;
@@ -175,7 +177,7 @@ export async function handlePilot(
   } else if (listReply) return invalid;
   const token = phrase.match(/ #([a-f0-9]{32})$/)?.[1];
   const raw = centerInput(token ? phrase.slice(0, -34) : phrase);
-  const action = starts.get(raw) === "home" ? "home" : aliases.get(raw);
+  let action = starts.get(raw) === "home" ? "home" : aliases.get(raw);
   if (action === "reps" || action === "health" || raw === "كل التقارير") return null;
   const choice = /^صنف (\d{1,2})$/.exec(raw);
   const explicit = /^(?:ابحث عن|بحث|صنف|مخزون)\s+(.+)$/.exec(raw);
@@ -265,16 +267,14 @@ export async function handlePilot(
       options.splice(
         0,
         options.length,
-        ...trial.products
-          .slice(trial.page ?? 0, (trial.page ?? 0) + 3)
-          .map((_, i) => ({
-            id: "qararah.pilot.pick" + ((trial.page ?? 0) + i + 1) + "." + nonce,
-            text: "صنف " + (i + 1),
-          })),
+        ...trial.products.slice(trial.page ?? 0, (trial.page ?? 0) + 3).map((_, i) => ({
+          id: "qararah.pilot.pick" + ((trial.page ?? 0) + i + 1) + "." + nonce,
+          text: "صنف " + (i + 1),
+        })),
       );
-    } else if (trial.selected || trial.period) {
+    } else if (trial.selected || trial.period || trial.card) {
       for (const item of options)
-        if (/\.(movement|warehouses|prices|balance|download|pdf|excel)$/.test(item.id))
+        if (/\.(movement|warehouses|prices|balance|download|details|cardPdf|pdf|excel)$/.test(item.id))
           item.id += "." + nonce;
     }
     if (!options.length) options.push({ id: "qararah.pilot.home", text: "🏠 الرئيسية" });
@@ -403,6 +403,8 @@ export async function handlePilot(
       choice ||
       (action &&
         [
+          "details",
+          "cardPdf",
           "results",
           "next",
           "prev",
@@ -430,6 +432,72 @@ export async function handlePilot(
       }
       if (token && token !== trial.token) return expired();
     }
+    const output = action === "details" || action === "cardPdf" ? action : "image";
+    if (output !== "image") {
+      if (!trial.card) return expired();
+      action = trial.card;
+    }
+    const rows: ReportExport["rows"] = [];
+    function card(
+      kind: NonNullable<Trial["card"]>,
+      key: string,
+      title: string,
+      columns: string[],
+      state: Trial = {},
+      spec?: ListSpec,
+      note = "",
+    ) {
+      const stock = kind === "balance";
+      const branches = ids(key);
+      const table = branches.flatMap((id) => {
+        const name = branchOptions.find((b) => b.id === id)?.label ?? id;
+        const matches = rows.filter((row) => row[0] === id);
+        return matches.length
+          ? matches.map((row) => [name, ...row.slice(1)])
+          : [[name, ...columns.slice(1).map(() => null)]];
+      });
+      const report: ReportExport = {
+        key: "pilot_" + kind,
+        branchId: "holding",
+        branch: "الفروع المصرح بها",
+        title,
+        period: stock ? today : today.slice(0, 8) + "01 – " + today,
+        source: "ERPNext",
+        updatedAt: today,
+        columns,
+        rows: table,
+        summary: [
+          note,
+          table.some((r) => r.includes(null)) ? "بيانات جزئية • الإجمالي للمتاح فقط" : "",
+        ].filter(Boolean),
+      };
+      let payload: Payload = {};
+      if (output === "image") payload = { imageReport: report };
+      if (output === "cardPdf") {
+        const retryPermissions = commands
+          .filter(
+            (c) =>
+              (c.report_key === key || (stock && c.report_key === "sales_center")) &&
+              branches.includes(c.branch_id) &&
+              canRunCommand(user, c),
+          )
+          .map((c) => c.phrase);
+        if (!retryPermissions.length) return denied();
+        payload = {
+          document: { ...report, formats: ["pdf"], retryPermissions },
+          retryCommand: retryPermissions[0],
+        };
+      }
+      return send(
+        output === "cardPdf" ? title + " · " + today : summary,
+        stock ? ["prices", "movement", "warehouses"] : ["details", "cardPdf", "home"],
+        { ...state, card: kind },
+        key,
+        payload,
+        spec,
+      );
+    }
+    let summary = "";
     if (action === "results" || action === "prev" || action === "next") {
       const offset = trial.page ?? 0;
       const page =
@@ -486,21 +554,33 @@ export async function handlePilot(
     }
     if (action === "receipts" || action === "debts") {
       if (!access.has("customer_group_collections")) return denied();
-      return send(
-        await monthlyFinance(ids("customer_group_collections"), today, action === "debts"),
-        ["overdue", "finance", "home"],
-        {},
-        "customer_group_collections",
-      );
+      const debt = action === "debts";
+      summary = await monthlyFinance(ids("customer_group_collections"), today, debt, rows);
+      return card(action, "customer_group_collections", debt ? "مديونيات الشهر" : "تحصيل الشهر", [
+        "الفرع",
+        "العملة",
+        ...(debt ? ["أول الشهر", "الحالي", "التغيّر"] : ["المقبوضات"]),
+      ]);
     }
     if (action === "profit" || action === "overdue") {
       const key = action === "profit" ? "customer_group_profit" : "receivables";
       if (!access.has(key)) return denied();
-      const summary = await ownerFinance(
+      summary = await ownerFinance(
         { [key]: ids(key) },
         action === "profit" ? "profit" : "finance",
         today,
+        (...row) => rows.push(row),
       );
+      if (action === "profit")
+        return card(
+          "profit",
+          key,
+          "الربح الإجمالي الأولي",
+          ["الفرع", "العملة", "الربح", "الهامش %", "التغيّر"],
+          {},
+          undefined,
+          summary.split("\n")[1] || "",
+        );
       return send(summary, ["finance", "more", "home"], {}, key);
     }
     if (!access.has("stock")) return denied();
@@ -532,7 +612,18 @@ export async function handlePilot(
       (id) => !["movement", "lastSale", "sixSales"].includes(mode) || ids("sales_center").includes(id),
     );
     if (!product.ids.every((id) => scope.includes(id))) return denied();
-    const report = await productReport(product, scope, today, mode);
+    const report = await productReport(
+      product,
+      scope,
+      today,
+      mode,
+      mode === "balance" && save
+        ? {
+            sales: ids("sales_center"),
+            record: (id, qty, sold, price) => rows.push([id, product.unit, qty, sold, price]),
+          }
+        : undefined,
+    );
     const buttons: Action[] =
       mode === "balance" ? ["prices", "movement", "warehouses"] : ["balance", "stock", "home"];
     const entries = choices([
@@ -545,6 +636,19 @@ export async function handlePilot(
       ...(trial.products ? ["results" as const] : []),
       "home",
     ]);
+    if (mode === "balance") {
+      summary = [warning, report].filter(Boolean).join("\n");
+      entries.push(...choices(["details", "cardPdf"]));
+      return card(
+        "balance",
+        "stock",
+        "رصيد الصنف",
+        ["الفرع", "الوحدة", "الرصيد", "بيع الشهر", "سعر الوحدة"],
+        { ...trial, selected: product, warning: warning || trial.warning },
+        { title: "خيارات الصنف", entries },
+        [product.name + " · " + product.code, warning || trial.warning].filter(Boolean).join(" — "),
+      );
+    }
     return send(
       [warning, report].filter(Boolean).join("\n"),
       buttons,

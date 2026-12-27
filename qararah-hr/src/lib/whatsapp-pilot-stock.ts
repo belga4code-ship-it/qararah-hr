@@ -141,6 +141,10 @@ export async function productReport(
   scope: string[],
   today: string,
   mode: "balance" | "warehouses" | "movement" | "prices" | "lastSale" | "sixSales",
+  card?: {
+    sales: string[];
+    record: (id: string, qty: number | null, sold: number | null, price: string | null) => void;
+  },
 ) {
   const { code, unit, name } = product;
   const first = today.slice(0, 8) + "01",
@@ -217,7 +221,7 @@ export async function productReport(
         text: "\n" + [...months].map(([m, n]) => m + " · " + fmt(n) + " " + unit).join("\n"),
       };
     }
-    if (mode === "prices") {
+    const readPrice = async () => {
       const list = clean(
         (await request("/api/resource/Selling%20Settings/Selling%20Settings", {}))?.data?.selling_price_list,
       );
@@ -252,8 +256,10 @@ export async function productReport(
       return {
         text: fmt(amount(price.price_list_rate)) + " " + price.currency + " / " + unit + " · " + list,
         qty: null,
+        rate: fmt(amount(price.price_list_rate)) + " " + price.currency,
       };
-    }
+    };
+    if (mode === "prices") return readPrice();
     const stock = await report("Stock Balance", today);
     if (!stock.length) throw Error("no balance");
     const warehouses = new Map<string, number>();
@@ -270,7 +276,31 @@ export async function productReport(
         text:
           text + "\n" + [...warehouses].map(([w, n]) => "  " + w + " · " + fmt(n) + " " + unit).join("\n"),
       };
-    if (mode === "balance") return { qty, text };
+    if (mode === "balance") {
+      if (!card) return { qty, text };
+      const monthSales = async () => {
+        if (!card.sales.includes(c.id)) return null;
+        const rows = await report("Item-wise Sales Register", first);
+        let sold = 0;
+        for (const r of rows) {
+          const date = clean(r.posting_date);
+          if (
+            !/^\d{4}-\d\d-\d\d$/.test(date) ||
+            date < first ||
+            date > today ||
+            (r.stock_uom && r.stock_uom !== unit)
+          )
+            throw Error("sales");
+          sold += amount(r.stock_qty);
+        }
+        return sold;
+      };
+      const [sold, price] = await Promise.all([
+        monthSales().catch(() => null),
+        readPrice().catch(() => null),
+      ]);
+      return { qty, text, sold, rate: price?.rate ?? null };
+    }
     const sales = await report("Item-wise Sales Register", start);
     let current = 0,
       previous = 0,
@@ -330,6 +360,14 @@ export async function productReport(
     count = 0;
   for (const id of scope) {
     const found = result.find((r) => r.id === id);
+    const balance = found?.value;
+    if (card)
+      card.record(
+        id,
+        balance?.qty ?? null,
+        balance && "sold" in balance ? (balance.sold ?? null) : null,
+        balance?.rate ?? null,
+      );
     if (!found) {
       lines.push("⚪ " + label(id) + " · ما تأكدناش من نفس الصنف");
       continue;

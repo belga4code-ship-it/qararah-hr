@@ -185,20 +185,26 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       sendStarted = "document" in result;
       if ("retryCommand" in result && typeof result.retryCommand === "string") authorizedCommandPhrase = result.retryCommand;
       await db.from("whatsapp_report_logs").update({ user_name: result.userName, report_key: result.reportKey, branch_id: result.branch, source: result.source }).eq("id", logged.id);
-      await sendQrReportToJid(socket, found.jid, result.text,
-        "document" in result ? result.document : undefined, { sender: found.phone, command: authorizedCommandPhrase, logId: logged.id });
-      if ("imageReport" in result && result.imageReport) {
-        try {
-          const image = await ownerImage(result.imageReport);
-          await socket.sendMessage(found.jid, { image, mimetype: "image/png" });
-        } catch { /* The text report was delivered. */ }
+      const report = "imageReport" in result ? result.imageReport : undefined;
+      const imageFirst = report?.key?.startsWith("pilot_");
+      let textSent = false;
+      const deliverText = async () => {
+        if (textSent) return;
+        textSent = true;
+        await sendQrReportToJid(socket, found.jid, result.text,
+              "document" in result ? result.document : undefined, { sender: found.phone, command: authorizedCommandPhrase, logId: logged.id });
+      };
+      if (!imageFirst) await deliverText();
+      if (report) {
+        try { await socket.sendMessage(found.jid, { image: await ownerImage(report), mimetype: "image/png" }); }
+        catch { if (imageFirst) await deliverText(); }
       }
       if ("listMenu" in result && result.listMenu) {
         try { await socket.sendMessage(found.jid, { list: result.listMenu }); }
-        catch { /* The matching numbered menu already reached the chat. */ }
+        catch { if (imageFirst) await deliverText(); }
       } else if ("quickMenu" in result && result.quickMenu) {
         try { await socket.sendMessage(found.jid, { replyButtons: result.quickMenu }); }
-        catch { /* The text menu is also usable on clients without quick replies. */ }
+        catch { if (imageFirst) await deliverText(); }
       }
       if ("catalog" in result && result.catalog) {
         sendStarted = true;

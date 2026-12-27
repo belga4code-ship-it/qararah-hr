@@ -61,13 +61,14 @@ export async function ownerImage(report: ReportExport): Promise<Buffer> {
     place(await renderText(value, w, size, color), x, y);
   }
 
+  const card = report.key?.startsWith("pilot_");
   const monthly = report.columns.includes("الشهر") && !report.columns.includes("الفرع");
   const dimension = monthly ? "الشهر" : "الفرع";
   const [from, to] = report.period.split(" – ");
   const range = to && to !== from;
   box(0, 0, width, 192, navy);
   box(0, 192, width, 10, "#e8b850");
-  await label(monthly ? "آخر 6 شهور" : "تقرير الفروع", 800, 94, 490, 100, white);
+  await label(card ? report.title : monthly ? "آخر 6 شهور" : "تقرير الفروع", 800, 94, 490, 100, white);
   if (range) {
     await label("من", 453, 55, 92, 56, white);
     await label(from, 210, 55, 350, 65, white);
@@ -80,9 +81,112 @@ export async function ownerImage(report: ReportExport): Promise<Buffer> {
   let y = 202;
   async function banner(message: string) {
     box(0, y, width, 118, "#ffedbf");
-    await label(message, 540, y + 59, 1000, 68, "#673400");
+    await label(message.replace(/(\d{4}-\d\d-\d\d) – (\d{4}-\d\d-\d\d)/g,"\u200e$1 – $2\u200e"), 540, y + 59, 1000, 68, "#673400");
     y += 118;
   }
+  if (card) {
+    const compact = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+    const profit = report.key === "pilot_profit";
+    const stock = report.key === "pilot_balance";
+    const debt = report.key === "pilot_debts";
+    const valueIndex = debt ? 3 : 2;
+    for (const line of report.summary) await banner(line);
+    const units = new Set(report.rows.map((r) => r[1]));
+    for (const unit of units) {
+      const rows = report.rows.filter((r) => r[1] === unit);
+      if (unit) {
+        const total = rows.reduce(
+          (sum, r) => sum + (typeof r[valueIndex] === "number" ? r[valueIndex] : 0),
+          0,
+        );
+        const available = rows.some((r) => typeof r[valueIndex] === "number");
+        y += 24;
+        box(32, y, 1016, 154, teal, 20);
+        await label(
+          (debt ? "الرصيد الحالي" : stock ? "إجمالي الرصيد" : profit ? "إجمالي الربح" : "إجمالي التحصيل") +
+            " · " +
+            (unit === "LYD" ? "د.ل" : unit),
+          790,
+          y + 77,
+          470,
+          68,
+          white,
+        );
+        await label(money(available ? total : null), 295, y + 77, 475, 93, white);
+        y += 154;
+      }
+      const columns = [0, ...report.columns.slice(2).map((_, i) => i + 2)];
+      const span = 1016 / columns.length;
+      async function drawRow(row: ReportExport["rows"][number], index: number) {
+        const header = index < 0;
+        const height = header ? 116 : 146;
+        box(32, y, 1016, height, header ? navy : index % 2 ? "#e1efed" : white, header ? 18 : 0);
+        for (const [i, col] of columns.entries()) {
+          const value = row[col];
+          const change = col === 4 && !stock;
+          let color = navy;
+          if (
+            value == null ||
+            (typeof value === "number" && (value < 0 || (stock && col === 2 && value === 0)))
+          )
+            color = red;
+          if (change && typeof value === "number" && value !== 0)
+            color = (debt ? value < 0 : value > 0) ? teal : red;
+          const text =
+            typeof value === "number"
+              ? (change && value > 0 ? "+" : "") +
+                (!stock && Math.abs(value) >= 10000 ? compact : numbers).format(value) +
+                (profit && col === 3 ? "%" : "")
+              : (value ?? "غير متاح");
+          await label(
+            String(text),
+            1048 - (i + 0.5) * span,
+            y + height / 2,
+            Math.floor(span - 18),
+            header ? 56 : 68,
+            header ? white : color,
+          );
+        }
+        y += height;
+      }
+      y += 20;
+      await drawRow(report.columns, -1);
+      for (const [index, row] of rows.entries()) await drawRow(row, index);
+      if (profit && unit) {
+        const ranked = rows
+          .filter((r) => typeof r[2] === "number")
+          .sort((a, b) => Number(b[2]) - Number(a[2]));
+        const changes = ranked
+          .filter((r) => typeof r[4] === "number")
+          .sort((a, b) => Number(b[4]) - Number(a[4]));
+        const top = changes[0],
+          bottom = changes.at(-1);
+        for (const [title, row, color] of [
+          ["أعلى ربح", ranked[0], navy],
+          ["أكبر زيادة في الربح", top && Number(top[4]) > 0 ? top : null, teal],
+          ["أكبر تراجع في الربح", bottom && Number(bottom[4]) < 0 ? bottom : null, red],
+        ] as const)
+          if (row) {
+            y += 10;
+            box(32, y, 1016, 96, white, 16);
+            await label(title, 785, y + 48, 480, 54, color);
+            await label(String(row[0]), 285, y + 48, 460, 55, color);
+            y += 96;
+          }
+      }
+      if (stock) {
+        for (const row of rows) {
+          const qty = row[2],
+            sold = row[3];
+          if (typeof qty !== "number") continue;
+          if (qty <= 0) await banner(row[0] + (qty === 0 ? " • الرصيد صفر" : " • رصيد سالب"));
+          else if (typeof sold === "number" && sold > qty)
+            await banner(row[0] + " • الرصيد أقل من صافي بيع الشهر");
+        }
+      }
+    }
+  }
+  if (!card) {
   if (report.title === "بيانات تجريبية") await banner(report.title);
   if (!report.rows.length) await banner("لا توجد بيانات للفروع");
   else if (report.summary.some(line => line.startsWith("بيانات جزئية")))
@@ -130,6 +234,7 @@ export async function ownerImage(report: ReportExport): Promise<Buffer> {
       }
       y += rowHeight;
     }
+  }
   }
   const height = Math.max(y + 42, 1350);
   const background = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">

@@ -118,17 +118,25 @@ export async function POST(request: Request) {
           catch { console.error("PDF retry snapshot unavailable"); }
         }
         try {
-          await sendWhatsAppReport(sender, result.text, document);
-          if ("imageReport" in result && result.imageReport) {
-            try { await sendCloudImage(sender, await ownerImage(result.imageReport)); }
-            catch { /* The text report was delivered. */ }
+          const report = "imageReport" in result ? result.imageReport : undefined;
+          const imageFirst = report?.key?.startsWith("pilot_");
+          let textSent = false;
+          const deliverText = async () => {
+            if (textSent) return;
+            textSent = true;
+            await sendWhatsAppReport(sender, result.text, document);
+          };
+          if (!imageFirst) await deliverText();
+          if (report) {
+            try { await sendCloudImage(sender, await ownerImage(report)); }
+            catch { if (imageFirst) await deliverText(); }
           }
           if ("listMenu" in result && result.listMenu) {
             try { await sendCloudButtons(sender, cloudListPayload(result.listMenu)); }
-            catch { /* The numbered menu remains usable. */ }
+            catch { if (imageFirst) await deliverText(); }
           } else if ("quickMenu" in result && result.quickMenu) {
             try { await sendCloudButtons(sender, cloudButtonPayload(result.quickMenu)); }
-            catch { /* The text menu has already been delivered. */ }
+            catch { if (imageFirst) await deliverText(); }
           }
           operation.stopWaiting();
           if (retryId) await finishPdfRetry(retryId, true);
@@ -177,7 +185,7 @@ export async function POST(request: Request) {
 async function sendCloudImage(sender: string, png: Buffer) {
   const token = process.env.WHATSAPP_CLOUD_TOKEN;
   const id = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  if (!token || !id) return;
+  if (!token || !id) throw Error("WhatsApp media unavailable");
   const base = `https://graph.facebook.com/v23.0/${encodeURIComponent(id)}`;
   const headers = { Authorization: `Bearer ${token}` };
   const options: RequestInit = { method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30000) };
@@ -185,22 +193,24 @@ async function sendCloudImage(sender: string, png: Buffer) {
   form.set("messaging_product", "whatsapp");
   form.set("file", new Blob([new Uint8Array(png)], { type: "image/png" }), "report.png");
   const uploaded = await fetch(`${base}/media`, { ...options, headers, body: form });
-  if (!uploaded.ok) return;
+  if (!uploaded.ok) throw Error("WhatsApp media unavailable");
   const media = await uploaded.json();
-  if (typeof media?.id !== "string" || !media.id) return;
-  await fetch(`${base}/messages`, {
+  if (typeof media?.id !== "string" || !media.id) throw Error("WhatsApp media unavailable");
+  const sent = await fetch(`${base}/messages`, {
     ...options, headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ messaging_product: "whatsapp", to: sender.replace(/^\+/, ""), type: "image", image: { id: media.id } }),
   });
+  if (!sent.ok) throw Error("WhatsApp delivery failed");
 }
 
 async function sendCloudButtons(sender: string, interactive: ReturnType<typeof cloudButtonPayload | typeof cloudListPayload>) {
   const token = process.env.WHATSAPP_CLOUD_TOKEN;
   const id = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  if (!token || !id) return;
-  await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(id)}/messages`, {
+  if (!token || !id) throw Error("WhatsApp media unavailable");
+  const sent = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(id)}/messages`, {
     method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ messaging_product: "whatsapp", to: sender.replace(/^\+/, ""), type: "interactive", interactive }),
   });
+  if (!sent.ok) throw Error("WhatsApp delivery failed");
 }

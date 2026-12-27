@@ -70,7 +70,9 @@ test("weighted gross margin, total excluded, prior unavailable per currency and 
   const { run, calls } = fixture({ fetchProfitReport: (_, from) => ({ rows: from === "2024-02-01"
     ? [profit(10), profit(60, 300, "LYD", "B"), profit(3, 0, "USD"), profit(73, 400, "LYD", "Total")]
     : [profit(50)] }) });
-  const text = await run({ customer_group_profit: ["gr"] }, "profit", "2024-02-29");
+  const cards = [];
+  const text = await run({ customer_group_profit: ["gr"] }, "profit", "2024-02-29", (...row)=>cards.push(row));
+  assert.deepEqual(cards,[["gr","LYD",70,17.5,20],["gr","USD",3,null,null]]);
   assert.match(text, /70 LYD .*17.5%/);
   assert.match(text, /50 LYD .*50% .*20 LYD/);
   assert.match(text, /3 USD .*غير متاح/);

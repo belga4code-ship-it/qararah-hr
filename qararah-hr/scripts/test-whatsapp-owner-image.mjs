@@ -51,3 +51,17 @@ test("unavailable differs from zero, malformed codes and nonfinite amounts are m
   assert.deepEqual(await render([["أ", null, 1, 2]]), await render([["أ", "lyd", 1, 2]]));
   assert.equal((await sharp(await render([])).metadata()).format, "png");
 });
+
+test("pilot cards render profit comparisons, multiple currencies, missing branches and stock alerts", async () => {
+  for (const [kind, columns, rows] of [
+    ["profit",["الربح","الهامش %","التغيّر"],[["الواحة","LYD",350000,25,14000],["الغروب","USD",500,13,-10]]],
+    ["balance",["الرصيد","بيع الشهر","سعر الوحدة"],[["الواحة","م²",0,25,"80 LYD"],["الشرق","م²",120,150,null]]],
+    ["debts",["أول الشهر","الحالي","التغيّر"],[["الواحة","LYD",200,300,100]]],
+    ["receipts",["المقبوضات"],[["الواحة","LYD",5500],["الغروب",null,null]]]
+  ]) {
+    const png = await ownerImage({...sample,key:"pilot_"+kind,columns:["الفرع","الوحدة",...columns],rows});
+    const meta=await sharp(png).metadata();
+    assert.equal(meta.width,1080);
+    assert.ok(meta.height>1080 && png.length<5000000);
+  }
+});
