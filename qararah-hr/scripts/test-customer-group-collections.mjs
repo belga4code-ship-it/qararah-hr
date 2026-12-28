@@ -106,3 +106,15 @@ test("annual customer statement separates same names, currencies and receipts fr
   assert.equal(rows.find(r => r.currency === "USD").totalCashReceived, 0);
   assert.equal(analyzeAnnualCustomers(months, null, directory).rows[0].totalCashReceived, null);
 });
+
+test("annual customers rank by closing debt across currencies, with credits last", () => {
+  const account = (party, account_currency, closing_balance) => ({
+    party, account_currency, closing_balance, opening_balance: closing_balance,
+    invoiced_amount: 0, paid_amount: 0, return_amount: 0,
+  });
+  const { rows } = analyzeAnnualCustomers([{ month: "2026-01", to: "2026-01-31",
+    rows: [account("A", "LYD", 40), account("B", "LYD", -30),
+      account("C", "USD", 200), account("D", "LYD", 100)] }], [], new Map());
+  assert.deepEqual(rows.map(row => row.customerCode), ["C", "D", "A", "B"]);
+  assert.deepEqual(rows.map(row => row.closingDebt), [200, 100, 40, 0]);
+});

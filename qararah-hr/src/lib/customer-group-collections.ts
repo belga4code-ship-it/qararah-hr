@@ -200,7 +200,7 @@ export function analyzeAnnualCustomers(months: CollectionMonthInput[], receipts:
     const name = names.get(row.customerCode);
     if (name && name !== row.customerCode) row.group = name + " · " + row.customerCode;
   }
-  report.rows.sort((a, b) => a.currency.localeCompare(b.currency) ||
-    b.closingDebt - a.closingDebt || a.group.localeCompare(b.group, "ar"));
+  report.rows.sort((a, b) => b.closingDebt - a.closingDebt ||
+    a.currency.localeCompare(b.currency) || a.group.localeCompare(b.group, "ar"));
   return report;
 }

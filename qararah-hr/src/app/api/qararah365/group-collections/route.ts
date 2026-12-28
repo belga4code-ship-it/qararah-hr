@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   if (!/^20\d{2}$/.test(query.get("year") || "") || !Number.isInteger(year))
     return Response.json({ error: "اختر السنة المطلوبة." }, { status: 400 });
   try {
-    const report = await cachedQararahReport(reportCacheKey(byCustomer ? "annual-customers-v1" : "customer-group-collections-v5", {
+    const report = await cachedQararahReport(reportCacheKey(byCustomer ? "annual-customers-v2" : "customer-group-collections-v5", {
       branch, year: String(year),
     }), query.get("refresh") === "1", () => fetchCustomerGroupCollections(branch, year, null, { byCustomer }));
     return Response.json(report, { headers: { "Cache-Control": "private, no-store" } });
