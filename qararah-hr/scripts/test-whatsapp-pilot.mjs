@@ -28,7 +28,7 @@ const input = load("center-input");
 const day = "2026-03-12";
 const base = { item_group: "الواح رخام", item_code: "A1", item_name: "Dany Royal 60", stock_uom: "m2" };
 const second = { ...base, item_code: "A2", item_name: "Dany Royal 120" };
-function fixture(catalog = [base, second], balances, offline = false) {
+function fixture(catalog = [base, second], balances, offline = false, controls = owner) {
   const calls = [];
   let session;
   const user = {
@@ -142,7 +142,7 @@ function fixture(catalog = [base, second], balances, offline = false) {
   });
   const pilot = load("pilot", {
     "./supabase/admin": { createAdminClient: () => db },
-    "./whatsapp-owner": owner,
+    "./whatsapp-owner": controls,
     "./whatsapp-center-input": input,
     "./whatsapp-group-interaction": { parseGroupInteraction: () => null },
     "./whatsapp-branch-dialogue-store": { cancelBranchDialogue: async () => {} },
@@ -164,7 +164,7 @@ function fixture(catalog = [base, second], balances, offline = false) {
   const click = (menu, index) => send(owner.ownerButtonCommand(menu.quickMenu.buttons[index].id, phone));
   return { send, click, user, calls, stock, commands };
 }
-test("single number only, no owner takeover or interference with legacy interactions", async () => {
+test("legacy single-number override, no owner takeover or interference with legacy interactions", async () => {
   const { send, user, calls } = fixture();
   assert.equal(await send("داني رويال", "+10000000002"), null);
   assert.equal(owner.ownerButtonCommand("qararah.pilot.sales", "+10000000002"), undefined);
@@ -526,4 +526,56 @@ test("failed refresh offers retry without blank card or stale quantity and accep
   qty = 0;
   const updated = await click(failed, 0);
   assert.equal(updated.imageReport.rows[0][2], 0);
+});
+
+test("approved owner gets the new menu, personalized greeting and stock without changing owner privileges", async () => {
+  const controls = {
+    ...owner,
+    pilotPhone: (number, id, mode) => number === phone && id === "demo-owner" && mode === true,
+  };
+  const { send, user } = fixture(undefined, undefined, false, controls);
+  Object.assign(user, { name: "مدير تجريبي", id: "demo-owner", owner_mode: true, simplified_reports: false });
+  const menu = await send("السلام عليكم");
+  assert.match(menu.text, /مدير تجريبي/);
+  assert.equal(rows(menu).length, 10);
+  const stock = await select(send, menu, 6);
+  assert.equal(rows(stock).length, 8);
+  assert.equal((await send("Dany Royal 60")).imageReport.key, "pilot_balance");
+  assert.equal(user.owner_mode, true);
+  user.allowed_commands = user.allowed_commands.filter((k) => !k.startsWith("stock"));
+  assert.equal(rows(await send("00")).length, 9);
+  assert.match((await send("المخزون")).text, /صلاحية/);
+  user.id = "different";
+  assert.equal(await send("00"), null);
+});
+test("disabled registration or different phone cannot use the menu via sender lookup", async () => {
+  const user = {
+    id: "fake",
+    enabled: true,
+    owner_mode: false,
+    simplified_reports: true,
+    branch_id: "holding",
+  };
+  const db = {
+    from: () => ({
+      select() {
+        return this;
+      },
+      eq() {
+        return this;
+      },
+      maybeSingle() {
+        return { data: user };
+      },
+    }),
+  };
+  const controls = load("owner", { "node:crypto": await import("node:crypto") });
+  assert.equal(await controls.pilotSenderId(db, phone), user.id);
+  assert.equal(await controls.pilotSenderId(db, "+10000000002"), undefined);
+  user.enabled = false;
+  assert.equal(await controls.pilotSenderId(db, phone), undefined);
+  user.enabled = true;
+  user.owner_mode = true;
+  assert.equal(await controls.pilotSenderId(db, phone), undefined);
+  assert.equal(load("owner", {}, "off").pilotPhone(phone, "fake"), false);
 });

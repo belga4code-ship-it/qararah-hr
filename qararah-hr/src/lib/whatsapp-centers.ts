@@ -73,7 +73,7 @@ export async function handleCenter(
   save: boolean,
   assertAccess: () => void,
 ) {
-  if (usesSimplifiedReports(user) && user.owner_mode === false && pilotPhone(phone, user.id)) {
+  if (usesSimplifiedReports(user) && typeof user.owner_mode === "boolean" && pilotPhone(phone, user.id,user.owner_mode)) {
     const pilot = await handlePilot(phone, phrase, user, commands, save, tripoliDate(), assertAccess);
     if (pilot && "forward" in pilot) phrase = pilot.forward;
     else if (pilot) return pilot;

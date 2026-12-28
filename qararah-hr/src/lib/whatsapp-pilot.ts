@@ -144,7 +144,12 @@ export async function handlePilot(
   today: string,
   assertAccess: () => void,
 ) {
-  if (!pilotPhone(phone, user.id) || !usesSimplifiedReports(user) || user.owner_mode !== false) return null;
+  if (
+    typeof user.owner_mode !== "boolean" ||
+    !pilotPhone(phone, user.id, user.owner_mode) ||
+    !usesSimplifiedReports(user)
+  )
+    return null;
   const db = createAdminClient();
   const table = "whatsapp_center_sessions";
   const listReply = /^اختيار القائمة (10|[1-9]) #([a-f0-9]{32})$/.exec(phrase);
@@ -305,8 +310,8 @@ export async function handlePilot(
           grants.error ||
           !fresh.data ||
           fresh.data.id !== user.id ||
-          !pilotPhone(phone, fresh.data.id) ||
-          fresh.data.owner_mode !== false ||
+          !pilotPhone(phone, fresh.data.id, fresh.data.owner_mode) ||
+          fresh.data.owner_mode !== user.owner_mode ||
           !usesSimplifiedReports(fresh.data) ||
           !grants.data
         )
@@ -386,7 +391,7 @@ export async function handlePilot(
   }
   if (action === "home")
     return send(
-      "مرحبتين بيك يا صاحب المشروع 👋\nاختار من قائمة قرارة أو ابعث اسم الصنف.",
+      "مرحبتين بيك يا " + user.name + " 👋\nاختار من قائمة قرارة أو ابعث اسم الصنف.",
       root,
       {},
       "help",
