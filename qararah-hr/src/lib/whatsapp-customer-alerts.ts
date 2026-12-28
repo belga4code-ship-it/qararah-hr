@@ -89,6 +89,7 @@ async function deliver(
   branch: string | null,
   text: string,
   report?: ReportExport,
+  previewRequestId?: string,
 ) {
   const current = await destination(db);
   if (
@@ -106,11 +107,18 @@ async function deliver(
     entry.source = "ERPNext";
     entry.command_text = "حركة العملاء اليومية";
   }
-  const { data, error } = await db
-    .from(logs)
-    .upsert(entry, { onConflict: "message_id", ignoreDuplicates: true })
-    .select("id")
-    .maybeSingle();
+  const claim = previewRequestId
+    ? db
+        .from(logs)
+        .update({ send_status: "sending" })
+        .eq("id", previewRequestId)
+        .eq("message_id", key)
+        .eq("sender", current.phone)
+        .eq("report_key", "customer_preview")
+        .eq("status", "received")
+        .eq("send_status", "not_sent")
+    : db.from(logs).upsert(entry, { onConflict: "message_id", ignoreDuplicates: true });
+  const { data, error } = await claim.select("id").maybeSingle();
   if (error) throw Error("Alert claim failed");
   if (!data) return;
   let sent = false;
@@ -204,13 +212,28 @@ export async function checkCustomerAlerts(now = new Date()) {
     qrStatus().status !== "connected"
   )
     return;
-  const day = mode === "daily" ? dailyReportDate(now) : null;
-  if (mode === "daily" && !day) return;
   const db = createAdminClient();
-  const dailyKey = prefix + "daily:" + day;
-  if (day && (await seen(db, [dailyKey])).has(dailyKey)) return;
+  let day = mode === "daily" ? dailyReportDate(now) : null;
+  let dailyKey = prefix + "daily:" + day;
+  let preview: { id: string; sender: string } | undefined;
+  if (mode === "daily" && (!day || (await seen(db, [dailyKey])).has(dailyKey))) {
+    // Only a private, explicitly queued request for the previous Tripoli day.
+    // No public endpoint, arbitrary date, recipient override or automatic replay.
+    day = shift(tripoliDate(), -1);
+    dailyKey = prefix + "preview:" + day;
+    const { data, error } = await db
+      .from(logs)
+      .select("id,sender")
+      .eq("message_id", dailyKey)
+      .eq("report_key", "customer_preview")
+      .eq("status", "received")
+      .eq("send_status", "not_sent")
+      .maybeSingle();
+    if (error || !data) return;
+    preview = data;
+  }
   const target = await destination(db);
-  if (!target) return;
+  if (!target || (preview && preview.sender !== target.phone)) return;
   const demo = prefix + "sample";
   if (!day && !(await seen(db, [demo])).has(demo)) await deliver(db, target, demo, null, customerSample());
   if (
@@ -223,8 +246,13 @@ export async function checkCustomerAlerts(now = new Date()) {
     return;
   if (day) {
     const report = await customerDailyReport(await branchConnections(), target.branches, day);
-    const text = ["📋 *قرارة 365 · حركة العملاء*", day, ...report.summary].join("\n");
-    await deliver(db, target, dailyKey, null, text, report);
+    if (preview) report.title = "معاينة · " + report.title;
+    const text = [
+      preview ? "📋 *تجربة ببيانات حقيقية · حركة العملاء*" : "📋 *قرارة 365 · حركة العملاء*",
+      day,
+      ...report.summary,
+    ].join("\n");
+    await deliver(db, target, dailyKey, null, text, report, preview?.id);
     return;
   }
   const today = tripoliDate();

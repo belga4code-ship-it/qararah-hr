@@ -113,10 +113,23 @@ function fixture() {
           return this;
         },
         update(data) {
+          const filters = [];
+          const run = () => {
+            const found = rows.find((r) => filters.every(([key, v]) => r[key] === v));
+            if (found) Object.assign(found, data);
+            return { data: found };
+          };
           return {
-            eq: (_, id) => {
-              Object.assign(state.history.get(id), data);
-              return {};
+            eq(k, v) {
+              filters.push([k, v]);
+              return this;
+            },
+            select() {
+              return this;
+            },
+            maybeSingle: run,
+            then(resolve) {
+              resolve(run());
             },
           };
         },
@@ -372,4 +385,53 @@ test("ERP daily queries read posted transactions for one day and reconstruct out
   assert.equal(requests[2].report_date, today);
   assert.ok(requests[0].some((f) => f[0] === "posting_date" && f[1] === "=" && f[2] === today));
   assert.ok(requests[1].some((f) => f[0] === "posting_date" && f[1] === ">=" && f[2] === today));
+});
+
+test("explicit daily preview is real, scoped, atomic, and leaves the scheduled key available", async () => {
+  const s = fixture();
+  s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
+  const key = "customer-alert:v1:preview:2026-03-30";
+  const request = {
+    id: key,
+    message_id: key,
+    sender: s.account.phone,
+    report_key: "customer_preview",
+    status: "received",
+    send_status: "not_sent",
+  };
+  s.history.set(key, request);
+  await Promise.all([s.tick(), s.tick()]);
+  await s.tick();
+  assert.equal(s.events.length, 1);
+  assert.match(s.events[0].text, /تجربة ببيانات حقيقية/);
+  assert.equal(s.report.period, "2026-03-30");
+  assert.equal(request.send_status, "sent");
+  await s.tick(morning);
+  assert.equal(s.events.length, 2);
+  assert.doesNotMatch(s.events[1].text, /تجربة/);
+});
+test("preview ignores other senders, old dates and failed claims", async () => {
+  const s = fixture();
+  s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
+  const key = "customer-alert:v1:preview:2026-03-30";
+  const req = {
+    id: key,
+    message_id: key,
+    sender: "+10000000002",
+    report_key: "customer_preview",
+    status: "received",
+    send_status: "not_sent",
+  };
+  s.history.set(key, req);
+  await s.tick();
+  req.sender = s.account.phone;
+  req.message_id = "customer-alert:v1:preview:2026-03-29";
+  await s.tick();
+  assert.equal(s.calls, 0);
+  req.message_id = key;
+  s.fail = true;
+  await assert.rejects(s.tick());
+  assert.equal(req.send_status, "failed");
+  await s.tick();
+  assert.equal(s.events.length, 1);
 });

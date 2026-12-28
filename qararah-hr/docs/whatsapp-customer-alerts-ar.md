@@ -44,3 +44,12 @@ from public.whatsapp_report_logs
 where message_id like 'customer-alert:v1:daily:%'
 order by requested_at desc limit 5;
 ```
+
+### معاينة حركة أمس ببيانات حقيقية
+
+في وضع `daily` يقرأ عامل واتساب طلبًا خاصًا من `whatsapp_report_logs` بمفتاح
+`customer-alert:v1:preview:YYYY-MM-DD` لتاريخ أمس بتوقيت ليبيا فقط، ونوع
+`customer_preview` وحالة `received` و`not_sent`. يجب أن يطابق المرسل رقم التجربة المعتمد.
+تُراجع الصلاحيات قبل الإرسال، ويحجز العامل الطلب بتغيير حالة الإرسال إلى `sending` مرة واحدة.
+ينتهي قبول الطلب عند منتصف الليل. لا تُعد إرسال طلب محجوز عند تعذّر تأكيد النتيجة.
+للتقرير المجدول مفتاح مستقل ولا يحتاج تشغيل المعاينة إلى تغيير الإعدادات.
