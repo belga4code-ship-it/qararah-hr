@@ -211,14 +211,21 @@ const managementRegistrations = new Set([
   "8cb2ddb9d87525b777699aa0ed401ba9445f6b24759ccd1f8d046d1aa2c65c36",
   "d5d1271cfd10f588aa5923cd1be5793308c082bed82ff80d2c5502cdcbc7325d",
 ]);
+function registrationHash(phone: string, accountId: string) {
+  return createHash("sha256")
+    .update("qararah-wa-pilot-v1:" + accountId + ":" + phone)
+    .digest("hex");
+}
+// The customer-alert trial cannot be redirected by the menu override.
+export function customerTrialRecipient(phone: string, accountId: string) {
+  return registrationHash(phone, accountId) === approvedPilot;
+}
 export function pilotPhone(phone: string, accountId?: string, ownerMode?: boolean) {
   if (!/^\+[1-9]\d{7,14}$/.test(phone)) return false;
   const configured = process.env.WHATSAPP_PILOT_PHONE;
   if (configured !== undefined && !/^\+[1-9]\d{7,14}$/.test(configured)) return false;
   if (!accountId) return ownerMode !== true && configured === phone;
-  const registration = createHash("sha256")
-    .update("qararah-wa-pilot-v1:" + accountId + ":" + phone)
-    .digest("hex");
+  const registration = registrationHash(phone, accountId);
   if (registration === ownerRegistration) return ownerMode !== false;
   if (ownerMode === true) return false;
   return (
