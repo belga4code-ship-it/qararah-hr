@@ -38,7 +38,7 @@ function load(name, mocks, env) {
   new Function("exports", "require", "process", code)(out, (key) => mocks[key], { env });
   return out;
 }
-function fixture() {
+function fixture(localDay = today) {
   const env = {
     WHATSAPP_CUSTOMER_ALERTS: "sample",
     WHATSAPP_QR_ALLOWED: "true",
@@ -172,7 +172,7 @@ function fixture() {
       "./whatsapp-customer-events": events,
       "./sales-command": sales,
       "./rep-performance": { approvedCustomerGroups: () => ({ X: "rep" }) },
-      "./qararah-exchange": { tripoliDate: () => today },
+      "./qararah-exchange": { tripoliDate: () => localDay },
       "./whatsapp-qr-runtime": {
         qrStatus: () => ({ status: "connected" }),
         sendQrReport: async (phone, text, report) => {
@@ -435,6 +435,22 @@ test("one authorized recovery leaves the interrupted preview and morning report 
   assert.equal(retry.send_status, "sent");
   await s.tick(morning);
   assert.equal(s.events.length, 2);
+});
+test("light preview expires after Dec 28 and never reclaims the two interrupted attempts", async () => {
+  for (const day of ["2026-12-28", "2026-12-29"]) {
+    const s = fixture(day);
+    s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
+    const base = "customer-alert:v1:preview:" + sales.shift(day, -1);
+    for (const suffix of ["", ":recovery", ":light-b39f107"]) {
+      const id = base + suffix;
+      s.history.set(id, { id, message_id: id, sender: s.account.phone, report_key: "customer_preview",
+        status: "received", send_status: suffix === ":light-b39f107" ? "not_sent" : "sending" });
+    }
+    await Promise.all([s.tick(early), s.tick(early)]);
+    await s.tick(early);
+    assert.equal(s.events.length, day === "2026-12-28" ? 1 : 0);
+    for (const suffix of ["", ":recovery"]) assert.equal(s.history.get(base + suffix).send_status, "sending");
+  }
 });
 test("preview ignores other senders, old dates and failed claims", async () => {
   const s = fixture();

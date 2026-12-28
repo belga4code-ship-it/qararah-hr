@@ -223,10 +223,13 @@ export async function checkCustomerAlerts(now = new Date()) {
     dailyKey = prefix + "preview:" + day;
     // A separately authorized recovery has its own unique claim. Never reset a prior attempt.
     const recoveryKey = dailyKey + ":recovery";
+    const previewKeys = [dailyKey, recoveryKey];
+    // One approved lightweight report only. Expires when Tripoli's date changes.
+    if (day === "2026-12-27") previewKeys.push(dailyKey + ":light-b39f107");
     const { data, error } = await db
       .from(logs)
       .select("id,sender,message_id")
-      .in("message_id", [dailyKey, recoveryKey])
+      .in("message_id", previewKeys)
       .eq("report_key", "customer_preview")
       .eq("status", "received")
       .eq("send_status", "not_sent")
