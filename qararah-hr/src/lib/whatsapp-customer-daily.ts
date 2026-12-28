@@ -68,6 +68,13 @@ export async function customerDailyReport(configs: ErpConnection[], scope: Set<s
   const salesTotals = new Map<string, number>(),
     paidTotals = new Map<string, number>();
   const ages = bands.map(() => new Map<string, number>());
+  const followUp: {
+    customer: string;
+    branch: string;
+    count: number;
+    oldest: number;
+    amounts: Map<string, number>;
+  }[] = [];
   const missing: string[] = [];
   let available = 0,
     customers = 0,
@@ -96,6 +103,7 @@ export async function customerDailyReport(configs: ErpConnection[], scope: Set<s
     available++;
     const localPaid = new Map<string, number>(),
       localSales = new Map<string, number>();
+    const byCustomer = new Map<string, (typeof followUp)[number]>();
     const older = new Set<string>();
     const remaining = new Map<string, Map<string, number>>();
     const billBalances = new Map<string, string>();
@@ -110,6 +118,19 @@ export async function customerDailyReport(configs: ErpConnection[], scope: Set<s
       remaining.set(b.customer, unitMap);
       if (!ageBand(days)) continue;
       older.add(b.customer);
+      if (days > 30 && b.outstanding_amount > 0) {
+        const row = byCustomer.get(b.customer) ?? {
+          customer: b.customer_name || b.customer,
+          branch: name,
+          count: 0,
+          oldest: days,
+          amounts: new Map<string, number>(),
+        };
+        row.count++;
+        row.oldest = Math.max(row.oldest, days);
+        add(row.amounts, currency, b.outstanding_amount);
+        byCustomer.set(b.customer, row);
+      }
       const bucket = days > 90 ? 3 : days === 90 ? 2 : days >= 60 ? 1 : 0;
       add(ages[bucket], currency, b.outstanding_amount);
       balances.push([b.customer_name, name, b.name, b.posting_date, days, balance]);
@@ -123,6 +144,7 @@ export async function customerDailyReport(configs: ErpConnection[], scope: Set<s
           balance,
         ]);
     }
+    followUp.push(...byCustomer.values());
     const reps = approvedCustomerGroups(id);
     const buyers = new Set<string>(),
       paidBy = new Set<string>();
@@ -172,38 +194,69 @@ export async function customerDailyReport(configs: ErpConnection[], scope: Set<s
     ]);
   }
   if (!available) throw Error("No customer data");
+  followUp.sort((a, b) => b.oldest - a.oldest || a.customer.localeCompare(b.customer, "ar"));
   const summary = [
     "الفروع المتاحة " + available + " من " + scope.size + (missing.length ? " · بيانات جزئية" : ""),
-    ...(missing.length ? ["⚠️ غير متاح · " + missing.join("، ")] : []),
+    ...(missing.length ? ["غير متاح · " + missing.join("، ")] : []),
     ...(saleBranches
       ? [
+          "البيع قبل المرتجعات · " + totals(salesTotals),
           "المشترون " + customers + " · أول شراء مؤكد " + newCount + " · الفواتير " + invoiceCount,
-          "إجمالي فواتير البيع قبل المرتجعات · " + totals(salesTotals),
         ]
       : []),
     ...(paidBranches
       ? [
-          "سندات القبض " + payments.length + " · العملاء اللي دفعوا " + payers,
-          "المقبوضات · " + totals(paidTotals),
+          "التحصيل · " + totals(paidTotals),
+          "العملاء اللي دفعوا " + payers + " · سندات القبض " + payments.length,
         ]
       : []),
     ...(debtBranches
       ? [
+          "عملاء بفواتير تجاوزت 30 يوم · " + followUp.length,
           "أرصدة الفواتير المفتوحة حسب العمر",
           ...bands.map((b, i) => b + " يوم · " + totals(ages[i])),
-          "فواتير بلغت حد متابعة أمس · " + milestones.length,
+          "فواتير بلغت حد المتابعة · " + milestones.length,
         ]
       : []),
     ...(debtBranches && saleBranches
-      ? ["فواتير شراء مع دين مفتوح عمره 30 يوم أو أكثر · " + risk.length]
+      ? ["فواتير بيع لعملاء عليهم دين من 30 يوم أو أكثر · " + risk.length]
       : []),
-    "العملاء محسوبين مرة لكل فرع. العمر من تاريخ الفاتورة.",
+    "العميل ينحسب مرة لكل فرع. العمر من تاريخ الفاتورة.",
   ];
+  const message = summary.map((line) => {
+    if (line.startsWith("غير متاح")) return "⚠️ " + line;
+    if (line.startsWith("البيع قبل")) return "\n🛒 *" + line + "*";
+    if (line.startsWith("التحصيل")) return "\n💰 *" + line + "*";
+    if (line.startsWith("عملاء بفواتير"))
+      return [
+        "\n📌 *" + line + "*",
+        ...(followUp.length
+          ? [
+              "أقدم الحالات حسب عمر الفاتورة",
+              ...followUp
+                .slice(0, 3)
+                .map(
+                  (r) =>
+                    "• " + r.customer.replace(/[\r\n]+/g, " ") + " · " + r.branch + " · " + r.oldest + " يوم",
+                ),
+              "كل الأسماء والأرصدة في ملف PDF المرفق.",
+            ]
+          : []),
+      ].join("\n");
+    if (line.startsWith("أرصدة")) return "\n📊 *" + line + "*";
+    if (line.startsWith("فواتير بلغت")) return "\n" + line;
+    return line;
+  });
   const sections: NonNullable<ReportExport["sections"]> = [];
   function section(title: string, columns: string[], rows: Rows) {
     for (let i = 0; i < rows.length; i += 180)
       sections.push({ title: title + (i ? " · تابع" : ""), columns, rows: rows.slice(i, i + 180) });
   }
+  section(
+    "عملاء بفواتير تجاوزت 30 يوم",
+    ["اسم العميل", "الفرع", "الفواتير", "أقدمها بالأيام", "رصيدها المفتوح"],
+    followUp.map((r) => [r.customer, r.branch, r.count, r.oldest, totals(r.amounts)]),
+  );
   const saleHeaders = ["العميل", "الفرع", "الفاتورة", "الإجمالي", "المتبقي منها", "المندوب"];
   section("أول شراء في الفرع", saleHeaders, purchases);
   section("باقي فواتير البيع", saleHeaders, otherSales);
@@ -233,5 +286,5 @@ export async function customerDailyReport(configs: ErpConnection[], scope: Set<s
     rows: overview,
     sections,
   };
-  return report;
+  return { report, message };
 }

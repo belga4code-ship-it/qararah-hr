@@ -435,3 +435,36 @@ test("preview ignores other senders, old dates and failed claims", async () => {
   await s.tick();
   assert.equal(s.events.length, 1);
 });
+
+test("follow-up groups only invoices older than 30 days per customer and separates currencies", async () => {
+  const s = fixture();
+  s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
+  s.open = [
+    timed(31),
+    timed(32),
+    timed(70),
+    { ...timed(99), party_account_currency: "USD" },
+    { ...timed(100), customer: "B", customer_name: "Second" },
+  ];
+  await s.tick(morning);
+  assert.deepEqual(s.report.sections[0].rows, [
+    ["Second", s.report.rows[0][0], 1, 99, "600 LYD"],
+    ["Example", s.report.rows[0][0], 3, 98, "1,200 LYD | 600 USD"],
+  ]);
+  assert.match(s.events[0].text, /Second.*99 يوم/);
+  assert.equal(s.report.sections.find((x) => x.title === "فواتير مفتوحة من 30 يوم").rows.length, 5);
+});
+
+test("follow-up includes all names across PDF sections", async () => {
+  const s = fixture();
+  s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
+  s.open = Array.from({ length: 205 }, (_, i) => ({
+    ...timed(32),
+    customer: String(i),
+    customer_name: "Customer " + i,
+  }));
+  await s.tick(morning);
+  const rows = s.report.sections.filter((x) => x.title.startsWith("عملاء بفواتير")).flatMap((x) => x.rows);
+  assert.equal(new Set(rows.map((r) => r[0])).size, 205);
+  assert.equal(s.events[0].text.match(/Customer /g).length, 3);
+});

@@ -95,10 +95,12 @@ function PdfChart({ chart }: Pick<ReportExport, "chart">) {
 }
 
 function PdfReport({ report }: { report: ReportExport }) {
+  const daily = report.key === "daily_customer_activity";
   const visibleRows = report.key === "customer_group_sales" ? report.rows.slice(0, 30) :
     report.key.startsWith("customer_group_") ? report.rows : report.rows.slice(0, 200);
   const wide = report.columns.length >= 10;
   const widths = report.columns.map((_, index) => {
+    if (daily) return [20, 12, 8, 21, 21, 18][index];
     if (wide && report.key === "center_reps") return [3, 12, 7, 5][index] ?? 73 / (report.columns.length - 4);
     if (wide && report.key === "customer_group_sales") return index === 0 ? 24 :
       index === report.columns.length - 1 ? 10 : 66 / (report.columns.length - 2);
@@ -109,25 +111,37 @@ function PdfReport({ report }: { report: ReportExport }) {
       (report.columns.length > 1 ? 72 / (report.columns.length - 1) : 100);
   });
   return <Document title={`${report.title} — قرارة`} author="قرارة HR" language="ar">
-    <Page size={wide ? "A3" : "A4"} orientation="landscape" style={styles.page} wrap>
+    <Page size={wide ? "A3" : "A4"} orientation={daily ? "portrait" : "landscape"} style={styles.page} wrap>
       <View style={styles.header}><Image src={logo} style={styles.logo} />
         <View style={{ flex: 1 }}><Text style={styles.brand}>قرارة · التقارير الإدارية</Text>
           <Text style={styles.title}>{report.title}</Text></View></View>
-      <Text style={styles.metadata}>الفرع: {report.branch} · الفترة: {arabicDates(report.period)}</Text>
-      <Text style={styles.metadata}>المصدر: {report.source} · آخر تحديث/إعداد: {arabicTime(report.updatedAt)}</Text>
-      <View style={styles.summary}>{report.summary.map((line, index) =>
-        <Text key={index} style={styles.summaryLine}>{line}</Text>)}</View>
+      {daily ? <Text style={styles.metadata}>{report.branch} · {arabicDates(report.period)} · {report.source}</Text> : <>
+        <Text style={styles.metadata}>الفرع: {report.branch} · الفترة: {arabicDates(report.period)}</Text>
+        <Text style={styles.metadata}>المصدر: {report.source} · آخر تحديث/إعداد: {arabicTime(report.updatedAt)}</Text>
+      </>}
+      <View style={styles.summary}>{report.summary.map((line, index) => {
+        if (!daily) return <Text key={index} style={styles.summaryLine}>{line}</Text>;
+        const metric = /^(البيع قبل المرتجعات|التحصيل|.* يوم) · ([0-9].*)$/.exec(line);
+        if (metric) return <View key={index} wrap={false} style={[styles.row, { paddingVertical: 2 }]}>
+          <Text style={{ width: "54%", textAlign: "right", fontSize: 15, fontWeight: 700 }}>{metric[1]}</Text>
+          <Text style={{ width: "46%", fontSize: 15, fontWeight: 700, color: "#126857" }}>{metric[2]}</Text>
+        </View>;
+        return <Text key={index} style={[styles.summaryLine, {
+          fontSize: 13, lineHeight: 1.45, fontWeight: line.startsWith("أرصدة") ? 700 : 400,
+          color: line.startsWith("غير متاح") ? "#9d371e" : "#123d48",
+        }]}>{line}</Text>;
+      })}</View>
       <PdfChart chart={report.chart} />
-      <Text minPresenceAhead={report.chart?.length ? 45 : 0} style={styles.section}>التفاصيل</Text>
+      <Text minPresenceAhead={report.chart?.length ? 45 : 0} style={styles.section}>{daily ? "حركة الفروع" : "التفاصيل"}</Text>
       <View style={[styles.row, styles.tableHead]} fixed>{report.columns.map((column, index) =>
-        <Text key={index} style={[styles.cell, styles.headCell, { width: `${widths[index]}%` }]}>{column}</Text>)}</View>
+        <Text key={index} style={[styles.cell, styles.headCell, { width: `${widths[index]}%`, fontSize: daily ? 10 : 8 }]}>{column}</Text>)}</View>
       {visibleRows.map((row, rowIndex) => <View key={rowIndex} style={styles.row} wrap={false}>
-        {report.columns.map((_, index) => <Text key={index} style={[styles.cell, { width: `${widths[index]}%` }]}>
+        {report.columns.map((_, index) => <Text key={index} style={[styles.cell, { width: `${widths[index]}%`, fontSize: daily ? 10 : 8 }]}>
           {String(display(row[index] ?? null))}</Text>)}</View>)}
       {!visibleRows.length && <Text style={styles.note}>لا توجد صفوف تفصيلية لهذا التقرير.</Text>}
       {report.rows.length > visibleRows.length && <Text style={styles.note}>
         يُعرض أول {visibleRows.length} صف في PDF؛ جميع الصفوف ({report.rows.length}) داخل ملف Excel المرفق.</Text>}
-      <Text style={styles.note}>الأرقام معروضة بدون كسور بحذف الجزء العشري؛ المراجعة الدقيقة من القيم الأصلية في النظام.</Text>
+      {!daily && <Text style={styles.note}>الأرقام معروضة بدون كسور بحذف الجزء العشري؛ المراجعة الدقيقة من القيم الأصلية في النظام.</Text>}
       {report.notes?.map((note, index) => <Text key={index} style={styles.note}>{note}</Text>)}
       {report.audit && <View style={{ marginTop: 14 }}>
         <Text style={styles.section}>كشف مراجعة الأرقام</Text>
@@ -145,17 +159,18 @@ function PdfReport({ report }: { report: ReportExport }) {
     </Page>
     {report.sections?.map((section, sectionIndex) => {
       const sectionRows = (section.pdfRows || section.rows).slice(0, report.key === "customer_group_sales" ? 30 : 200);
-      const widths = section.columns.length === 8 ? [20, 20, 14, 12, 10, 10, 10, 4] :
+      const names = daily && section.title.startsWith("عملاء بفواتير تجاوزت");
+      const widths = names ? [33, 16, 11, 14, 26] : section.columns.length === 8 ? [20, 20, 14, 12, 10, 10, 10, 4] :
         section.columns.map((_, index) => index === 0 ? 25 : 75 / (section.columns.length - 1));
-      return <Page key={sectionIndex} size="A3" orientation="landscape" style={styles.page} wrap>
-        <View style={styles.header}><Image src={logo} style={styles.logo} />
+      return <Page key={sectionIndex} size={names ? "A4" : "A3"} orientation={names ? "portrait" : "landscape"} style={styles.page} wrap>
+        <View style={styles.header} fixed={names}><Image src={logo} style={styles.logo} />
           <View style={{ flex: 1 }}><Text style={styles.brand}>قرارة · التقارير الإدارية</Text>
             <Text style={styles.title}>{section.title}</Text></View></View>
-        <Text style={styles.metadata}>{report.branch} · {arabicDates(report.period)} · {report.source}</Text>
+        <Text fixed={names} style={styles.metadata}>{report.branch} · {arabicDates(report.period)} · {report.source}</Text>
         <View style={[styles.row, styles.tableHead]} fixed>{section.columns.map((column, index) =>
-          <Text key={index} style={[styles.cell, styles.headCell, { width: `${widths[index]}%` }]}>{column}</Text>)}</View>
-        {sectionRows.map((row, rowIndex) => <View key={rowIndex} style={styles.row} wrap={false}>
-          {section.columns.map((_, index) => <Text key={index} style={[styles.cell, { width: `${widths[index]}%` }]}>
+          <Text key={index} style={[styles.cell, styles.headCell, { width: `${widths[index]}%`, fontSize: names ? 13 : 8 }]}>{column}</Text>)}</View>
+        {sectionRows.map((row, rowIndex) => <View key={rowIndex} style={names && rowIndex % 2 ? [styles.row, { backgroundColor: "#edf6f4" }] : styles.row} wrap={false}>
+          {section.columns.map((_, index) => <Text key={index} style={[styles.cell, { width: `${widths[index]}%`, fontSize: names ? 13 : 8 }]}>
             {String(display(row[index] ?? null))}</Text>)}</View>)}
         {section.pdfNote && <Text style={styles.note}>{section.pdfNote}</Text>}
         {section.rows.length > sectionRows.length && !section.pdfNote && <Text style={styles.note}>

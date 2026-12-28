@@ -245,12 +245,12 @@ export async function checkCustomerAlerts(now = new Date()) {
   )
     return;
   if (day) {
-    const report = await customerDailyReport(await branchConnections(), target.branches, day);
+    const { report, message } = await customerDailyReport(await branchConnections(), target.branches, day);
     if (preview) report.title = "معاينة · " + report.title;
     const text = [
       preview ? "📋 *تجربة ببيانات حقيقية · حركة العملاء*" : "📋 *قرارة 365 · حركة العملاء*",
       day,
-      ...report.summary,
+      ...message,
     ].join("\n");
     await deliver(db, target, dailyKey, null, text, report, preview?.id);
     return;
