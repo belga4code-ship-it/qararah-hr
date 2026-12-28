@@ -3,7 +3,7 @@ import { branchConnections } from "./erpnext-sales";
 import { tripoliDate } from "./qararah-exchange";
 import { analyzeCustomerCollectionDetails, type CustomerCollectionDetail } from "./customer-group-detail";
 import { customerGroupPeriod } from "./whatsapp-report-metrics";
-import { analyzeCustomerGroupCollections, type CollectionLedgerRow, type CollectionMonthInput,
+import { analyzeAnnualCustomers, analyzeCustomerGroupCollections, type CollectionLedgerRow, type CollectionMonthInput,
   type CollectionReceipt } from "./customer-group-collections";
 
 export type CustomerGroupCollectionsReport = ReturnType<typeof analyzeCustomerGroupCollections> & {
@@ -11,7 +11,7 @@ export type CustomerGroupCollectionsReport = ReturnType<typeof analyzeCustomerGr
   fetchedAt: string; receiptsAvailable: boolean; receiptSource: string; customerDetails?: CustomerCollectionDetail[];
 };
 
-export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; from?: string; includeCustomers?: boolean } = {}): Promise<CustomerGroupCollectionsReport> {
+export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; from?: string; includeCustomers?: boolean; byCustomer?: boolean } = {}): Promise<CustomerGroupCollectionsReport> {
   const current = tripoliDate();
   const currentYear = Number(current.slice(0, 4));
   if (!Number.isInteger(year) || year < 2000 || year > currentYear) throw new Error("اختر سنة صحيحة حتى السنة الحالية.");
@@ -54,20 +54,20 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
     return result as CollectionLedgerRow[];
   }
   async function customers() {
-    const groups = new Map<string, string>();
+    const directory = new Map<string, string>();
     for (let offset = 0; offset < 20000; offset += 500) {
       const url = new URL("/api/resource/Customer", base);
-      url.searchParams.set("fields", JSON.stringify(["name", "customer_group"]));
+      url.searchParams.set("fields", JSON.stringify(options.byCustomer ? ["name", "customer_name"] : ["name", "customer_group"]));
       url.searchParams.set("limit_page_length", "500");
       url.searchParams.set("limit_start", String(offset));
       const body = await request(url);
       if (!Array.isArray(body.data)) throw new Error("دليل مجموعات العملاء غير متاح.");
       for (const customer of body.data as Record<string, unknown>[]) {
         const code = String(customer.name || "").trim();
-        const group = String(customer.customer_group || "").trim();
-        if (code && group) groups.set(code, group);
+        const label = String((options.byCustomer ? customer.customer_name : customer.customer_group) || "").trim();
+        if (code && label) directory.set(code, label);
       }
-      if (body.data.length < 500) return groups;
+      if (body.data.length < 500) return directory;
     }
     throw new Error("دليل العملاء تجاوز حد القراءة؛ لا يُستخدم تقرير ناقص.");
   }
@@ -107,14 +107,15 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
     }
     return snapshots;
   })();
-  const [groups, receiptResult, snapshots] = await Promise.all([customers(), receipts().then(data => ({ data, error: "" }))
+  const [directory, receiptResult, snapshots] = await Promise.all([customers(), receipts().then(data => ({ data, error: "" }))
     .catch(error => ({ data: null, error: error instanceof Error ? error.message : "تعذر قراءة إيصالات القبض." })),
   snapshotsPromise]);
-  const analyzed = analyzeCustomerGroupCollections(snapshots, receiptResult.data, groups);
+  const analyze = options.byCustomer ? analyzeAnnualCustomers : analyzeCustomerGroupCollections;
+  const analyzed = analyze(snapshots, receiptResult.data, directory);
   if (receiptResult.error) analyzed.warnings.push(receiptResult.error);
-  analyzed.warnings.push("تجميع المجموعة حسب دليل العملاء الحالي؛ تغيير مجموعة العميل تاريخيًا قد يغير المقارنة.");
+  if (!options.byCustomer) analyzed.warnings.push("تجميع المجموعة حسب دليل العملاء الحالي؛ تغيير مجموعة العميل تاريخيًا قد يغير المقارنة.");
   analyzed.warnings.push("الحركات الأخرى والفروقات قيم مشتقة للمطابقة وليست تصنيفًا للمستندات؛ راجع القيود لمعرفة نوع كل حركة.");
-  return { ...analyzed, ...(options.includeCustomers ? { customerDetails: analyzeCustomerCollectionDetails(snapshots, receiptResult.data, groups) } : {}),
+  return { ...analyzed, ...(options.includeCustomers && !options.byCustomer ? { customerDetails: analyzeCustomerCollectionDetails(snapshots, receiptResult.data, directory) } : {}),
     branch: config.name, branchId: branch, company, year, asOf,
     fetchedAt: new Date().toISOString(), receiptsAvailable: receiptResult.data !== null,
     receiptSource: "Payment Entry · Receive · Customer" };

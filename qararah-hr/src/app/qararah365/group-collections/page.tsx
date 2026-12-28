@@ -10,13 +10,14 @@ import "./group-collections.css";
 
 export const instant = false;
 
-export default async function GroupCollectionsPage() {
+export default async function GroupCollectionsPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   await connection();
   if (!await qararahReportReader()) redirect("/");
+  const byCustomer = (await searchParams).view === "customers";
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   return <EmployeeWorkspace userName={user?.email || "مستخدم النظام"} email={user?.email || ""}
-    roleLabel="" breadcrumb="مديونية وتحصيل مجموعات العملاء">
-    <GroupCollectionsWorkspace branches={await salesConnections()} />
+    roleLabel="" breadcrumb={byCustomer ? "كشف مديونية الزبائن السنوي" : "مديونية وتحصيل مجموعات العملاء"}>
+    <GroupCollectionsWorkspace key={String(byCustomer)} byCustomer={byCustomer} branches={await salesConnections()} />
   </EmployeeWorkspace>;
 }

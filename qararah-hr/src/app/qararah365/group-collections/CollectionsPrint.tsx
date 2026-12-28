@@ -5,7 +5,7 @@ import { reportNumber, reportTime, reportSourceLabel, type CacheInfo } from "../
 const amount = (value: number | null) => <bdi dir="ltr">{value === null ? "غير متاح" : reportNumber(value)}</bdi>;
 const title = "مديونية وتحصيل مجموعات العملاء";
 
-export function CurrencyTotals({ rows }: { rows: CustomerGroupCollectionsReport["rows"] }) {
+export function CurrencyTotals({ rows, byCustomer }: { byCustomer: boolean; rows: CustomerGroupCollectionsReport["rows"] }) {
   const currencies = new Map<string, { sales: number; received: number | null; debt: number; net: number }>();
   for (const row of rows) {
     const total = currencies.get(row.currency) ?? { sales: 0, received: 0, debt: 0, net: 0 };
@@ -16,42 +16,45 @@ export function CurrencyTotals({ rows }: { rows: CustomerGroupCollectionsReport[
     currencies.set(row.currency, total);
   }
   return Array.from(currencies, ([currency, total]) => <dl className="gc-totals" key={currency}>
-    <div><dt>المبيعات · {currency}</dt><dd>{amount(total.sales)}</dd></div>
+    <div><dt>{byCustomer ? "المشتريات" : "المبيعات"} · {currency}</dt><dd>{amount(total.sales)}</dd></div>
     <div><dt>المقبوض · {currency}</dt><dd>{amount(total.received)}</dd></div>
     <div><dt>دين النهاية · {currency}</dt><dd>{amount(total.debt)}</dd></div>
     <div><dt>صافي النهاية · {currency}</dt><dd>{amount(total.net)}</dd></div>
   </dl>);
 }
 
-export default function CollectionsPrint({ report }: {
+export default function CollectionsPrint({ report, byCustomer, full }: {
+  byCustomer: boolean; full: boolean;
   report: CustomerGroupCollectionsReport & { _cache?: CacheInfo };
 }) {
   const period = <>{report.branch} · {report.year} · حتى <bdi>{report.asOf}</bdi></>;
   return <div className="gc-paper">
     <div className="gc-mast"><strong>قرارة 365</strong><span>{period}</span></div>
-    <h1>{title}</h1>
+    <h1>{byCustomer ? "كشف مديونية الزبائن السنوي" : title}</h1>
     <p>{reportSourceLabel(report._cache)} · تاريخ الاستخراج {reportTime(report.fetchedAt)}</p>
-    <CurrencyTotals rows={report.rows} />
+    <CurrencyTotals byCustomer={byCustomer} rows={report.rows} />
     <table>
-      <thead><tr><th>المجموعة</th><th>العملة</th><th>دين البداية</th><th>المبيعات</th><th>المقبوض</th>
+      <thead><tr><th>{byCustomer ? "الزبون ورقمه" : "المجموعة"}</th><th>العملة</th><th>دين البداية</th><th>{byCustomer ? "المشتريات" : "المبيعات"}</th><th>المقبوض</th>
         <th>دين النهاية</th><th>رصيد دائن</th><th>صافي النهاية</th></tr></thead>
-      <tbody>{report.rows.map(row => <tr key={JSON.stringify([row.group, row.currency])}>
-        <th>{row.group}</th><td>{row.currency}</td><td>{amount(row.openingDebt)}</td>
+      <tbody>{report.rows.map(row => <tr key={JSON.stringify([row.customerCode ?? row.group, row.currency])}>
+        <th>{row.group}</th><td>{row.currency}</td><td>{amount(row.openingDebt)}
+          {byCustomer && row.openingCredit > 0 && <div>دائن {amount(row.openingCredit)}</div>}</td>
         <td>{amount(row.totalInvoiced)}</td><td>{amount(row.totalCashReceived)}</td>
         <td>{amount(row.closingDebt)}</td><td>{amount(row.closingCredit)}</td>
         <td>{amount(row.closingDebt - row.closingCredit)}</td></tr>)}</tbody>
     </table>
+    {byCustomer && <p>المشتريات من الفواتير والمقبوض من إيصالات القبض المعتمدة. يشمل رصيد النهاية أثر المرتجعات والتسويات.</p>}
     <p>دين النهاية هو مجموع الأرصدة المدينة. نطرح منه الأرصدة الدائنة لحساب الصافي، دون تسوية دين عميل برصيد عميل آخر.</p>
     {report.warnings.map((warning, i) => <p key={i}>تنبيه · {warning}</p>)}
-    {report.rows.map(row => {
+    {full && report.rows.map(row => {
       const totals = summarizeGroupReconciliation(row.months);
       const lines = [...row.months.map(m => ({ ...m, label: m.month })),
         { ...row, ...totals, label: "الفترة" }];
-      return <section className="gc-sheet" key={JSON.stringify([row.group, row.currency])}>
+      return <section className="gc-sheet" key={JSON.stringify([row.customerCode ?? row.group, row.currency])}>
         <div className="gc-mast"><strong>قرارة 365 · التحصيل الشهري</strong><span>{period}</span></div>
         <h2>{row.group} · {row.currency}</h2>
         <table>
-          <thead><tr><th>الشهر</th><th>دين البداية</th><th>دائن البداية</th><th>المبيعات</th>
+          <thead><tr><th>الشهر</th><th>دين البداية</th><th>دائن البداية</th><th>{byCustomer ? "المشتريات" : "المبيعات"}</th>
             <th>المقبوض</th><th>دين النهاية</th><th>دائن النهاية</th></tr></thead>
           <tbody>{lines.map(m => <tr key={m.label}><th><bdi>{m.label}</bdi></th>
             <td>{amount(m.openingDebt)}</td><td>{amount(m.openingCredit)}</td><td>{amount(m.invoiced)}</td>
@@ -69,7 +72,7 @@ export default function CollectionsPrint({ report }: {
         <p>فرق القبض = السداد في كشف المدينين − إيصالات القبض. الفرق للمقارنة فقط ولا يُخصم مرة ثانية.</p>
         {Math.abs(totals.continuityDifference) > 0.01 && <p>فرق مطابقة الفترة {amount(totals.continuityDifference)} · راجع أرصدة الأشهر.</p>}
         {row.notes.map((note, i) => <p key={i}>{note}</p>)}
-        {row.months.flatMap(m => m.notes.map((note, i) => <p key={m.month + i}><bdi>{m.month}</bdi> · {note}</p>))}
+        {!byCustomer && row.months.flatMap(m => m.notes.map((note, i) => <p key={m.month + i}><bdi>{m.month}</bdi> · {note}</p>))}
       </section>;
     })}
   </div>;

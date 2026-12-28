@@ -101,3 +101,6 @@
   .gc-paper .gc-totals dd { font-size: 11pt; }
   .gc-sheet th, .gc-sheet td { padding-block: 2.25pt; line-height: 1.27; }
 }
+.gc-search { padding: 12px; border-radius: 10px; background: #e8f4ef; }
+.gc-search input { max-width: 100%; padding: 8px 12px; border-radius: 8px; background: white; border: 1px solid #90bfb6; }
+.gc-search span { color: #355f62; font-size: 14px; }

@@ -12,7 +12,7 @@ export type CollectionMonth = {
   nonCashAdjustments: number | null; receiptCount: number; notes: string[];
 };
 export type CollectionGroupRow = {
-  group: string; currency: string; months: CollectionMonth[];
+  customerCode?: string; group: string; currency: string; months: CollectionMonth[];
   openingDebt: number; closingDebt: number; openingCredit: number; closingCredit: number;
   totalInvoiced: number; totalCashReceived: number | null;
   totalNonCashAdjustments: number | null; notes: string[];
@@ -179,4 +179,28 @@ export function analyzeCustomerGroupCollections(
     return groupRow;
   }).sort((a, b) => a.group.localeCompare(b.group, "ar") || a.currency.localeCompare(b.currency, "ar"));
   return { rows, warnings };
+}
+
+/** Reuse the reconciliation rules, partitioning by ERP customer ID before assigning display names. */
+export function analyzeAnnualCustomers(months: CollectionMonthInput[], receipts: CollectionReceipt[] | null,
+  directory: Map<string, string>) {
+  const codes = new Map<string, string>();
+  const names = new Map(directory);
+  for (const month of months) for (const row of month.rows) {
+    const code = String(row.party || "").trim();
+    if (!code) continue;
+    codes.set(code, code);
+    const name = String(row.customer_name || row.party_name || "").trim();
+    if (name && !names.has(code)) names.set(code, name);
+  }
+  for (const receipt of receipts ?? []) codes.set(receipt.party, receipt.party);
+  const report = analyzeCustomerGroupCollections(months, receipts, codes);
+  for (const row of report.rows) {
+    row.customerCode = row.group;
+    const name = names.get(row.customerCode);
+    if (name && name !== row.customerCode) row.group = name + " · " + row.customerCode;
+  }
+  report.rows.sort((a, b) => a.currency.localeCompare(b.currency) ||
+    b.closingDebt - a.closingDebt || a.group.localeCompare(b.group, "ar"));
+  return report;
 }

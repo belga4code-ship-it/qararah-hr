@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { analyzeCustomerGroupCollections } from "../src/lib/customer-group-collections.ts";
+import { analyzeAnnualCustomers, analyzeCustomerGroupCollections } from "../src/lib/customer-group-collections.ts";
 
 test("monthly group debt and receipts stay separate across invoices, returns and credits", () => {
   const account = (party, opening, invoiced, paid, returned, closing) => ({ party,
@@ -79,4 +79,30 @@ test("a group note explains separate customer debts, advances and ledger adjustm
   assert.ok(month.notes.some(note => note.includes("عزام") && note.includes("رصيد دائن")));
   assert.ok(month.notes.some(note => note.includes("كشف الذمم") && note.includes("إيصالات القبض")));
   assert.ok(month.notes.some(note => note.includes("حركات أخرى غير مصنفة")));
+});
+
+test("annual customer statement separates same names, currencies and receipts from ledger payments", () => {
+  const ledger = (party, currency, opening, invoiced, paid, returned, closing) => ({
+    party, account_currency: currency, opening_balance: opening, invoiced_amount: invoiced,
+    paid_amount: paid, return_amount: returned, closing_balance: closing,
+  });
+  const months = [
+    { month: "2026-01", to: "2026-01-31", rows: [ledger("A", "LYD", 100, 70, 30, 10, 130),
+      ledger("B", "LYD", 20, 0, 40, 0, -20), ledger("A", "USD", 0, 40, 0, 0, 40)] },
+    { month: "2026-02", to: "2026-02-15", rows: [ledger("A", "LYD", 130, 20, 15, 0, 135),
+      ledger("B", "LYD", -20, 0, 0, 0, -20), ledger("A", "USD", 40, 0, 0, 0, 40)] },
+  ];
+  const receipt = { name: "P1", party: "A", posting_date: "2026-01-20", paid_amount: 35, paid_from_account_currency: "LYD" };
+  const directory = new Map([["A", "زبون"], ["B", "زبون"]]);
+  const { rows } = analyzeAnnualCustomers(months, [receipt, receipt,
+    { ...receipt, name: "P2", posting_date: "2026-02-01", paid_amount: 15 },
+    { ...receipt, name: "P3", party: "C" }], directory);
+  assert.equal(rows.length, 4);
+  const a = rows.find(r => r.customerCode === "A" && r.currency === "LYD");
+  assert.deepEqual([a.openingDebt, a.totalInvoiced, a.totalCashReceived, a.closingDebt], [100, 90, 50, 135]);
+  assert.deepEqual(a.months.map(m => m.cashReceived), [35, 15]);
+  assert.equal(rows.find(r => r.customerCode === "B").closingCredit, 20);
+  assert.equal(rows.find(r => r.customerCode === "C").totalCashReceived, 35);
+  assert.equal(rows.find(r => r.currency === "USD").totalCashReceived, 0);
+  assert.equal(analyzeAnnualCustomers(months, null, directory).rows[0].totalCashReceived, null);
 });
