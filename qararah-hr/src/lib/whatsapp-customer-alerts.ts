@@ -123,7 +123,7 @@ async function deliver(
   if (!data) return;
   let sent = false;
   try {
-    await sendQrReport(current.phone, text, report);
+    await sendQrReport(current.phone, text, report, previewRequestId);
     sent = true;
   } finally {
     const r = await db
@@ -221,15 +221,18 @@ export async function checkCustomerAlerts(now = new Date()) {
     // No public endpoint, arbitrary date, recipient override or automatic replay.
     day = shift(tripoliDate(), -1);
     dailyKey = prefix + "preview:" + day;
+    // A separately authorized recovery has its own unique claim. Never reset a prior attempt.
+    const recoveryKey = dailyKey + ":recovery";
     const { data, error } = await db
       .from(logs)
-      .select("id,sender")
-      .eq("message_id", dailyKey)
+      .select("id,sender,message_id")
+      .in("message_id", [dailyKey, recoveryKey])
       .eq("report_key", "customer_preview")
       .eq("status", "received")
       .eq("send_status", "not_sent")
       .maybeSingle();
     if (error || !data) return;
+    dailyKey = data.message_id;
     preview = data;
   }
   const target = await destination(db);

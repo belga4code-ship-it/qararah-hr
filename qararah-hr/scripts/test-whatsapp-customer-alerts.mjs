@@ -410,6 +410,26 @@ test("explicit daily preview is real, scoped, atomic, and leaves the scheduled k
   assert.equal(s.events.length, 2);
   assert.doesNotMatch(s.events[1].text, /تجربة/);
 });
+test("one authorized recovery leaves the interrupted preview and morning report independent", async () => {
+  const s = fixture();
+  s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
+  const key = "customer-alert:v1:preview:2026-03-30";
+  const original = { id: key, message_id: key, sender: s.account.phone,
+    report_key: "customer_preview", status: "received", send_status: "sending" };
+  s.history.set(key, original);
+  await s.tick();
+  assert.equal(s.events.length, 0);
+  const id = key + ":recovery";
+  const retry = { ...original, id, message_id: id, send_status: "not_sent" };
+  s.history.set(id, retry);
+  await Promise.all([s.tick(), s.tick()]);
+  await s.tick();
+  assert.equal(s.events.length, 1);
+  assert.equal(original.send_status, "sending");
+  assert.equal(retry.send_status, "sent");
+  await s.tick(morning);
+  assert.equal(s.events.length, 2);
+});
 test("preview ignores other senders, old dates and failed claims", async () => {
   const s = fixture();
   s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";

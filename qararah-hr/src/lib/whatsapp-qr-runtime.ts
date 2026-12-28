@@ -7,6 +7,7 @@ import { isCatalogRequest } from "@/lib/whatsapp-catalog-policy";
 import { readBotCatalog } from "@/lib/whatsapp-catalog-drive";
 import "server-only";
 import QRCode from "qrcode";
+import { WAMessageStatus, type WAMessageUpdate } from "@whiskeysockets/baileys";
 import pino from "pino";
 import makeWASocket, { getInteractiveResponse, downloadContentFromMessage, DisconnectReason, type WASocket, type WAMessage } from "@whiskeysockets/baileys";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -80,11 +81,58 @@ async function sendQrReportToJid(socket: WASocket, jid: string, text: string, re
   if (excelError) throw new ReportFileDeliveryError("Excel", excelError);
 }
 
-export async function sendQrReport(phone: string, text: string, report?: ReportExport) {
+// Track only the document ID for a claimed customer preview. No customer data in diagnostics.
+async function sendPreview(socket: WASocket, jid: string, text: string, report: ReportExport, logId: string) {
+  const file = await createPdfReportFile(report);
+  const messageId = randomUUID().replaceAll("-", "").toUpperCase();
+  const db = createAdminClient();
+  let writes = Promise.resolve();
+  const record = (stage: string) => {
+    writes = writes.then(async () => {
+      const pdf = { generate: "success", upload_send: stage, bytes: file.bytes.length,
+        at: new Date().toISOString() };
+      const result = await db.from("whatsapp_report_logs").update({
+        file_delivery: { pdf, excel: { generate: "skipped", upload_send: "skipped" } }
+      }).eq("id", logId).eq("report_key", "customer_preview");
+      if (result.error) throw Error("Preview receipt unavailable");
+    }).catch(() => { console.error("Preview receipt unavailable"); });
+    return writes;
+  };
+  await record("running");
+  if (runtime.socket !== socket || runtime.status !== "connected") throw Error("QR unavailable");
+  for (const chunk of splitWhatsAppText(text)) await socket.sendMessage(jid, { text: chunk });
+  let delivered = false;
+  function stop() {
+    clearTimeout(timeout);
+    socket.ev.off("messages.update", onUpdate);
+  }
+  function onUpdate(updates: WAMessageUpdate[]) {
+    if (!updates.some(({key,update}) => key.id === messageId && key.fromMe &&
+        (update.status ?? 0) >= WAMessageStatus.DELIVERY_ACK)) return;
+    delivered = true;
+    stop();
+    void record("delivered");
+  }
+  const timeout = setTimeout(stop, 15 * 60_000);
+  timeout.unref();
+  socket.ev.on("messages.update", onUpdate);
+  try {
+    await socket.sendMessage(jid, { document: file.bytes, mimetype: file.mimeType, fileName: file.fileName }, { messageId });
+    if (!delivered) await record("success");
+  } catch (error) {
+    if (!delivered) await record("unconfirmed");
+    throw error;
+  }
+}
+
+export async function sendQrReport(phone: string, text: string, report?: ReportExport, previewLogId?: string) {
   if (!runtime.socket || runtime.status !== "connected") throw new Error("اتصال QR غير متاح لإرسال التقرير.");
   const normalized = normalizePhone(phone);
   if (!normalized) throw new Error("رقم المستلم غير صالح.");
-  await sendQrReportToJid(runtime.socket, `${normalized.slice(1)}@s.whatsapp.net`, text, report);
+  const jid = `${normalized.slice(1)}@s.whatsapp.net`;
+  if (previewLogId && report?.key === "daily_customer_activity")
+    return sendPreview(runtime.socket, jid, text, report, previewLogId);
+  await sendQrReportToJid(runtime.socket, jid, text, report);
 }
 
 async function senderJid(socket: WASocket, message: WAMessage) {

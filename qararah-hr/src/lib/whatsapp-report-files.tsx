@@ -293,7 +293,9 @@ function validateReportFile(report: ReportExport) {
 
 export async function createPdfReportFile(report: ReportExport) {
   validateReportFile(report);
-  const pdf = await renderToBuffer(<PdfReport report={report} />);
+  const pdf = report.key === "daily_customer_activity"
+    ? await (await import("./whatsapp-customer-pdf.mjs")).customerPdf(report)
+    : await renderToBuffer(<PdfReport report={report} />);
   if (!pdf.length) throw new Error("تعذر إنشاء PDF.");
   return { fileName: `${reportFileBase(report)}.pdf`, mimeType: "application/pdf", bytes: pdf };
 }
