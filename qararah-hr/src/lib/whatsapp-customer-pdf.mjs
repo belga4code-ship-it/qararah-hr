@@ -102,7 +102,14 @@ export async function customerPdf(report) {
       y += height;
     }
     function heading() { draw(header, Math.max(...header.map(v => v.length)), false, true); }
-    if (!overview || y > 710) begin(title);
+    // Share the page for short daily sections, keeping the heading with the first row.
+    const needed = 36 + 16 + 17 * (Math.max(...header.map(v => v.length)) +
+      (rows.length ? Math.max(...cells(rows[0]).map(v => v.length)) : 1));
+    if (y + needed > 790) begin(title);
+    else if (!overview) {
+      line(title, 568, y + 7, 14, teal, true);
+      y += 36;
+    }
     heading();
     for (const [index,row] of rows.entries()) {
       const values = cells(row);

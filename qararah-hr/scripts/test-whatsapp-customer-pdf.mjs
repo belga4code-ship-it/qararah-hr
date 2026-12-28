@@ -17,3 +17,15 @@ assert.ok(pdf.subarray(-12).toString().includes("%%EOF"));
 const pages = pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length;
 assert.ok(pages >= 1 + Math.ceil(count/26));
 console.log({rows:count,pages,bytes:pdf.length,peakKiB:process.resourceUsage().maxRSS});
+
+// A quiet day must not allocate a separate page for every small section.
+const compact = await customerPdf({
+  title: "حركة العملاء والتحصيل", period: "2026-12-27", summary: ["ملخص تجريبي"],
+  columns: ["الفرع","المشترون","جدد","فواتير البيع","القبض","فواتير للمتابعة"],
+  rows: [["الرئيسي",1,1,"100 LYD","40 LYD",0]],
+  sections: ["أول شراء في الفرع","سندات قبض العملاء"].map(title => ({
+    title, columns: ["العميل","الفرع","الرقم","القيمة","التاريخ"],
+    rows: [["عميل تجريبي","الرئيسي","A-1","40 LYD","2026-12-27"]]
+  }))
+});
+assert.equal(compact.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length, 1);

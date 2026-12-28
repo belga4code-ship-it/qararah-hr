@@ -414,8 +414,14 @@ test("one authorized recovery leaves the interrupted preview and morning report 
   const s = fixture();
   s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
   const key = "customer-alert:v1:preview:2026-03-30";
-  const original = { id: key, message_id: key, sender: s.account.phone,
-    report_key: "customer_preview", status: "received", send_status: "sending" };
+  const original = {
+    id: key,
+    message_id: key,
+    sender: s.account.phone,
+    report_key: "customer_preview",
+    status: "received",
+    send_status: "sending",
+  };
   s.history.set(key, original);
   await s.tick();
   assert.equal(s.events.length, 0);
@@ -456,35 +462,56 @@ test("preview ignores other senders, old dates and failed claims", async () => {
   assert.equal(s.events.length, 1);
 });
 
-test("follow-up groups only invoices older than 30 days per customer and separates currencies", async () => {
+test("daily follow-up includes exact milestones only and excludes settled and historical invoices", async () => {
   const s = fixture();
   s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
   s.open = [
-    timed(31),
-    timed(32),
-    timed(70),
-    { ...timed(99), party_account_currency: "USD" },
-    { ...timed(100), customer: "B", customer_name: "Second" },
+    ...[29, 30, 31, 59, 60, 61, 89, 90, 91, 92].map((d) => timed(d + 1)),
+    { ...timed(31), name: "paid", outstanding_amount: 0 },
+    { ...timed(31), name: "other", party_account_currency: "USD" },
   ];
   await s.tick(morning);
-  assert.deepEqual(s.report.sections[0].rows, [
-    ["Second", s.report.rows[0][0], 1, 99, "600 LYD"],
-    ["Example", s.report.rows[0][0], 3, 98, "1,200 LYD | 600 USD"],
-  ]);
-  assert.match(s.events[0].text, /Second.*99 يوم/);
-  assert.equal(s.report.sections.find((x) => x.title === "فواتير مفتوحة من 30 يوم").rows.length, 5);
+  assert.deepEqual(
+    s.report.sections[0].rows.map((r) => r[4]),
+    [30, 30, 60, 90, 91],
+  );
+  assert.equal(s.report.rows[0][5], 5);
+  assert.match(s.events[0].text, /600 LYD .*600 USD/);
+  assert.equal(s.report.sections.length, 1);
 });
 
-test("follow-up includes all names across PDF sections", async () => {
+test("3500 old invoices do not enter the report or hide prior debt on a new sale", async () => {
   const s = fixture();
   s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
-  s.open = Array.from({ length: 205 }, (_, i) => ({
-    ...timed(32),
-    customer: String(i),
-    customer_name: "Customer " + i,
+  s.open = Array.from({ length: 3500 }, (_, i) => ({
+    ...timed(100),
+    name: "old-" + i,
+    customer_name: "Hidden",
   }));
+  s.sales = [bill];
   await s.tick(morning);
-  const rows = s.report.sections.filter((x) => x.title.startsWith("عملاء بفواتير")).flatMap((x) => x.rows);
+  assert.equal(s.report.rows[0][5], 0);
+  assert.equal(s.report.sections.find((x) => x.title === "شراء مع مديونية سابقة").rows.length, 1);
+  assert.doesNotMatch(JSON.stringify(s.report), /old-|Hidden|2,100,000/);
+  assert.doesNotMatch(s.events[0].text, /Hidden|2,100,000/);
+});
+
+test("same-day balance is not previous debt and all milestone names survive pagination", async () => {
+  const s = fixture();
+  s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
+  s.sales = [bill];
+  s.open = [
+    { ...bill, posting_date: sales.shift(today, -1) },
+    ...Array.from({ length: 205 }, (_, i) => ({
+      ...timed(61),
+      customer: String(i),
+      name: "A-" + i,
+      customer_name: "Customer " + i,
+    })),
+  ];
+  await s.tick(morning);
+  const rows = s.report.sections.filter((x) => x.title.startsWith("بلغت حد")).flatMap((x) => x.rows);
   assert.equal(new Set(rows.map((r) => r[0])).size, 205);
-  assert.equal(s.events[0].text.match(/Customer /g).length, 3);
+  assert.ok(!s.report.sections.some((x) => x.title === "شراء مع مديونية سابقة"));
+  assert.equal(s.report.sections.find((x) => x.title === "أول شراء في الفرع").rows[0][4], "600 LYD");
 });
