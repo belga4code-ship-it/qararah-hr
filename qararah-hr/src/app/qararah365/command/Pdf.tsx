@@ -8,6 +8,7 @@ export async function makePdf(title: string, dates: string, sheets: Sheet[]) {
     <Document title={title}>
       <Page
         size="A4"
+        orientation={sheets.some((s) => s.headers.length > 6) ? "landscape" : "portrait"}
         style={{
           fontFamily: "Command",
           fontSize: 11,

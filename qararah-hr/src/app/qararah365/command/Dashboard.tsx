@@ -17,6 +17,8 @@ import {
   type Report,
   type Range,
 } from "@/lib/sales-command";
+import Details from "./Details";
+import type { DetailKind } from "@/lib/command-details";
 import { Trend, Branches, Ranking, number, percent } from "./Visuals";
 import { download, type Sheet } from "./export";
 import { BranchChoices, useSavedBranches, saveBranches } from "../BranchChoices";
@@ -235,7 +237,7 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
     { title: "أعلى الأصناف مبيعًا", rows: features(scope, "items"), available: reports.some((r) => r.items) },
     { title: "عملاء لم يكرروا الشراء", rows: features(scope, "lost"), available: !!paired.length },
   ];
-  const [opened, openDebt] = useState<DebtKind>();
+  const [opened, openDebt] = useState<DebtKind | DetailKind>();
   const groups = separate.map(({ key, label }) => {
     const entries = scope
       .flatMap((b) => (b.report?.debts?.breakdown[key] ?? []).map((r) => ({ ...r, branch: b.name })))
@@ -251,14 +253,21 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
     };
   });
   const currentDebt = groups.find((g) => g.key === opened);
-  const metrics: { key?: DebtKind; label: string; count: number; value: number | null; suffix?: string }[] = [
-    { label: "صافي المبيعات", ...t.sales },
-    { label: "صافي الربح", ...t.profit },
+  const metrics: {
+    detail?: DetailKind;
+    key?: DebtKind;
+    label: string;
+    count: number;
+    value: number | null;
+    suffix?: string;
+  }[] = [
+    { label: "صافي المبيعات", ...t.sales, detail: "sales" },
+    { label: "صافي الربح", ...t.profit, detail: "profit" },
     { label: "هامش الربح", ...t.margin, suffix: "%" },
-    { label: "التحصيل", ...t.payments },
-    { label: debtLabel, ...t.debts },
+    { label: "التحصيل", ...t.payments, detail: "payments" },
+    { label: debtLabel, ...t.debts, detail: "debts" },
     { label: "متوسط الفاتورة", ...t.average },
-    { label: "الفواتير", ...t.invoices, suffix: "" },
+    { label: "الفواتير", ...t.invoices, suffix: "", detail: "invoices" },
     { label: "العملاء حسب الفرع", ...t.customers, suffix: "" },
     { label: "المخزون الراكد", ...t.stagnant },
     ...groups,
@@ -468,7 +477,14 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
         <div className="sc-actions">
           عرض منفصل لكل عملة{" "}
           {currencies.map((c) => (
-            <button key={c} aria-pressed={active === c} onClick={() => select(c)}>
+            <button
+              key={c}
+              aria-pressed={active === c}
+              onClick={() => {
+                openDebt(undefined);
+                select(c);
+              }}
+            >
               {rows.find((r) => r.id === c)?.name || c}
             </button>
           ))}
@@ -496,6 +512,19 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
                 : (m.key || m.label === debtLabel ? debtMoney(m.value) : number(m.value)) + (m.suffix || "")}
             </strong>
             {m.label === debtLabel && <small>حتى {debtDate} · بعد الاستبعادات</small>}
+            {m.detail && (
+              <div className="sc-detail-action">
+                <button
+                  aria-expanded={opened === m.detail}
+                  disabled={
+                    opened !== m.detail && (changed || busy || !scope.length || !scope[0]?.report?.currency)
+                  }
+                  onClick={() => openDebt(opened === m.detail ? undefined : m.detail)}
+                >
+                  {opened === m.detail ? "إغلاق" : "عرض التقرير"}
+                </button>
+              </div>
+            )}
             {m.key && (
               <div className="sc-detail-action">
                 <small>مدين حتى {debtDate}</small>
@@ -516,6 +545,18 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
           </article>
         ))}
       </section>
+      {opened && opened !== "internal" && opened !== "advances" && opened !== "legacy" && (
+        <Details
+          key={[opened, unit, ...scope.map((b) => b.id)].join("|")}
+          kind={opened}
+          outside={rows.filter((r) => !r.report?.currency).map((r) => r.name)}
+          scope={scope}
+          unit={unit}
+          range={opened === "debts" ? { from: debtDate, to: debtDate } : query}
+          changed={changed}
+          close={() => openDebt(undefined)}
+        />
+      )}
       {currentDebt && (
         <article className="sc-detail">
           <div className="sc-actions">
