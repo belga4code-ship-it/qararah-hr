@@ -95,3 +95,17 @@ test("Inventory retry skips debtor and payment lookups", async () => {
   assert.equal(result.items, null);
   assert.deepEqual(run.calls, []);
 });
+
+test("Only the approved Sabaa staff account moves from customer debt to internal balances", () => {
+  const code = "موظفين الشركة";
+  const staff = { customerCode: code, name: code, group: "General", balance: 150 };
+  const other = { ...staff, customerCode: "another-code", balance: 25 };
+  const { customers, breakdown } = debt.splitDebts("sabaa", [staff, other], []);
+  assert.deepEqual(customers, [other]);
+  assert.deepEqual(breakdown.internal, [{ name: code, debit: 150, credit: 0 }]);
+  assert.deepEqual(debt.splitDebts("gr", [staff], []).customers, [staff]);
+  const credit = { ...staff, id: code + "|LYD", currency: "LYD" };
+  assert.deepEqual(debt.splitDebts("sabaa", [], [credit]).breakdown.internal, [
+    { name: code, debit: 0, credit: 150 },
+  ]);
+});
