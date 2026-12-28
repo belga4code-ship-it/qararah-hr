@@ -69,6 +69,21 @@ function setup({ authorized = true, wrongCompany = false, outsidePeriod = false,
     });
     if (path.endsWith("Payment%20Entry")) {
       assert.ok(filters.some((f) => f[0] === "payment_type" && f[2] === "Receive"));
+      if (filters.some(([field]) => field === "party")) {
+        assert.deepEqual(filters.slice(2), [
+          ["party_type", "=", "Customer"],
+          ["payment_type", "=", "Receive"],
+          ["party", "=", "C"],
+          ["paid_from_account_currency", "=", "LYD"],
+          ["posting_date", "between", ["2025-11-15", "2026-01-31"]],
+        ]);
+        const row = { party: "C", paid_from_account_currency: "LYD" };
+        return slice([
+          { ...row, name: "A", posting_date: "2026-01-31", paid_amount: 2000 },
+          { ...row, name: "B", posting_date: "2026-01-31", paid_amount: 5000 },
+          { ...row, name: "C", posting_date: "2025-11-15", paid_amount: 10000 },
+        ]);
+      }
       return slice([
         {
           name: "P",
@@ -134,8 +149,8 @@ function setup({ authorized = true, wrongCompany = false, outsidePeriod = false,
     "@/lib/command-details": detail,
     "@/lib/erp-command-details": api,
   });
-  const request = (kind) =>
-    GET(new Request("https://example.invalid/?branch=gr&from=2026-01-01&to=2026-01-31&kind=" + kind));
+  const request = (kind, from = "2026-01-01") =>
+    GET(new Request("https://example.invalid/?branch=gr&from=" + from + "&to=2026-01-31&kind=" + kind));
   return {
     calls,
     request,
@@ -188,4 +203,19 @@ test("Profit uses the signed summary, receipts use base amounts and invoice coun
   const invoices = await read("invoices");
   assert.equal(invoices.total, 1);
   assert.equal(invoices.rows[0].invoice, "A");
+});
+
+test("Monthly receipts combine paged entries across years and keep empty months", async () => {
+  const { request } = setup();
+  const res = await request("payments&customer=C", "2025-11-15");
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.deepEqual(data.rows.map((row) => row.cells), [
+    ["2026-01", 2, 7000],
+    ["2025-12", 0, 0],
+    ["2025-11", 1, 10000],
+  ]);
+  assert.equal(data.total, 17000);
+  assert.equal((await request("payments&customer=")).status, 400);
+  assert.equal((await request("sales&customer=C")).status, 400);
 });

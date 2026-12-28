@@ -74,7 +74,7 @@ export async function GET(request: Request) {
       async function latest() {
         while (leaders.length) {
           const { customerCode, name, balance } = leaders.shift()!;
-          const customer: Debtor = { name, balance, lastPayment: null, lastAmount: null, daysSincePayment: null, purchase: null };
+          const customer: Debtor = { customerCode, name, balance, lastPayment: null, lastAmount: null, daysSincePayment: null, purchase: null };
           customers.push(customer);
           const receipt = async () => {
             try {

@@ -17,6 +17,7 @@ import {
   type Report,
   type Range,
 } from "@/lib/sales-command";
+import MonthlyReceipts from "./MonthlyReceipts";
 import Details from "./Details";
 import type { DetailKind } from "@/lib/command-details";
 import { Trend, Branches, Ranking, number, percent } from "./Visuals";
@@ -664,14 +665,16 @@ function Command({ branches, today, userId, ids }: Props & { ids: string[] }) {
                   : "بيانات المديونية غير متاحة"}
             </p>
           )}
+          {!!debtors.length && (
+            <p>
+              {changed
+                ? "حدّث التقرير لتطبيق الفترة الجديدة."
+                : "اضغط على اسم العميل لعرض سندات القبض الشهرية خلال فترة التقرير."}
+            </p>
+          )}
           {debtors.map((r, i) => (
-            <div className="sc-debtor" key={i}>
-              <div>
-                <b>
-                  {i + 1}. {r.name} · {r.branch}
-                </b>
-                <strong dir="ltr">{number(r.balance)}</strong>
-              </div>
+            <div className="sc-debtor" key={JSON.stringify([r.branchId, r.customerCode, query.from, query.to])}>
+              <MonthlyReceipts debtor={r} rank={i + 1} range={query} currency={unit} changed={changed} />
               <small>
                 آخر سند قبض　<bdi>{r.lastPayment || "—"}</bdi>　·　
                 {r.lastAmount == null ? "—" : number(r.lastAmount)}

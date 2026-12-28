@@ -486,3 +486,36 @@
   border-radius: 9px;
   font-size: 13px;
 }
+.sc .sc-customer {
+  padding: 3px 0;
+  color: var(--teal);
+  background: transparent;
+  border: none;
+  text-align: start;
+  font-size: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+.sc-monthly {
+  margin: 8px 0;
+  padding: 10px;
+  background: #f0faf8;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.sc .sc-monthly table {
+  width: 100%;
+  min-width: 0;
+  margin: 8px 0;
+  border-collapse: collapse;
+}
+.sc .sc-monthly :is(th, td) {
+  text-align: center;
+  white-space: normal;
+  padding: 6px 2px;
+  border-bottom: 1px solid var(--edge);
+}
+.sc-monthly tfoot {
+  font-weight: 700;
+  color: var(--teal);
+}

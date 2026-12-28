@@ -86,6 +86,7 @@ export function invoiceSummary(current: Invoice[], before: Invoice[] | null, ran
 }
 export type Branch = { id: string; name: string; configured: boolean };
 export type Debtor = {
+  customerCode: string;
   name: string;
   balance: number;
   lastPayment: string | null;
@@ -165,7 +166,7 @@ export function totals(reports: Report[]) {
 
 export function topDebtors(scope: Row[]) {
   return scope
-    .flatMap(({ name, report }) => (report?.debts?.customers ?? []).map((c) => ({ ...c, branch: name })))
+    .flatMap(({ id, name, report }) => (report?.debts?.customers ?? []).map((c) => ({ ...c, branch: name, branchId: id })))
     .sort((a, b) => b.balance - a.balance)
     .slice(0, 10);
 }

@@ -13,10 +13,12 @@ export async function GET(request: Request) {
   const today = tripoliDate(),
     from = q.get("from") || "",
     to = q.get("to") || "",
+    customer = q.get("customer"),
     id = q.get("invoice") || "";
   try {
     if (
       !branch ||
+      (customer !== null && (kind !== "payments" || !customer.trim() || customer.length > 140)) ||
       !Object.hasOwn(details, kind) ||
       !Object.hasOwn(views, view) ||
       from < "1900-01-01" ||
@@ -40,6 +42,7 @@ export async function GET(request: Request) {
       currency,
       AbortSignal.any([request.signal, AbortSignal.timeout(220000)]),
       id,
+      customer,
     );
     return Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
   } catch {

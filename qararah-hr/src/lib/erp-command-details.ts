@@ -4,7 +4,7 @@ import type { ErpConnection } from "./erpnext-sales";
 import { financialReport } from "./erp-financial";
 import { fetchDebts } from "./erpnext-debts";
 import { splitDebts } from "./command-debt";
-import { amount, previous, latestReceipt, type Range } from "./sales-command";
+import { amount, days, previous, latestReceipt, type Range } from "./sales-command";
 import { approvedCustomerGroups, allocation, type Bill, type TeamLine } from "./rep-performance";
 import { salesRows, type Line, type View, type DetailKind, type DetailResult } from "./command-details";
 
@@ -34,6 +34,7 @@ export async function loadDetail(
   currency: string,
   signal: AbortSignal,
   documentId: string,
+  customerCode: string | null = null,
 ): Promise<DetailResult> {
   const warnings: string[] = [];
   const result = (rows: Line[], total = rows.reduce((sum, r) => sum + r.value, 0)) => ({
@@ -137,6 +138,36 @@ export async function loadDetail(
     }
     if (!rows.length) warnings.push("لا تتوفر تفاصيل بنود قائمة الأرباح والخسائر.");
     return result(rows, /net loss|صافي الخسار/i.test(net.label) ? -Math.abs(net.value) : net.value);
+  }
+  if (kind === "payments" && customerCode) {
+    // Match the debtor card's latest receipt: account currency and amount paid by the customer.
+    const entries = await list(
+      payment,
+      ["party", "posting_date", "paid_amount", "paid_from_account_currency"],
+      [...received, ["party", "=", customerCode], ["paid_from_account_currency", "=", currency], period(range)],
+    );
+    const months = new Map<string, { count: number; value: number }>();
+    for (const date of days(range)) months.set(date.slice(0, 7), { count: 0, value: 0 });
+    for (const entry of entries) {
+      const date = text(entry.posting_date);
+      const month = months.get(date.slice(0, 7));
+      if (
+        !month ||
+        date < range.from ||
+        date > range.to ||
+        entry.party !== customerCode ||
+        entry.paid_from_account_currency !== currency
+      )
+        throw Error();
+      month.count++;
+      month.value += amount(entry.paid_amount);
+    }
+    return result(
+      Array.from(months, ([month, { count, value }]) => ({
+        cells: [month, count, value],
+        value,
+      })).reverse(),
+    );
   }
   if (kind === "payments") {
     const entries = await list(
