@@ -3,8 +3,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { summarizeGroupReconciliation } from "@/lib/customer-group-reconciliation";
 import type { CustomerGroupCollectionsReport } from "@/lib/erpnext-group-collections";
-import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, reportSourceLabel,
+import { Freshness, ReportPrintButtons, reportNumber, reportSourceLabel,
   type CacheInfo } from "../ReportPresentation";
+
+import CollectionsPrint, { CurrencyTotals } from "./CollectionsPrint";
 
 type Report = CustomerGroupCollectionsReport & { _cache?: CacheInfo };
 type Branch = { id: string; name: string; configured: boolean };
@@ -18,6 +20,7 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
   const [refresh, setRefresh] = useState(false);
   const [report, setReport] = useState<Report | null>(null);
   const [selected, setSelected] = useState("");
+  const [details, setDetails] = useState(false);
   const [busy, setBusy] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [exporting, setExporting] = useState(false);
@@ -106,7 +109,7 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
   return <main className="bi-page page-content group-collections" dir="rtl">
     <header><p className="bi-eyebrow">قرارة 365 — ذكاء الأعمال</p>
       <h1>مديونية وتحصيل مجموعات العملاء</h1>
-      <p>دين البداية، المبيعات، المقبوض، والدين المتبقي؛ للسنة ثم لكل شهر.</p></header>
+      <p>قارن المبيعات بالمقبوضات وتابع الرصيد المتبقي لكل مجموعة.</p></header>
     <nav className="gc-links" aria-label="التقارير ذات الصلة"><a href="/qararah365/debts">متابعة المديونيات</a>
       <a href="/qararah365">تحليل المبيعات</a></nav>
     <form className="bi-filters" onSubmit={run}>
@@ -121,21 +124,23 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
     {busy && <p className="gc-note" role="status">جارٍ جلب كشف العملاء وإيصالات القبض للأشهر المختارة… {elapsed} ثانية</p>}
     {!report && !busy && !error && <p className="bi-empty">اختر الفرع والسنة ثم استخرج التقرير.</p>}
     {report && <>
-      <Freshness cache={report._cache} fetchedAt={report.fetchedAt} />
-      <ReportBrief title="مديونية وتحصيل مجموعات العملاء"
-        source={`${report.branch} · ${report.year} حتى ${report.asOf} · ${reportSourceLabel(report._cache)}`}
-        date={report.fetchedAt} points={[
-          `عدد المجموعات والعملات: ${reportNumber(report.rows.length)}.`,
-          "المبيعات هي الفواتير المسجلة في كشف العملاء. الصافي الختامي يطابق مجموع أرصدة ERPNext، مع عرض ديون العملاء وأرصدتهم الدائنة منفصلين.",
-        ]} />
+      <CollectionsPrint report={report} />
+      <div className="gc-strip">
+        <div><strong>{report.branch} · {report.year}</strong> حتى <bdi>{report.asOf}</bdi>
+          <Freshness cache={report._cache} fetchedAt={report.fetchedAt} /></div>
       <div className="bi-tools"><button type="button" onClick={() => void exportExcel()} disabled={exporting}>
-        {exporting ? "جارٍ تجهيز Excel…" : "تصدير Excel"}</button><ReportPrintButtons /></div>
-      <p className="gc-guide">اضغط اسم المجموعة لعرض الشهور تحت سطر السنة مباشرة، وعلى الهاتف مرّر الجدول لعرض بقية الأعمدة. «الصافي المطابق لـERPNext» يساوي إجمالي ديون العملاء ناقص أرصدتهم الدائنة.</p>
-      <div className="bi-table report-responsive gc-table"><table><thead><tr><th>المجموعة أو الشهر</th>
+        {exporting ? "جارٍ تجهيز Excel…" : "تصدير Excel"}</button><ReportPrintButtons disabled={!report.rows.length} /></div>
+      </div>
+      <CurrencyTotals rows={report.rows} />
+      <div className="gc-strip">
+        <p className="gc-guide">{report.rows.length ? "اضغط على المجموعة لعرض حركة الأشهر." : "لا توجد مجموعات لهذه الفترة."}</p>
+        <label><input type="checkbox" checked={details} onChange={event => setDetails(event.target.checked)} /> التفاصيل المحاسبية والملاحظات</label>
+      </div>
+      <div hidden={!report.rows.length} className={details ? "bi-table gc-table" : "bi-table gc-table gc-compact"}><table><thead><tr><th>المجموعة أو الشهر</th>
         <th>دين البداية</th><th>مبيعات مفوترة</th><th>إيصالات قبض</th>
-        <th>السداد في كشف المدينين</th><th>المرتجعات</th><th>حركات أخرى غير مصنفة</th>
+        <th>دين النهاية والصافي</th><th>السداد في كشف المدينين</th><th>المرتجعات</th><th>حركات أخرى غير مصنفة</th>
         <th>فرق السداد والقبض</th>
-        <th>دين النهاية والصافي</th><th>ملاحظات</th></tr></thead>
+        <th>ملاحظات</th></tr></thead>
         {report.rows.map(row => { const rowKey = key(row.group, row.currency); const movement = summarizeGroupReconciliation(row.months); return <tbody key={rowKey}>
           <tr className="gc-year-row"><td data-label="المجموعة أو الشهر"><button type="button" className="gc-group-link"
             aria-expanded={selected === rowKey} onClick={() => setSelected(selected === rowKey ? "" : rowKey)}>
@@ -144,26 +149,26 @@ export default function GroupCollectionsWorkspace({ branches }: { branches: Bran
             <td data-label="دين البداية">{reportNumber(row.openingDebt)}{row.openingCredit > 0 && <><small>رصيد دائن لعملاء آخرين: {reportNumber(row.openingCredit)}</small><small>صافي البداية: {reportNumber(movement.openingNet)}</small></>}</td>
             <td data-label="مبيعات مفوترة">{reportNumber(row.totalInvoiced)}</td>
             <td data-label="إيصالات قبض">{row.totalCashReceived === null ? "غير متاح" : reportNumber(row.totalCashReceived)}</td>
+            <td data-label="دين النهاية والصافي">{reportNumber(row.closingDebt)}{row.closingCredit > 0 && <>
+              <small>رصيد دائن لعملاء آخرين: {reportNumber(row.closingCredit)}</small>
+              <small>الصافي المطابق لـERPNext: {reportNumber(row.closingDebt - row.closingCredit)}</small></>}</td>
             <td data-label="السداد في كشف المدينين">{reportNumber(movement.ledgerPaid)}</td>
             <td data-label="المرتجعات">{reportNumber(movement.returned)}</td>
             <td data-label="حركات أخرى غير مصنفة">{reportNumber(movement.otherChanges)}</td>
             <td data-label="فرق السداد والقبض">{movement.receiptDifference === null ? "غير متاح" : reportNumber(movement.receiptDifference)}</td>
-            <td data-label="دين النهاية والصافي">{reportNumber(row.closingDebt)}{row.closingCredit > 0 && <>
-              <small>رصيد دائن لعملاء آخرين: {reportNumber(row.closingCredit)}</small>
-              <small>الصافي المطابق لـERPNext: {reportNumber(row.closingDebt - row.closingCredit)}</small></>}</td>
             <td data-label="ملاحظات" className="gc-explanation">{Math.abs(movement.continuityDifference) > 0.01 && <span>فرق مطابقة الفترة {reportNumber(movement.continuityDifference)}؛ راجع أرصدة الأشهر.</span>}{row.notes.map((note, index) => <span key={index}>{note}</span>)}</td></tr>
           {row.months.map(month => <tr key={month.month} className={`gc-month-row${selected === rowKey ? " gc-month-visible" : ""}`}>
-            <td data-label="الشهر">{month.month}{month.to.slice(8) !== new Date(Date.UTC(Number(month.month.slice(0, 4)), Number(month.month.slice(5)), 0)).toISOString().slice(8) ? ` · حتى ${month.to}` : ""}</td>
+            <td data-label="الشهر">{month.month}{month.to.slice(8) !== new Date(Date.UTC(Number(month.month.slice(0, 4)), Number(month.month.slice(5)), 0)).toISOString().slice(8, 10) ? ` · حتى ${month.to}` : ""}</td>
             <td data-label="دين البداية">{reportNumber(month.openingDebt)}{month.openingCredit > 0 && <><small>رصيد دائن لعملاء آخرين: {reportNumber(month.openingCredit)}</small><small>صافي البداية: {reportNumber(month.openingNet)}</small></>}</td>
             <td data-label="مبيعات مفوترة">{reportNumber(month.invoiced)}</td>
             <td data-label="إيصالات قبض">{month.cashReceived === null ? "غير متاح" : reportNumber(month.cashReceived)}</td>
+            <td data-label="دين النهاية والصافي">{reportNumber(month.closingDebt)}{month.closingCredit > 0 && <>
+              <small>رصيد دائن لعملاء آخرين: {reportNumber(month.closingCredit)}</small>
+              <small>الصافي المطابق لـERPNext: {reportNumber(month.closingNet)}</small></>}</td>
             <td data-label="السداد في كشف المدينين">{reportNumber(month.ledgerPaid)}</td>
             <td data-label="المرتجعات">{reportNumber(month.returned)}</td>
             <td data-label="حركات أخرى غير مصنفة">{reportNumber(month.otherChanges)}</td>
             <td data-label="فرق السداد والقبض">{month.cashReceived === null ? "غير متاح" : reportNumber(month.ledgerPaid - month.cashReceived)}</td>
-            <td data-label="دين النهاية والصافي">{reportNumber(month.closingDebt)}{month.closingCredit > 0 && <>
-              <small>رصيد دائن لعملاء آخرين: {reportNumber(month.closingCredit)}</small>
-              <small>الصافي المطابق لـERPNext: {reportNumber(month.closingNet)}</small></>}</td>
             <td data-label="ملاحظات" className="gc-explanation">{month.notes.map((note, index) => <span key={index}>{note}</span>)}</td></tr>)}
         </tbody>; })}</table></div>
       <p className="gc-note">دين النهاية هو مجموع أرصدة العملاء المدينة من ERPNext. عند وجود رصيد دائن لعميل آخر، نعرض صافي المجموعة المطابق لمجموع كشف ERPNext منفصلًا؛ لا يعني ذلك تسوية دين عميل برصيد آخر. صافي النهاية = صافي البداية + المبيعات − السداد في كشف المدينين − المرتجعات + الحركات الأخرى غير المصنفة. فرق السداد والقبض للمقارنة فقط ولا يُطرح مرة ثانية. الحركات غير المصنفة موجبة إذا زادت صافي الدين وسالبة إذا خفضته؛ تحتاج مراجعة مستنداتها لتحديد نوعها. الأرقام بعملة حساب العملاء؛ لا نجمع عملات مختلفة.</p>
