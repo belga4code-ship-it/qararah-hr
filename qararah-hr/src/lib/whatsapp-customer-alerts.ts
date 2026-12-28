@@ -1,4 +1,6 @@
 import "server-only";
+import { customerDailyReport, dailyReportDate } from "./whatsapp-customer-daily";
+import type { ReportExport } from "./whatsapp-report-export";
 import { createHash } from "node:crypto";
 import { createAdminClient } from "./supabase/admin";
 import { branchConnections, type ErpConnection } from "./erpnext-sales";
@@ -80,27 +82,40 @@ function record(target: Target, key: string, branch: string | null, status: stri
     status,
   };
 }
-async function deliver(db: Db, target: Target, key: string, branch: string | null, text: string) {
+async function deliver(
+  db: Db,
+  target: Target,
+  key: string,
+  branch: string | null,
+  text: string,
+  report?: ReportExport,
+) {
   const current = await destination(db);
   if (
     !current ||
     current.id !== target.id ||
     current.phone !== target.phone ||
     (branch && !current.branches.has(branch)) ||
+    (report && [...target.branches].some((id) => !current.branches.has(id))) ||
     qrStatus().status !== "connected"
   )
     throw Error("Alert destination unavailable");
   // Persist before handing off. An ambiguous QR failure must not resend a financial notice.
+  const entry = record(target, key, branch, "received");
+  if (report) {
+    entry.source = "ERPNext";
+    entry.command_text = "حركة العملاء اليومية";
+  }
   const { data, error } = await db
     .from(logs)
-    .upsert(record(target, key, branch, "received"), { onConflict: "message_id", ignoreDuplicates: true })
+    .upsert(entry, { onConflict: "message_id", ignoreDuplicates: true })
     .select("id")
     .maybeSingle();
   if (error) throw Error("Alert claim failed");
   if (!data) return;
   let sent = false;
   try {
-    await sendQrReport(current.phone, text);
+    await sendQrReport(current.phone, text, report);
     sent = true;
   } finally {
     const r = await db
@@ -184,24 +199,34 @@ async function monitor(db: Db, target: Target, c: ErpConnection, today: string, 
 export async function checkCustomerAlerts(now = new Date()) {
   const mode = process.env.WHATSAPP_CUSTOMER_ALERTS;
   if (
-    (mode !== "sample" && mode !== "true") ||
+    (mode !== "sample" && mode !== "true" && mode !== "daily") ||
     process.env.WHATSAPP_QR_ALLOWED !== "true" ||
     qrStatus().status !== "connected"
   )
     return;
+  const day = mode === "daily" ? dailyReportDate(now) : null;
+  if (mode === "daily" && !day) return;
   const db = createAdminClient();
+  const dailyKey = prefix + "daily:" + day;
+  if (day && (await seen(db, [dailyKey])).has(dailyKey)) return;
   const target = await destination(db);
   if (!target) return;
   const demo = prefix + "sample";
-  if (!(await seen(db, [demo])).has(demo)) await deliver(db, target, demo, null, customerSample());
+  if (!day && !(await seen(db, [demo])).has(demo)) await deliver(db, target, demo, null, customerSample());
   if (
-    mode !== "true" ||
+    mode === "sample" ||
     !(
       process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED === "true" ||
       process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT === "true"
     )
   )
     return;
+  if (day) {
+    const report = await customerDailyReport(await branchConnections(), target.branches, day);
+    const text = ["📋 *قرارة 365 · حركة العملاء*", day, ...report.summary].join("\n");
+    await deliver(db, target, dailyKey, null, text, report);
+    return;
+  }
   const today = tripoliDate();
   const hour = Number(
     new Intl.DateTimeFormat("en-GB", {
@@ -235,8 +260,14 @@ export function startCustomerAlerts() {
     } catch {
       console.error("Customer alert check unavailable");
     } finally {
-      setTimeout(tick, qrStatus().status === "connected" ? 300000 : 30000).unref();
+      const delay =
+        process.env.WHATSAPP_CUSTOMER_ALERTS === "daily"
+          ? 60000 - (Date.now() % 60000)
+          : qrStatus().status === "connected"
+            ? 300000
+            : 30000;
+      setTimeout(tick, delay).unref();
     }
   }
-  setTimeout(tick, 20000).unref();
+  setTimeout(tick, process.env.WHATSAPP_CUSTOMER_ALERTS === "daily" ? 1000 : 20000).unref();
 }

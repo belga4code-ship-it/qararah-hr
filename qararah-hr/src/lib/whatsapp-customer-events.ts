@@ -22,7 +22,7 @@ export const money = (amount: number, unit: string) => {
   if (!Number.isFinite(amount) || !/^[A-Z]{3}$/.test(unit)) throw Error("Unknown currency or amount");
   return amount.toLocaleString("en-US", { maximumFractionDigits: 3 }) + " " + unit;
 };
-export function daysOpen(invoice: Sale, today: string) {
+export function daysOpen(invoice: Pick<Sale, "posting_date">, today: string) {
   return Math.floor((Date.parse(today) - Date.parse(invoice.posting_date)) / 86400000);
 }
 export function ageBand(days: number) {

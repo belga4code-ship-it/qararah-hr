@@ -123,10 +123,34 @@ function fixture() {
       };
     },
   };
+  const daily = load(
+    "customer-daily",
+    {
+      "./sales-command": sales,
+      "./whatsapp-customer-events": events,
+      "./rep-performance": { approvedCustomerGroups: () => ({ X: "rep" }) },
+      "./whatsapp-customer-source": {
+        closingInvoices: async () => {
+          if (state.missing) throw Error("offline");
+          return state.open;
+        },
+        customerSource: () => ({
+          posted: async () => state.sales,
+          receipts: async () => state.payments,
+          firstId: async () => {
+            if (state.revoke) account.allowed_commands = [];
+            return state.sales[0].name;
+          },
+        }),
+      },
+    },
+    env,
+  );
   const worker = load(
     "customer-alerts",
     {
       "node:crypto": crypto,
+      "./whatsapp-customer-daily": daily,
       "./supabase/admin": { createAdminClient: () => db },
       "./whatsapp-owner": {
         customerTrialRecipient: (phone, id) => phone === "+10000000001" && id === "target",
@@ -138,7 +162,8 @@ function fixture() {
       "./qararah-exchange": { tripoliDate: () => today },
       "./whatsapp-qr-runtime": {
         qrStatus: () => ({ status: "connected" }),
-        sendQrReport: async (phone, text) => {
+        sendQrReport: async (phone, text, report) => {
+          state.report = report;
           state.events.push({ phone, text });
           if (state.fail) throw Error("timeout");
         },
@@ -269,4 +294,82 @@ test("ERP calls scope authorized company, submitted sales, customer receipts and
   assert.ok(requests[1].some((f) => f[2] === "Customer"));
   assert.ok(requests[2].some((f) => f[0] === "customer" && f[2] === "A"));
   assert.ok(requests[3].some((f) => f[0] === "outstanding_amount" && f[1] === ">"));
+});
+
+test("09:00 Tripoli daily mode only delivers yesterday's combined report once with no demo or live notices", async () => {
+  const s = fixture();
+  s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
+  s.sales = [bill, { ...bill, name: "S-2", currency: "USD", grand_total: 55 }];
+  s.payments = [payment];
+  s.open = [timed(31), timed(61), timed(91), timed(92), timed(130)];
+  await s.tick(new Date(today + "T06:59:59Z"));
+  assert.equal(s.calls, 0);
+  await Promise.all([s.tick(morning), s.tick(morning)]);
+  await s.tick(new Date(today + "T07:59:59Z"));
+  assert.equal(s.events.length, 1);
+  assert.equal(s.report.period, "2026-03-30");
+  assert.deepEqual(s.report.formats, ["pdf"]);
+  assert.equal(s.report.rows.length, 1);
+  assert.equal(s.report.rows[0][2], 1);
+  assert.match(s.events[0].text, /1,000 LYD .*55 USD/);
+  assert.match(s.events[0].text, /400 LYD/);
+  assert.doesNotMatch(s.events[0].text, /وهمية/);
+  assert.equal(s.report.sections.find((x) => x.title === "بلغت حد المتابعة").rows.length, 4);
+  assert.equal(s.report.sections.find((x) => x.title === "شراء مع مديونية سابقة").rows.length, 2);
+});
+test("daily scope changes, missing data, and Libya year rollover", async () => {
+  const s = fixture();
+  s.env.WHATSAPP_CUSTOMER_ALERTS = "daily";
+  await s.tick(new Date("2027-01-01T08:00:00Z"));
+  assert.equal(s.calls, 0);
+  s.missing = true;
+  await s.tick(new Date("2027-01-01T07:00:00Z"));
+  assert.equal(s.report.period, "2026-12-31");
+  assert.match(s.events[0].text, /بيانات جزئية/);
+  assert.doesNotMatch(s.events[0].text, /فوق 90/);
+  s.sales = [bill];
+  s.revoke = true;
+  await assert.rejects(s.tick(morning), /destination unavailable/);
+  assert.equal(s.events.length, 1);
+});
+test("ERP daily queries read posted transactions for one day and reconstruct outstanding at report date", async () => {
+  const row = {
+    party: "A",
+    voucher_type: "Sales Invoice",
+    voucher_no: "S-1",
+    posting_date: today,
+    currency: "LYD",
+    outstanding: 345,
+  };
+  const requests = [];
+  const source = load(
+    "customer-source",
+    {
+      "./sales-command": sales,
+      "./whatsapp-customer-events": events,
+      "./erpnext-stock": {
+        stockRequest: async (_, path, params) => {
+          requests.push(JSON.parse(params.filters));
+          if (params.report_name)
+            return {
+              message: {
+                result: [row, { ...row, outstanding: 55 }, { ...row, voucher_type: "Payment Entry" }],
+              },
+            };
+          return { data: [path.includes("Payment") ? payment : bill] };
+        },
+      },
+    },
+    {},
+  );
+  const c = { company: "demo" };
+  const api = source.customerSource(c, today);
+  const [sale] = await api.posted();
+  await api.receipts(true);
+  assert.ok(!("outstanding_amount" in sale));
+  const [open] = await source.closingInvoices(c, today);
+  assert.equal(open.outstanding_amount, 400);
+  assert.equal(requests[2].report_date, today);
+  assert.ok(requests[0].some((f) => f[0] === "posting_date" && f[1] === "=" && f[2] === today));
+  assert.ok(requests[1].some((f) => f[0] === "posting_date" && f[1] === ">=" && f[2] === today));
 });
