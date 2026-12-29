@@ -7,6 +7,14 @@ const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 const ink = "#122f45", teal = "#006b5a", white = "#ffffff", red = "#ad3429";
 const fontfile = join(process.cwd(), "public/fonts/Amiri-Bold.ttf");
 
+export function paymentBand(days: number | null | undefined) {
+  if (days == null) return { fill: "#edf1f5", text: "#526170" };
+  if (days <= 30) return { fill: "#d3f5df", text: "#076335" };
+  if (days <= 60) return { fill: "#ffe577", text: "#614900" };
+  if (days <= 90) return { fill: "#dc252c", text: white };
+  return { fill: "#790c22", text: white };
+}
+
 export function debtImage(report: ReportExport) {
   let result = images.get(report);
   if (!result) {
@@ -100,8 +108,9 @@ async function render(report: ReportExport, offset?: number) {
       const y = 412 + index * 82;
       const d = report.debts?.[index];
       const days = d?.days;
-      const tone = days == null ? "#667886" : days < 30 ? teal : days <= 90 ? "#896400" : days <= 180 ? "#b44a00" : red;
+      const { fill, text: tone } = paymentBand(days);
       box(32,y,1536,82,index % 2 ? "#f2f6f9" : white);
+      box(811,y,242,81,fill);
       if (index < 5) box(32,y,199,82,"#fff0ed");
       box(32,y+81,1536,1,"#d6e2e7");
       await label(String(index+1),1534,y+41,52,36,index<5 ? red : ink);

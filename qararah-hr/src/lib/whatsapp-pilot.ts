@@ -176,6 +176,7 @@ export async function handlePilot(
     if (listReply || loaded?.choices?.length) {
       const selected = loaded?.choices?.[Number((listReply || digit)![1]) - 1];
       if (!selected) return invalid;
+      if (selected === "أعلى 20 مديونية") return { forward: selected };
       phrase = selected;
       if (["المندوبين", "فحص الفروع", "كل التقارير"].includes(selected)) {
         const cleared = await db
@@ -395,29 +396,14 @@ export async function handlePilot(
       { title: "عرض الأصناف", entries },
     );
   }
-  if (action === "home")
-    return send(
-      "مرحبتين بيك يا " + user.name + " 👋\nاختار من قائمة قرارة أو ابعث اسم الصنف.",
-      root,
-      {},
-      "help",
-      {},
-      {
-        title: "قائمة قرارة",
-        entries: choices([
-          "month",
-          "week",
-          "receipts",
-          "debts",
-          "profit",
-          "stock",
-          "branches",
-          "reps",
-          "health",
-          "more",
-        ]),
-      },
-    );
+  if (action === "home") {
+    const top = ids("customer_group_collections").some(id => id !== "holding");
+    const entries = choices(["month", "week", ...(top ? [] : ["receipts" as const]), "debts",
+      "profit", "stock", "branches", "reps", "health", "more"]);
+    if (top) entries.splice(2, 0, { label: "أعلى 20 مديونية", command: "أعلى 20 مديونية" });
+    return send("مرحبتين بيك يا " + user.name + " 👋\nاختار من قائمة قرارة أو ابعث اسم الصنف.",
+      root, {}, "help", {}, { title: "قائمة قرارة", entries });
+  }
   if (action === "sales")
     return send("📊 مبيعات الشهر · مبيعات الأسبوع · مقارنة الفروع", ["month", "week", "branches"]);
   if (action === "finance")

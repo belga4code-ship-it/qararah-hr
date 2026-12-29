@@ -19,7 +19,7 @@ export function topDebtReport(report: CustomerGroupCollectionsReport) {
     return { lastPayment, lastPurchase, days, difference, openingCredit: row.openingCredit, closingCredit: row.closingCredit,
       paid: movement.ledgerPaid, returned: movement.returned, other: movement.otherChanges, continuity: movement.continuityDifference };
   });
-  const summary = [`*${title} · ${report.branch}*`, period, "الحد الأدنى 1,000 بعملة الحساب"];
+  const summary = [`*${title} · ${report.branch}* · ${report.asOf}`];
   const totals = [];
   for (const currency of new Set(report.rows.map(row => row.currency))) {
     const accounts = report.rows.filter(row => row.currency === currency);
@@ -29,14 +29,8 @@ export function topDebtReport(report: CustomerGroupCollectionsReport) {
     const noReceipts = selected.filter(row => row.totalCashReceived === 0).length;
     const unavailable = !report.receiptsAvailable || selected.some(row => row.totalCashReceived === null);
     const share = branch ? (100 * debt / branch).toFixed(1) + "%" : "—";
-    summary.push(`\n*${currency}* · إجمالي دين الفرع ${money(branch)}`,
-      `ديون القائمة ${money(debt)} · النسبة ${share}`,
-      unavailable ? "إيصالات القبض غير متاحة" : `حسابات بالقائمة دون قبض منذ أول السنة · ${noReceipts}`);
-    if (selected.length) {
-      summary.push("أعلى دين " + money(selected[0].closingDebt));
-      if (!unavailable) summary.push("دون مشتريات أو قبض · " +
-        selected.filter(r => r.totalCashReceived === 0 && r.totalInvoiced === 0).length);
-    }
+    summary.push(`*${currency}* · القائمة ${money(debt)} من ${money(branch)} (${share})`,
+      unavailable ? "إيصالات القبض غير متاحة" : `دون قبض منذ أول السنة · ${noReceipts}`);
     if (selected.length) totals.push(`${currency}   ·   ${money(debt)}`);
   }
   if (new Set(report.rows.map(row => row.currency)).size > 1) summary.push("الترتيب بالقيمة الرقمية دون تحويل العملات.");

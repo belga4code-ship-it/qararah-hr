@@ -74,9 +74,13 @@ export async function handleCenter(
   save: boolean,
   assertAccess: () => void,
 ) {
+  let openTopDebts = false;
   if (usesSimplifiedReports(user) && typeof user.owner_mode === "boolean" && pilotPhone(phone, user.id,user.owner_mode)) {
     const pilot = await handlePilot(phone, phrase, user, commands, save, tripoliDate(), assertAccess);
-    if (pilot && "forward" in pilot) phrase = pilot.forward;
+    if (pilot && "forward" in pilot) {
+      openTopDebts = pilot.forward === "أعلى 20 مديونية";
+      phrase = pilot.forward;
+    }
     else if (pilot) return pilot;
   }
   const raw = centerInput(phrase);
@@ -144,6 +148,7 @@ export async function handleCenter(
   }
   const db = createAdminClient();
   if (
+    !openTopDebts &&
     !shortcut &&
     !direct &&
     (!isCenterInput(phrase) || isHelpCommand(phrase) || (!simplified && ownerWords.has(input)))
@@ -204,6 +209,13 @@ export async function handleCenter(
   };
   const show = async (s: State, text: string) =>
     reply((await persist(s)) ? text : "تعذر حفظ القائمة. تقدر تستعمل «مساعدة» للتقارير القديمة.");
+  const debtBranches = branchOptions.filter(b => b.id !== "holding" && commands.some(c =>
+    c.branch_id === b.id && c.report_key === "customer_group_collections" && canRunCommand(user, c)));
+  const chooseDebtBranch = () => show(
+    { step: "topDebts", section: "4", ids: debtBranches.map(b => b.id) },
+    ["أعلى 20 مديونية · اختار رقم الفرع", ...debtBranches.map(b => b.number + ". " + b.label)].join("\n") + nav,
+  );
+  if (openTopDebts) return debtBranches.length ? chooseDebtBranch() : reply(unavailable);
   const { items, choices } = menuFor(user, commands);
   const salesIds = branchOptions
     .filter((b) => allowed("sales_center").some((c) => c.branch_id === b.id))
@@ -419,12 +431,6 @@ export async function handleCenter(
   }
   if (shortcut === "home" || (back && ["home", "scope", "section", "favorites"].includes(state.step)))
     return home();
-  const debtBranches = branchOptions.filter(b => b.id !== "holding" && commands.some(c =>
-    c.branch_id === b.id && c.report_key === "customer_group_collections" && canRunCommand(user, c)));
-  const chooseDebtBranch = () => show(
-    { step: "topDebts", section: "4", ids: debtBranches.map(b => b.id) },
-    ["أعلى 20 مديونية · اختار رقم الفرع", ...debtBranches.map(b => b.number + ". " + b.label)].join("\n") + nav,
-  );
   if (!shortcut && !direct && state.step === "topDebts") {
     const branch = debtBranches.find(b => b.number === input && state.ids?.includes(b.id));
     if (!branch) return debtBranches.length ? chooseDebtBranch() : reply(unavailable);

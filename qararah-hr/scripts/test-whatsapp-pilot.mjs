@@ -162,7 +162,7 @@ function fixture(catalog = [base, second], balances, offline = false, controls =
   const send = (text, number = phone, save = true) =>
     pilot.handlePilot(number, text, user, commands, save, day, () => {});
   const click = (menu, index) => send(owner.ownerButtonCommand(menu.quickMenu.buttons[index].id, phone));
-  return { send, click, user, calls, stock, commands };
+  return { send, click, user, calls, stock, commands, db, pilot };
 }
 test("legacy single-number override, no owner takeover or interference with legacy interactions", async () => {
   const { send, user, calls } = fixture();
@@ -610,4 +610,29 @@ test("stock choices show only confirmed net quantities without extra balance req
   assert.match(rows(menu)[0].description, /12\.125/);
   assert.doesNotMatch(menu.text, /السبعة/);
   assert.equal(calls.filter(([, , p]) => p.report_name === "Stock Balance").length, 2);
+});
+
+test("first menu option 3 opens authorized debt branches by number and by tap", async () => {
+  const { pilot, db, commands, user } = fixture();
+  const centers = load("centers", {
+    "@/lib/whatsapp-pilot": pilot, "@/lib/whatsapp-owner": owner,
+    "@/lib/whatsapp-center-input": input, "@/lib/whatsapp-report-policy": policy,
+    "@/lib/whatsapp-menu": load("menu", { "@/lib/whatsapp-report-policy": policy }),
+    "@/lib/whatsapp-branch-dialogue-store": { cancelBranchDialogue: async () => {} },
+    "@/lib/supabase/admin": { createAdminClient: () => db },
+    "@/lib/qararah-exchange": { tripoliDate: () => day },
+    "@/lib/sales-command": sales,
+  });
+  const send = text => centers.handleCenter(phone, text, user, commands, true, () => {});
+  const home = await send("00");
+  assert.match(rows(home)[2].title, /^3\. أعلى 20 مديونية/);
+  assert.match((await select(send, home, 3)).text, /7\. السبعة/);
+  assert.equal((await send("7")).legacy, "أعلى 20 مديونية السبعة");
+  await send("00");
+  user.allowed_commands = user.allowed_commands.filter(key => !key.endsWith("sabaa"));
+  const menu = await send("٣");
+  assert.match(menu.text, /الجي آر/);
+  assert.doesNotMatch(menu.text, /السبعة/);
+  user.allowed_commands = user.allowed_commands.filter(key => !key.startsWith("customer_group_collections"));
+  assert.doesNotMatch((await send("00")).text, /أعلى 20/);
 });

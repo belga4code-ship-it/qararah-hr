@@ -651,7 +651,7 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
         phone, state: { step: "debtRank", debt: { userId: user.id, branch: permission.branch_id,
           phrase: permission.phrase, replies } }, expires_at: new Date(Date.now() + 900000).toISOString(),
       });
-      if (!error) prompt = "\n\nللكشف الشهري أرسل رقم الزبون من 1 إلى " + replies.length + " خلال 15 دقيقة. 00 للرئيسية.";
+      if (!error) prompt = "\n\nللكشف أرسل الترتيب 1–" + replies.length + " خلال 15 دقيقة · 00 للرئيسية";
     }
     return { ...base, status: "success" as const, source: "ERPNext", retryCommand: permission.phrase, text: text + prompt,
       ...(document ? { document } : {}) };

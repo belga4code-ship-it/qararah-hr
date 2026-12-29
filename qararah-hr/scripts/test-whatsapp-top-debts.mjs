@@ -127,3 +127,8 @@ test("hide phone numbers, preserve code and reconcile the gross closing differen
   assert.match(result.replies[0],/124,924/);
   assert.match(result.replies[0],/2026-01-02/);
 });
+
+test("payment bands include boundary days and keep missing history neutral", () => {
+  assert.deepEqual([0,30,31,60,61,90,91,365,null].map(day => image.paymentBand(day).fill),
+    ["#d3f5df","#d3f5df","#ffe577","#ffe577","#dc252c","#dc252c","#790c22","#790c22","#edf1f5"]);
+});
