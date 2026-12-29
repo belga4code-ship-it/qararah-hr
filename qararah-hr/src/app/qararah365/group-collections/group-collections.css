@@ -104,3 +104,8 @@
 .gc-search { padding: 12px; border-radius: 10px; background: #e8f4ef; }
 .gc-search input { max-width: 100%; padding: 8px 12px; border-radius: 8px; background: white; border: 1px solid #90bfb6; }
 .gc-search span { color: #355f62; font-size: 14px; }
+.gc-search input[type=number] { width: 112px; }
+.gc-search button { border: 1px solid #176e65; border-radius: 8px; padding: 8px 14px; background: #176e65; color: white; }
+.gc-scope { color: #155f59; break-after: avoid; }
+.gc-scope + .gc-totals div:last-child { background: #f3f6f8; color: #405964; }
+.gc-scope ~ .gc-totals div:nth-child(3) { background: #e1f4ec; color: #125950; }

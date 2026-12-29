@@ -1,3 +1,4 @@
+import type { CollectionSummary } from "@/lib/collection-summary";
 import type { CustomerGroupCollectionsReport } from "@/lib/erpnext-group-collections";
 import { summarizeGroupReconciliation } from "@/lib/customer-group-reconciliation";
 import { reportNumber, reportTime, reportSourceLabel, type CacheInfo } from "../ReportPresentation";
@@ -5,26 +6,26 @@ import { reportNumber, reportTime, reportSourceLabel, type CacheInfo } from "../
 const amount = (value: number | null) => <bdi dir="ltr">{value === null ? "غير متاح" : reportNumber(value)}</bdi>;
 const title = "مديونية وتحصيل مجموعات العملاء";
 
-export function CurrencyTotals({ rows, byCustomer }: { byCustomer: boolean; rows: CustomerGroupCollectionsReport["rows"] }) {
-  const currencies = new Map<string, { sales: number; received: number | null; debt: number; net: number }>();
-  for (const row of rows) {
-    const total = currencies.get(row.currency) ?? { sales: 0, received: 0, debt: 0, net: 0 };
-    total.sales += row.totalInvoiced;
-    total.received = total.received === null || row.totalCashReceived === null ? null : total.received + row.totalCashReceived;
-    total.debt += row.closingDebt;
-    total.net += row.closingDebt - row.closingCredit;
-    currencies.set(row.currency, total);
-  }
-  return Array.from(currencies, ([currency, total]) => <dl className="gc-totals" key={currency}>
+export function CurrencyTotals({ totals, byCustomer }: { byCustomer: boolean; totals: CollectionSummary }) {
+  const { currencies, count, minimum, searched } = totals;
+  return <>
+    {byCustomer && <div className="gc-scope">
+      <strong>{minimum === null ? "جميع الزبائن" : "تقرير الإدارة"}</strong>
+      {minimum !== null && <> · الحد الأدنى {amount(minimum)} بعملة الحساب</>}
+      {searched && " · نتائج البحث فقط"} · عدد الزبائن {count}
+    </div>}
+    {Array.from(currencies, ([currency, total]) => <dl className="gc-totals" key={currency}>
     <div><dt>{byCustomer ? "المشتريات" : "المبيعات"} · {currency}</dt><dd>{amount(total.sales)}</dd></div>
     <div><dt>المقبوض · {currency}</dt><dd>{amount(total.received)}</dd></div>
     <div><dt>دين النهاية · {currency}</dt><dd>{amount(total.debt)}</dd></div>
-    <div><dt>صافي النهاية · {currency}</dt><dd>{amount(total.net)}</dd></div>
-  </dl>);
+    {minimum === null ? <div><dt>صافي النهاية · {currency}</dt><dd>{amount(total.net)}</dd></div> :
+      <div><dt>ديون دون الحد · {currency}</dt><dd>{amount(total.excluded)}</dd></div>}
+  </dl>)}
+  </>;
 }
 
-export default function CollectionsPrint({ report, byCustomer, full }: {
-  byCustomer: boolean; full: boolean;
+export default function CollectionsPrint({ report, totals, byCustomer, full }: {
+  totals: CollectionSummary; byCustomer: boolean; full: boolean;
   report: CustomerGroupCollectionsReport & { _cache?: CacheInfo };
 }) {
   const period = <>{report.branch} · {report.year} · حتى <bdi>{report.asOf}</bdi></>;
@@ -32,7 +33,8 @@ export default function CollectionsPrint({ report, byCustomer, full }: {
     <div className="gc-mast"><strong>قرارة 365</strong><span>{period}</span></div>
     <h1>{byCustomer ? "كشف مديونية الزبائن السنوي" : title}</h1>
     <p>{reportSourceLabel(report._cache)} · تاريخ الاستخراج {reportTime(report.fetchedAt)}</p>
-    <CurrencyTotals byCustomer={byCustomer} rows={report.rows} />
+    <CurrencyTotals byCustomer={byCustomer} totals={totals} />
+    {!report.rows.length && <p>لا توجد مديونيات مطابقة.</p>}
     <table>
       <thead><tr><th>{byCustomer ? "الزبون ورقمه" : "المجموعة"}</th><th>العملة</th><th>دين البداية</th><th>{byCustomer ? "المشتريات" : "المبيعات"}</th><th>المقبوض</th>
         <th>دين النهاية</th><th>رصيد دائن</th><th>صافي النهاية</th></tr></thead>

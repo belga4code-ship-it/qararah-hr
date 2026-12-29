@@ -1,5 +1,6 @@
 "use client";
 
+import { collectionSummary } from "@/lib/collection-summary";
 import { flushSync } from "react-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import { summarizeGroupReconciliation } from "@/lib/customer-group-reconciliation";
@@ -35,8 +36,13 @@ export default function GroupCollectionsWorkspace({ branches, byCustomer = false
   const [year, setYear] = useState(currentYear());
   const [refresh, setRefresh] = useState(false);
   const [source, setReport] = useState<Report | null>(null);
-  const term = search.trim().toLowerCase();
-  const report = source && term ? { ...source, rows: source.rows.filter(row => row.group.toLowerCase().includes(term)) } : source;
+  const [allCustomers, setAllCustomers] = useState(false);
+  const [minimum, setMinimum] = useState("1000");
+  const management = byCustomer && !allCustomers;
+  const valid = !management || /^\d+(\.\d{1,3})?$/.test(minimum) && Number.isFinite(Number(minimum));
+  const totals = collectionSummary(valid ? source?.rows ?? [] : [], management ? Number(minimum) : null, search);
+  const report = source && { ...source, rows: totals.rows };
+  const canExport = totals.currencies.size > 0;
   const [selected, setSelected] = useState("");
   const [details, setDetails] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,11 +74,23 @@ export default function GroupCollectionsWorkspace({ branches, byCustomer = false
     finally { setBusy(false); }
   }
   async function exportExcel() {
-    if (!report) return;
+    if (!report || !canExport) return;
     setExporting(true); setError("");
     try {
       const Excel = (await import("exceljs")).default;
       const book = new Excel.Workbook();
+      if (byCustomer) {
+        const overview = book.addWorksheet("الإجماليات", { views: [{ rightToLeft: true }] });
+        overview.addRow([management ? "تقرير الإدارة" : "جميع الزبائن", report.branch, report.asOf,
+          totals.searched ? "نتائج البحث فقط" : ""]);
+        overview.addRow(["عدد الزبائن", totals.count, "الحد بعملة الحساب", totals.minimum ?? "بدون حد"]);
+        overview.addRow(["العملة", "المشتريات", "المقبوض", "دين النهاية", management ? "ديون دون الحد" : "صافي النهاية"]);
+        for (const [currency, t] of totals.currencies)
+          overview.addRow([currency, t.sales, t.received ?? "غير متاح", t.debt, management ? t.excluded : t.net]);
+        overview.columns.forEach(column => { column.width = 24; });
+        overview.getRow(3).font = { bold: true, color: { argb: "FFFFFFFF" } };
+        overview.getRow(3).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF176E65" } };
+      }
       const summary = book.addWorksheet(byCustomer ? "ملخص الزبائن" : "ملخص المجموعات", { views: [{ rightToLeft: true }] });
       summary.addRow(["الفرع", report.branch, "السنة", report.year, "البيانات حتى", report.asOf,
         "المصدر", reportSourceLabel(report._cache)]);
@@ -145,20 +163,25 @@ export default function GroupCollectionsWorkspace({ branches, byCustomer = false
     {busy && <p className="gc-note" role="status">جارٍ جلب كشف العملاء وإيصالات القبض للأشهر المختارة… {elapsed} ثانية</p>}
     {!report && !busy && !error && <p className="bi-empty">اختر الفرع والسنة ثم استخرج التقرير.</p>}
     {report && <>
-      {printing && <CollectionsPrint report={report} byCustomer={byCustomer} full={printing === "full"} />}
+      {printing && valid && <CollectionsPrint totals={totals} report={report} byCustomer={byCustomer} full={printing === "full"} />}
       {byCustomer && <div className="gc-strip gc-search">
+        <label>الحد الأدنى للمديونية <input type="number" min="0" step="0.001" value={minimum}
+          disabled={allCustomers} aria-invalid={!valid} onChange={event => { setMinimum(event.target.value); setSelected(""); }} /></label>
+        <button type="button" onClick={() => { setAllCustomers(!allCustomers); setSearch(""); setSelected(""); }}>
+          {allCustomers ? "العودة لتقرير الإدارة" : "عرض جميع الزبائن"}</button>
         <label>البحث عن زبون <input type="search" value={search} placeholder="الاسم أو رقم الزبون"
           onChange={event => { setSearch(event.target.value); setSelected(""); }} /></label>
         <span role="status">عدد الحسابات المطابقة {report.rows.length} · الإجماليات والتصدير للنتائج المطابقة فقط</span>
       </div>}
+      {!valid && <p className="bi-error" role="alert">أدخل حدًا غير سالب حتى ثلاث منازل عشرية.</p>}
       {byCustomer && !report.receiptsAvailable && <p className="bi-error">تعذر جلب إيصالات القبض. المبالغ غير المتاحة لا تعني أن الزبون لم يدفع.</p>}
       <div className="gc-strip">
         <div><strong>{report.branch} · {report.year}</strong> حتى <bdi>{report.asOf}</bdi>
           <Freshness cache={report._cache} fetchedAt={report.fetchedAt} /></div>
-      <div className="bi-tools"><button type="button" onClick={() => void exportExcel()} disabled={exporting || !report.rows.length}>
-        {exporting ? "جارٍ تجهيز Excel…" : "تصدير Excel"}</button><ReportPrintButtons disabled={!report.rows.length} /></div>
+      <div className="bi-tools"><button type="button" onClick={() => void exportExcel()} disabled={exporting || !canExport}>
+        {exporting ? "جارٍ تجهيز Excel…" : "تصدير Excel"}</button><ReportPrintButtons disabled={!canExport} /></div>
       </div>
-      <CurrencyTotals rows={report.rows} byCustomer={byCustomer} />
+      {valid && <CurrencyTotals totals={totals} byCustomer={byCustomer} />}
       <div className="gc-strip">
         <p className="gc-guide">{report.rows.length ? `اضغط على ${subject} لعرض حركة الأشهر.` : "لا توجد نتائج مطابقة."}</p>
         <label><input type="checkbox" checked={details} onChange={event => setDetails(event.target.checked)} /> التفاصيل المحاسبية والملاحظات</label>
