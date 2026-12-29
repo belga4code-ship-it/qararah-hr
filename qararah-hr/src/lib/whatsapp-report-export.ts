@@ -15,6 +15,11 @@ export type ReportExport = {
   source: string;
   updatedAt: string;
   summary: string[];
+  debts?: {
+    lastPayment: string | null; lastPurchase: string | null; days: number | null;
+    openingCredit: number; closingCredit: number; paid: number; returned: number;
+    other: number; continuity: number; difference: number | null;
+  }[];
   chart?: { label: string; value: number }[];
   formats?: ("excel" | "pdf")[];
   excelDecimalAmounts?: boolean;

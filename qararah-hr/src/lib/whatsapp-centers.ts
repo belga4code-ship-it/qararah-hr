@@ -48,7 +48,8 @@ export type CenterState = {
   brief?: boolean;
   preset?: string;
   section?: string;
-  step: "home" | "topDebts" | "section" | "favorites" | "scope" | "period" | "metric" | "result" | "dates";
+  debt?: { userId: string; branch: string; phrase: string; replies: string[] };
+  step: "debtRank" | "home" | "topDebts" | "section" | "favorites" | "scope" | "period" | "metric" | "result" | "dates";
   key?: "sales_center" | "reps_center";
   ids?: string[];
   range?: Range;
@@ -180,6 +181,20 @@ export async function handleCenter(
     }
   } else if (!shortcut && !direct && !ownerWord) return null;
 
+  if (state.step === "debtRank") {
+    const debt = state.debt;
+    if (!shortcut && !direct && /^\d+$/.test(input)) {
+      if (!debt || !user.id || debt.userId !== user.id || !commands.some(c => c.branch_id === debt.branch &&
+        c.report_key === "customer_group_collections" && c.phrase === debt.phrase && canRunCommand(user, c))) {
+        await clearCenter(phone);
+        return reply(unavailable);
+      }
+      const detail = debt.replies[Number(input) - 1];
+      if (!detail) return reply("اختر من 1 إلى " + debt.replies.length + " أو أرسل 00 للرئيسية.");
+      return { ...reply(detail), branch: debt.branch, reportKey: "customer_group_collections", source: "ERPNext" };
+    }
+    state = { step: "home" };
+  }
   const persist = async (s: State) => {
     if (!save) return true;
     const { error } = await db

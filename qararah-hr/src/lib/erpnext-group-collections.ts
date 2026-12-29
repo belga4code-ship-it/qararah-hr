@@ -1,3 +1,4 @@
+import { debtHistory, type DebtHistory } from "./customer-debt-history";
 import "server-only";
 import { branchConnections } from "./erpnext-sales";
 import { tripoliDate } from "./qararah-exchange";
@@ -7,11 +8,12 @@ import { analyzeAnnualCustomers, analyzeCustomerGroupCollections, type Collectio
   type CollectionReceipt } from "./customer-group-collections";
 
 export type CustomerGroupCollectionsReport = ReturnType<typeof analyzeCustomerGroupCollections> & {
+  history?: DebtHistory[];
   branch: string; branchId: string; company: string; year: number; asOf: string;
   fetchedAt: string; receiptsAvailable: boolean; receiptSource: string; customerDetails?: CustomerCollectionDetail[];
 };
 
-export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; from?: string; includeCustomers?: boolean; byCustomer?: boolean } = {}): Promise<CustomerGroupCollectionsReport> {
+export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; from?: string; includeCustomers?: boolean; byCustomer?: boolean; withHistory?: boolean } = {}): Promise<CustomerGroupCollectionsReport> {
   const current = tripoliDate();
   const currentYear = Number(current.slice(0, 4));
   if (!Number.isInteger(year) || year < 2000 || year > currentYear) throw new Error("اختر سنة صحيحة حتى السنة الحالية.");
@@ -37,9 +39,9 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
     const last = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
     months.push({ month, from: `${month}-01` < from ? from : `${month}-01`, to: last < asOf ? last : asOf });
   }
-  async function request(url: URL) {
+  async function request(url: URL, timeout = 90000) {
     const response = await fetch(url, { headers: { Authorization: authorization }, cache: "no-store",
-      redirect: "error", signal: AbortSignal.timeout(90000) });
+      redirect: "error", signal: AbortSignal.timeout(timeout) });
     if (!response.ok) throw new Error(`ERPNext رفض قراءة بيانات التقرير (HTTP ${response.status}).`);
     return response.json() as Promise<Record<string, unknown>>;
   }
@@ -115,7 +117,9 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
   if (receiptResult.error) analyzed.warnings.push(receiptResult.error);
   if (!options.byCustomer) analyzed.warnings.push("تجميع المجموعة حسب دليل العملاء الحالي؛ تغيير مجموعة العميل تاريخيًا قد يغير المقارنة.");
   analyzed.warnings.push("الحركات الأخرى والفروقات قيم مشتقة للمطابقة وليست تصنيفًا للمستندات؛ راجع القيود لمعرفة نوع كل حركة.");
-  return { ...analyzed, ...(options.includeCustomers && !options.byCustomer ? { customerDetails: analyzeCustomerCollectionDetails(snapshots, receiptResult.data, directory) } : {}),
+  const history = options.byCustomer && options.withHistory
+    ? await debtHistory(analyzed.rows, receiptResult.data, company, asOf, base, request) : undefined;
+  return { ...analyzed, history, ...(options.includeCustomers && !options.byCustomer ? { customerDetails: analyzeCustomerCollectionDetails(snapshots, receiptResult.data, directory) } : {}),
     branch: config.name, branchId: branch, company, year, asOf,
     fetchedAt: new Date().toISOString(), receiptsAvailable: receiptResult.data !== null,
     receiptSource: "Payment Entry · Receive · Customer" };

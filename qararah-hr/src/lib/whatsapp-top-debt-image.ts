@@ -17,8 +17,15 @@ export function debtImage(report: ReportExport) {
   return result;
 }
 
-async function render(report: ReportExport) {
-  const width = 1600, height = 583 + 84 * report.rows.length;
+export async function debtPages(report: ReportExport) {
+  const pages = [await debtImage(report)];
+  if (report.debts) for (let offset = 0; offset < report.rows.length; offset += 10)
+    pages.push(await render(report, offset));
+  return pages;
+}
+
+async function render(report: ReportExport, offset?: number) {
+  const width = 1600, height = offset === undefined ? 623 + 82 * report.rows.length : 2263;
   const shapes: string[] = [], layers: OverlayOptions[] = [];
   function box(x: number, y: number, w: number, h: number, fill: string) {
     shapes.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`);
@@ -40,30 +47,85 @@ async function render(report: ReportExport) {
   await label("قرارة 365   |   " + report.branch, 1210, 72, 675, 46, teal);
   await label(report.title, 1210, 165, 675, 83);
   await label(report.period, 536, 99, 558, 39);
-  await label("الحد الأدنى  1,000  بعملة الحساب", 536, 165, 560, 38, teal);
-  const centers = [1290, 1015, 844, 621, 392, 151];
-  const widths = [392, 112, 198, 209, 212, 226];
-  box(32, 238, 1536, 80, ink);
-  for (const [i, title] of report.columns.entries()) await label(title, centers[i], 278, widths[i], 40, white);
-  await label("#", 1532, 278, 50, 36, white);
-  for (const [index, row] of report.rows.entries()) {
-    const y = 318 + index * 84;
-    box(32, y, 1536, 84, index % 2 ? "#f2f6f9" : white);
-    if (index < 5) box(32, y, 238, 84, "#fff0ed");
-    box(32, y + 83, 1536, 1, "#d6e2e7");
-    await label(String(index + 1), 1532, y + 42, 52, 36, index < 5 ? red : ink);
-    for (const [i, cell] of row.entries()) {
-      const value = typeof cell === "number" ? number.format(cell) : cell ?? "غير متاح";
-      await label(value, centers[i], y + 42, widths[i], [35, 31, 39, 39, 39, 44][i],
-        i === 4 ? teal : i === 5 && index < 5 ? red : ink, i === 0);
+  await label("الحد الأدنى  1,000  " + (new Set(report.rows.map(r => r[1])).size === 1 ? report.rows[0][1] : "بعملة الحساب"), 536, 165, 560, 38, teal);
+  const exact = (v: number | null) => v === null ? "غير متاح" : number.format(v);
+  const whole = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+  if (offset !== undefined && report.debts) {
+    box(32, 232, 1536, 68, ink);
+    await label("مطابقة الأرصدة   |   الأرقام بعملة الحساب   |   " + (offset / 10 + 1), 800, 266, 1480, 39, white);
+    for (let i = offset; i < Math.min(offset + 10, report.rows.length); i++) {
+      const d = report.debts[i];
+      const [name, currency, open, sales, cash, end] = report.rows[i];
+      const y = 304 + (i - offset) * 180;
+      box(32, y, 1536, 179, i % 2 ? "#f1f6f8" : white);
+      await label((i+1) + " · " + name + "   " + currency, 1170, y+27, 760, 36, teal);
+      await label("آخر قبض " + (d.lastPayment ?? "غير متاح") + "   |   آخر شراء " + (d.lastPurchase ?? "غير متاح"), 410, y+27, 715, 31);
+      const values = [
+        ["دين البداية",open],["المشتريات",sales],["المقبوض",cash],["دين النهاية",end],["الفرق المبسط",d.difference],
+        ["سداد الكشف",d.paid],["المرتجعات",d.returned],["غير مصنّف",d.other],["فرق الترحيل",d.continuity],["تغيّر الدائن",d.closingCredit-d.openingCredit],
+      ] as const;
+      for (const [j,[key,value]] of values.entries()) {
+        const x = 1410 - (j % 5) * 305;
+        const line = y + 68 + Math.floor(j/5) * 62;
+        await label(key, x, line, 280, 26, "#456274");
+        await label(exact(value as number | null), x, line+31, 286, 32, j===4 && Math.abs(d.difference ?? 0) >= 0.001 ? red : ink);
+      }
     }
+    await label("الفرق المبسط = دين النهاية − (دين البداية + المشتريات − المقبوض).",800,2140,1490,34,teal);
+    await label("يساوي المقبوض ناقص سداد الكشف والمرتجعات، مع إضافة غير المصنّف وفرق الترحيل وتغيّر الدائن.",800,2186,1500,31);
+    await label("الحركات غير المصنّفة تحتاج مراجعة المستندات. فرق الترحيل يعكس اختلاف إغلاق الشهر وافتتاح الشهر التالي.",800,2229,1500,29);
+  } else {
+    const single = new Set(report.rows.map(row => row[1])).size === 1;
+    const figures = report.rows.map(r => Number(r[5]));
+    const known = report.rows.every(r => r[4] !== null);
+    const cards = [
+      ["إجمالي القائمة", single ? whole.format(figures.reduce((a,b)=>a+b,0)) : "حسب العملة"],
+      ["أعلى دين", whole.format(figures[0]) + " " + report.rows[0][1]],
+      ["دون قبض", known ? String(report.rows.filter(r => r[4] === 0).length) : "غير متاح"],
+      ["دون شراء أو قبض", known ? String(report.rows.filter(r => r[4] === 0 && r[3] === 0).length) : "غير متاح"],
+    ];
+    for (const [i, [key, value]] of cards.entries()) {
+      const x = 1376 - i*384;
+      box(x-190,223,380,112,"#e6f3ee");
+      await label(key,x,250,358,32,teal);
+      await label(value,x,302,360,46);
+    }
+    const centers = [1280, 932, 733, 536, 333, 131];
+    const widths = [428, 234, 156, 178, 185, 187];
+    const headers = ["الزبون", "آخر دفعة", "دين البداية", "المشتريات", "المقبوض", "المتبقي"];
+    box(32, 344, 1536, 68, ink);
+    for (const [i, title] of headers.entries()) await label(title, centers[i], 378, widths[i], 39, white);
+    await label("#",1534,378,50,34,white);
+    for (const [index, row] of report.rows.entries()) {
+      const y = 412 + index * 82;
+      const d = report.debts?.[index];
+      const days = d?.days;
+      const tone = days == null ? "#667886" : days < 30 ? teal : days <= 90 ? "#896400" : days <= 180 ? "#b44a00" : red;
+      box(32,y,1536,82,index % 2 ? "#f2f6f9" : white);
+      if (index < 5) box(32,y,199,82,"#fff0ed");
+      box(32,y+81,1536,1,"#d6e2e7");
+      await label(String(index+1),1534,y+41,52,36,index<5 ? red : ink);
+      await label(String(row[0]) + (single ? "" : " · " + row[1]),centers[0],y+41,widths[0],41,ink,true);
+      if (days == null) await label("غير متاح",centers[1],y+41,widths[1],31,tone);
+      else {
+        await label(d!.lastPayment!,centers[1],y+23,widths[1],34,tone);
+        await label(days === 0 ? "اليوم" : "منذ " + days + " يوم",centers[1],y+60,widths[1],29,tone);
+      }
+      for (let i=2;i<6;i++) {
+        const cell = row[i];
+        const color = i===4 ? (cell ? teal : "#667886") : i===5 && index<5 ? red : ink;
+        await label(typeof cell === "number" ? whole.format(cell) : "غير متاح",centers[i],y+41,widths[i],i===5 ? 48 : 44,color);
+      }
+    }
+    const bottom = 420 + report.rows.length * 82;
+    box(32,bottom,1536,75,teal);
+    await label("إجمالي القائمة",1350,bottom+37,398,40,white);
+    const totals = new Map<string,number>();
+    for (const row of report.rows) totals.set(String(row[1]), (totals.get(String(row[1])) ?? 0) + Number(row[5]));
+    await label(Array.from(totals,([unit,total])=>unit+"   "+whole.format(total)).join("   |   "),565,bottom+37,1030,44,white);
+    await label("آخر دفعة حسب إيصالات القبض المعتمدة. المدة منذ آخر قبض لا تعني مدة تأخر الفاتورة.",800,bottom+109,1490,32);
+    await label("الأرقام مقربة لأقرب وحدة. القيم الدقيقة والفروقات في ملف PDF.",800,bottom+148,1490,30,teal);
   }
-  const bottom = 334 + report.rows.length * 84;
-  box(32, bottom, 1536, 106, teal);
-  await label("إجمالي ديون القائمة", 1330, bottom + 53, 420, 45, white);
-  await label(report.summary.join("     |     "), 568, bottom + 53, 1010, 49, white, true);
-  await label("المقبوض من إيصالات القبض المعتمدة. المتبقي من كشف الحساب بعد المرتجعات والتسويات.", 800, bottom + 157, 1510, 36);
-  await label("ERPNext   •   قرارة 365   •   للاستخدام الداخلي", 800, bottom + 210, 1480, 31, teal);
   const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${shapes.join("")}</svg>`);
   return sharp(svg).composite(layers).png().toBuffer();
 }

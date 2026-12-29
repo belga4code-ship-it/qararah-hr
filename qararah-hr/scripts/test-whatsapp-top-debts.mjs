@@ -5,14 +5,17 @@ import * as crypto from "node:crypto";
 import ts from "typescript";
 import * as policy from "../src/lib/whatsapp-report-policy.ts";
 import * as delivery from "../src/lib/whatsapp-file-delivery.ts";
-import * as top from "../src/lib/whatsapp-top-debts.ts";
+import * as history from "../src/lib/customer-debt-history.ts";
+import * as reconciliation from "../src/lib/customer-group-reconciliation.ts";
+const top = compile("whatsapp-top-debts.ts", {"./customer-debt-history":history,"./customer-group-reconciliation":reconciliation});
 import * as image from "../src/lib/whatsapp-top-debt-image.ts";
 import sharp from "sharp";
 
 const command = { branch_id: "sabaa", enabled: true, report_key: "customer_group_collections", phrase: "تحصيل مجموعات العملاء السبعة" };
-const user = { name: "مدير", branch_id: "holding", enabled: true, allowed_commands: [command.phrase] };
+const user = { id:"demo", name: "مدير", branch_id: "holding", enabled: true, allowed_commands: [command.phrase] };
 const rows = Array.from({ length: 23 }, (_, i) => ({ group: "عميل <مثال> & " + i, currency: "LYD",
-  openingDebt: 100, totalInvoiced: 2100, closingDebt: i * 1000, totalCashReceived: i % 2 ? 0 : 50 }));
+  openingDebt: 100, openingCredit:0, closingCredit:0, months:[{month:"2026-01", openingNet:100,
+    closingNet:i*1000, invoiced:2100, cashReceived:i%2?0:50, ledgerPaid:50, returned:0, otherChanges:i*1000-2150}], totalInvoiced: 2100, closingDebt: i * 1000, totalCashReceived: i % 2 ? 0 : 50 }));
 const input = { rows, year: 2026, branch: "السبعة", branchId: "sabaa", asOf: "2026-05-01",
   fetchedAt: "2026-05-01", receiptsAvailable: true, warnings: [] };
 
@@ -49,9 +52,12 @@ function compile(file, mocks) {
 }
 test("QR and Cloud deliver summary, image and PDF only after branch authorization", async t => {
   const calls = [], qr = [], cloud = [];
-  const db = {from: table=>({select:()=>({eq:()=>table==="whatsapp_report_users" ?
+  const saved=[];
+  const db = {from: table=>({upsert:async row=>{saved.push(row);return {};},select:()=>({eq:()=>table==="whatsapp_report_users" ?
     {maybeSingle:async()=>({data:user})} : {data:[command]}})})};
   const mocks = {
+    "@/lib/whatsapp-centers":{clearCenter:async()=>{}},
+    "@/lib/whatsapp-branch-dialogue-store":{cancelBranchDialogue:async()=>{}},
     "node:crypto":crypto, "@/lib/whatsapp-report-policy":policy,"@/lib/whatsapp-top-debts":top,
     "@/lib/whatsapp-file-delivery":delivery, "@/lib/whatsapp-top-debt-image":image,
     "@/lib/whatsapp-center-input":{centerInput:s=>s,legacyRequests:new Map()},
@@ -70,8 +76,10 @@ test("QR and Cloud deliver summary, image and PDF only after branch authorizatio
   assert.match((await reports.evaluateReportRequest(sender,"أعلى 20 مديونية")).text,/السبعة/);
   assert.equal(calls.length,0);
   assert.ok(policy.isReportAlias("أعلى ٢٠ مديونية السبعة"));
-  const result=await reports.evaluateReportRequest(sender,"أعلى ٢٠ مديونية السبعة");
-  assert.deepEqual(calls,[["sabaa",2026,null,{byCustomer:true,asOf:input.asOf}]]);
+  const result=await reports.evaluateReportRequest(sender,"أعلى ٢٠ مديونية السبعة",{saveInteraction:true});
+  assert.equal(saved[0].state.debt.replies.length,20);
+  assert.match(result.text,/15 دقيقة/);
+  assert.deepEqual(calls,[["sabaa",2026,null,{byCustomer:true,withHistory:true,asOf:input.asOf}]]);
   assert.equal(result.retryCommand,command.phrase);
   globalThis.__qararahQrRuntime={status:"connected",socket:{sendMessage:async(_,body)=>qr.push(Object.keys(body)[0])}};
   await compile("whatsapp-qr-runtime.ts",mocks).sendQrReport(sender,result.text,result.document);
@@ -84,4 +92,38 @@ test("QR and Cloud deliver summary, image and PDF only after branch authorizatio
   await reports.sendWhatsAppReport(sender,result.text,result.document);
   assert.deepEqual(qr,["text","image","document"]);
   assert.deepEqual(cloud,qr);
+});
+
+test("history picks latest receipt by customer and currency, searches older receipts and rejects future invoices", async () => {
+  const calls = [];
+  const accounts = rows.slice(1,3).map((row,i) => ({ ...row,customerCode:"C"+i }));
+  const receipt = {party:"C1", paid_from_account_currency:"LYD", paid_amount:100};
+  const results = await history.debtHistory(accounts,[
+    {...receipt,posting_date:"2026-03-15"},{...receipt,posting_date:"2026-01-05"},
+    {...receipt,posting_date:"2026-04-15",paid_from_account_currency:"USD"},
+  ],"Demo","2026-05-01",new URL("https://example.invalid"),async url=>{
+    const filters=Object.fromEntries(JSON.parse(url.searchParams.get("filters")).map(([k,,v])=>[k,v]));
+    calls.push(filters);
+    assert.equal(filters.company,"Demo");
+    assert.equal(filters.docstatus,1);
+    assert.equal(filters.posting_date,"2026-05-01");
+    if (filters.party) return {data:[{posting_date:"2025-05-01"}]};
+    return {data:[{posting_date:filters.customer==="C0"?"2027-01-02":"2026-03-14"}]};
+  });
+  assert.equal(calls.length,3);
+  assert.deepEqual(results,[{lastPayment:"2026-03-15",lastPurchase:"2026-03-14"},
+    {lastPayment:"2025-05-01",lastPurchase:null}]);
+});
+
+test("hide phone numbers, preserve code and reconcile the gross closing difference",()=>{
+  const r = {...rows[1],group:"معرض C123 / ٠٩١٢٣٤٥٦٧٨",openingDebt:559,totalInvoiced:437957,totalCashReceived:196330,
+    closingDebt:367110,months:[{month:"2026-01",openingNet:559,closingNet:367110,closingDebt:367110,
+    invoiced:437957,cashReceived:196330,ledgerPaid:196330,returned:0,otherChanges:124924}]};
+  const result=top.topDebtReport({...input,rows:[r],history:[{lastPayment:"2026-04-01",lastPurchase:"2026-01-02"}]});
+  assert.equal(result.document.debts[0].days,30);
+  assert.equal(result.document.debts[0].difference,124924);
+  assert.doesNotMatch(JSON.stringify(result),/٠٩١/);
+  assert.match(result.replies[0],/C123/);
+  assert.match(result.replies[0],/124,924/);
+  assert.match(result.replies[0],/2026-01-02/);
 });

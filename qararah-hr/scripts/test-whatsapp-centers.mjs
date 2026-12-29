@@ -415,3 +415,19 @@ test("debt menu 4 then 3 lists only authorized branches and rechecks grants", as
   user.allowed_commands = [];
   assert.equal((await send("7")).legacy, undefined);
 });
+
+test("debt rank uses the original order and cannot survive permission removal", async () => {
+  const {user,commands,sessions,send}=setup();
+  user.id="manager";
+  const phrase="تحصيل مجموعات العملاء السبعة";
+  commands.push({phrase,branch_id:"sabaa",enabled:true,report_key:"customer_group_collections"});
+  user.allowed_commands.push(phrase);
+  const debt={userId:user.id,branch:"sabaa",phrase,replies:["one","two","three"]};
+  sessions.set("a",{state:{step:"debtRank",debt},expires_at:new Date(Date.now()+900000).toISOString()});
+  assert.equal((await send("٣")).text,"three");
+  assert.equal((await send("1")).text,"one");
+  assert.match((await send("4")).text,/اختر/);
+  user.allowed_commands=[];
+  assert.match((await send("3")).text,/صلاحية/);
+  assert.equal(sessions.size,0);
+});

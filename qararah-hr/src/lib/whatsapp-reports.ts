@@ -634,9 +634,27 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
     }
     const today = tripoliDate();
     const report = await fetchCustomerGroupCollections(permission.branch_id, Number(today.slice(0, 4)), null,
-      { byCustomer: true, asOf: today });
+      { byCustomer: true, withHistory: true, asOf: today });
     if (report.branchId !== permission.branch_id || report.asOf !== today) throw Error("تقرير الفرع غير مكتمل");
-    return { ...base, status: "success" as const, source: "ERPNext", retryCommand: permission.phrase, ...topDebtReport(report) };
+    const { replies, document, text } = topDebtReport(report);
+    let prompt = "";
+    if (options.saveInteraction && replies?.length && user.id) {
+      const [current, grants] = await Promise.all([
+        db.from("whatsapp_report_users").select("id,enabled,branch_id,allowed_commands").eq("phone", phone).maybeSingle(),
+        db.from("whatsapp_report_commands").select("phrase,report_key,branch_id,enabled").eq("enabled", true),
+      ]);
+      if (current.error || grants.error || current.data?.id !== user.id || !grants.data?.some(c =>
+        c.branch_id === permission.branch_id && c.report_key === permission.report_key &&
+        c.phrase === permission.phrase && canRunCommand(current.data, c)))
+        return { ...base, status: "denied" as const, source: null, text: "" };
+      const { error } = await db.from("whatsapp_center_sessions").upsert({
+        phone, state: { step: "debtRank", debt: { userId: user.id, branch: permission.branch_id,
+          phrase: permission.phrase, replies } }, expires_at: new Date(Date.now() + 900000).toISOString(),
+      });
+      if (!error) prompt = "\n\nللكشف الشهري أرسل رقم الزبون من 1 إلى " + replies.length + " خلال 15 دقيقة. 00 للرئيسية.";
+    }
+    return { ...base, status: "success" as const, source: "ERPNext", retryCommand: permission.phrase, text: text + prompt,
+      ...(document ? { document } : {}) };
   }
   if (isHelpCommand(commandText)) {
     const text = helpMenu(user, commands || []);

@@ -1,3 +1,5 @@
+import { debtLeaders } from "./customer-debt-history";
+import { summarizeGroupReconciliation } from "./customer-group-reconciliation";
 import type { CustomerGroupCollectionsReport } from "./erpnext-group-collections";
 import type { ReportExport } from "./whatsapp-report-export";
 
@@ -7,8 +9,16 @@ const money = (n: number) => number.format(n);
 export function topDebtReport(report: CustomerGroupCollectionsReport) {
   const title = "أعلى 20 مديونية";
   const period = report.year + "-01-01 — " + report.asOf;
-  const ranked = report.rows.filter(row => Math.round(row.closingDebt * 1000) >= 1000000)
-    .sort((a, b) => b.closingDebt - a.closingDebt).slice(0, 20);
+  const ranked = debtLeaders(report.rows);
+  const debts = ranked.map((row, index) => {
+    const { lastPayment = null, lastPurchase = null } = report.history?.[index] ?? {};
+    const days = lastPayment ? (Date.parse(report.asOf) - Date.parse(lastPayment)) / 86400000 : null;
+    const movement = summarizeGroupReconciliation(row.months);
+    const difference = report.receiptsAvailable && row.totalCashReceived !== null
+      ? row.closingDebt - (row.openingDebt + row.totalInvoiced - row.totalCashReceived) : null;
+    return { lastPayment, lastPurchase, days, difference, openingCredit: row.openingCredit, closingCredit: row.closingCredit,
+      paid: movement.ledgerPaid, returned: movement.returned, other: movement.otherChanges, continuity: movement.continuityDifference };
+  });
   const summary = [`*${title} · ${report.branch}*`, period, "الحد الأدنى 1,000 بعملة الحساب"];
   const totals = [];
   for (const currency of new Set(report.rows.map(row => row.currency))) {
@@ -22,6 +32,11 @@ export function topDebtReport(report: CustomerGroupCollectionsReport) {
     summary.push(`\n*${currency}* · إجمالي دين الفرع ${money(branch)}`,
       `ديون القائمة ${money(debt)} · النسبة ${share}`,
       unavailable ? "إيصالات القبض غير متاحة" : `حسابات بالقائمة دون قبض منذ أول السنة · ${noReceipts}`);
+    if (selected.length) {
+      summary.push("أعلى دين " + money(selected[0].closingDebt));
+      if (!unavailable) summary.push("دون مشتريات أو قبض · " +
+        selected.filter(r => r.totalCashReceived === 0 && r.totalInvoiced === 0).length);
+    }
     if (selected.length) totals.push(`${currency}   ·   ${money(debt)}`);
   }
   if (new Set(report.rows.map(row => row.currency)).size > 1) summary.push("الترتيب بالقيمة الرقمية دون تحويل العملات.");
@@ -29,10 +44,32 @@ export function topDebtReport(report: CustomerGroupCollectionsReport) {
   if (!ranked.length) return { text: summary.concat("لا توجد مديونيات تبلغ الحد المطلوب.").join("\n") };
   const document: ReportExport = {
     key: "top_customer_debts", branchId: report.branchId, branch: report.branch, title, period,
-    updatedAt: report.fetchedAt, source: "ERPNext", formats: ["pdf"], summary: totals,
+    updatedAt: report.fetchedAt, source: "ERPNext", formats: ["pdf"], summary: totals, debts,
     columns: ["الزبون", "العملة", "دين البداية", "المشتريات", "المقبوض", "المتبقي"],
-    rows: ranked.map(row => [row.group, row.currency, row.openingDebt, row.totalInvoiced,
+    rows: ranked.map((row, i) => [customerLabel(row.group, i), row.currency, row.openingDebt, row.totalInvoiced,
       report.receiptsAvailable ? row.totalCashReceived : null, row.closingDebt]),
   };
-  return { text: summary.join("\n"), document };
+  const replies = ranked.map((row, i) => {
+    const detail = debts[i];
+    const display = (value: number | null) => value === null ? "غير متاح" : money(value);
+    return [
+      `*${i + 1} · ${document.rows[i][0]}* · ${row.currency}`, report.branch + " · " + period,
+      "آخر دفعة · " + (detail.lastPayment ?? "غير متاح") + (detail.days === null ? "" : " · منذ " + detail.days + " يوم"),
+      "آخر فاتورة شراء · " + (detail.lastPurchase ?? "غير متاح"),
+      "دين البداية " + money(row.openingDebt) + " · المتبقي " + money(row.closingDebt),
+      "المشتريات " + money(row.totalInvoiced) + " · المقبوض " + display(report.receiptsAvailable ? row.totalCashReceived : null),
+      "السداد بالكشف " + money(detail.paid) + " · المرتجعات " + money(detail.returned),
+      "حركات غير مصنفة " + money(detail.other) + " · فرق ترحيل الأشهر " + money(detail.continuity),
+      "الفرق عن الحساب المبسط " + display(detail.difference) + " · راجع المستندات لتحديد السبب.",
+      "*الشهر | المشتريات | المقبوض | دين النهاية*",
+      ...row.months.map(m => [m.month, money(m.invoiced), display(report.receiptsAvailable ? m.cashReceived : null), money(m.closingDebt)].join(" | ")),
+      "أرسل رقمًا آخر من القائمة أو 00 للرئيسية.",
+    ].join("\n");
+  });
+  return { text: summary.join("\n"), document, replies };
+}
+
+function customerLabel(value: string, index: number) {
+  return value.replace(/\+?(?:[\d٠-٩۰-۹][ ().\-]*){7,}[\d٠-٩۰-۹]/gu, "")
+    .replace(/^[\s·/–-]+|[\s·/–-]+$/gu, "") || "زبون " + (index + 1);
 }
