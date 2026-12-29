@@ -65,6 +65,7 @@ async function sendQrReportToJid(socket: WASocket, jid: string, text: string, re
     try {
       const { debtImage } = await import("@/lib/whatsapp-top-debt-image");
       await socket.sendMessage(jid, { image: await debtImage(report), mimetype: "image/png" });
+      return;
     } catch {
       await socket.sendMessage(jid, { text: "تعذر إرسال الصورة. بنحاول إرسال ملف PDF." }).catch(() => {});
     }

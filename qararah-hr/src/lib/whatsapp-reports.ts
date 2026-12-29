@@ -608,7 +608,7 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
   const { data: commands, error: commandError } = await db.from("whatsapp_report_commands")
     .select("phrase,report_key,branch_id,enabled").eq("enabled", true);
   if (commandError) throw commandError;
-  let debtPdf: { branch: string; asOf: string } | undefined;
+  let debtPdf: { branch: string; asOf: string; document?: ReportExport } | undefined;
   if (raw !== commandText) {
     if (options.saveInteraction) await clearCenter(phone);
   } else if (!topDebtRequest(commandText)) {
@@ -634,13 +634,19 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
     if (debtPdf && debtPdf.branch !== permission.branch_id)
       return { ...base, status: "denied" as const, source: null, text: "" };
     assertErpAccess();
+    const cached = debtPdf?.document;
+    if (debtPdf && cached && cached.key === "top_100_customer_debts" && cached.branchId === permission.branch_id &&
+        cached.rows.length > 0 && cached.rows.length <= 100 && cached.period.endsWith(debtPdf.asOf)) {
+      return { ...base, status: "success" as const, source: "ERPNext", retryCommand: permission.phrase,
+        text: cached.branch + " · " + cached.rows.length + " حساب · " + debtPdf.asOf, document: cached };
+    }
     if (options.saveInteraction && !debtPdf) {
       await clearCenter(phone);
       await cancelBranchDialogue(phone);
     }
     const today = debtPdf?.asOf ?? tripoliDate();
     const report = await fetchCustomerGroupCollections(permission.branch_id, Number(today.slice(0, 4)), null,
-      { byCustomer: true, historyLimit: debtPdf ? 100 : 20, asOf: today });
+      { byCustomer: true, historyLimit: 100, asOf: today });
     if (report.branchId !== permission.branch_id || report.asOf !== today) throw Error("تقرير الفرع غير مكتمل");
     const { replies, document, text } = topDebtReport(report, debtPdf ? 100 : 20);
     let prompt = "";
@@ -657,7 +663,7 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
       if (!replies) throw Error("تعذر تجهيز قائمة المديونيات");
       const { error } = await db.from("whatsapp_center_sessions").upsert({
         phone, state: { step: "debtRank", debt: { userId: user.id, branch: permission.branch_id,
-          phrase: permission.phrase, asOf: today, replies } }, expires_at: new Date(Date.now() + 900000).toISOString(),
+          phrase: permission.phrase, asOf: today, replies, expanded: topDebtReport(report, 100).document } }, expires_at: new Date(Date.now() + 900000).toISOString(),
       });
       if (!error) prompt = "\n\n📄 لأعلى 100 مديونية اكتب PDF\nللكشف أرسل الترتيب 1–" + replies.length + " · خلال 15 دقيقة · 00 للرئيسية";
     }
@@ -792,6 +798,7 @@ export async function sendWhatsAppReport(to: string, body: string, report?: Repo
     try {
       const { debtImage } = await import("@/lib/whatsapp-top-debt-image");
       await sendFile({ bytes: await debtImage(report), mimeType: "image/png", fileName: "top-debts.png" });
+      return;
     } catch {
       await sendWhatsAppText(to, "تعذر إرسال الصورة. بنحاول إرسال ملف PDF.").catch(() => {});
     }

@@ -293,7 +293,9 @@ function validateReportFile(report: ReportExport) {
 
 export async function createPdfReportFile(report: ReportExport) {
   validateReportFile(report);
-  const pdf = report.key === "top_customer_debts" || report.key === "top_100_customer_debts"
+  const pdf = report.key === "top_100_customer_debts"
+    ? await (await import("./whatsapp-top-debt-image")).expandedDebtPdf(report)
+    : report.key === "top_customer_debts"
     ? await renderToBuffer(<Document title={report.title}>
         {(await (await import("./whatsapp-top-debt-image")).debtPages(report)).map((page, i) =>
           <Page key={i} size="A4" wrap={false}><Image src={page} style={{ width: "100%" }} /></Page>)}

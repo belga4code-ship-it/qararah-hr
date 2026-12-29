@@ -9,7 +9,7 @@ const ink = "#133e48";
 const teal = "#09645f";
 
 // Reorder runs, not individual Arabic letters. Fontkit shapes each run in logical order.
-function visualRuns(text) {
+export function visualRuns(text) {
   if (!/\p{Script=Arabic}/u.test(text)) return [text];
   const embedding = bidi.getEmbeddingLevels(text, "rtl");
   const order = bidi.getReorderedIndices(text, embedding);

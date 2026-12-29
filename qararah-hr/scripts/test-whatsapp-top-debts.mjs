@@ -50,7 +50,7 @@ function compile(file, mocks) {
   new Function("exports","require",code)(exports,name=>mocks[name]||{});
   return exports;
 }
-test("QR and Cloud deliver summary, image and PDF only after branch authorization", async t => {
+test("QR and Cloud send image first, then PDF on demand without a second ERP read", async t => {
   const calls = [], qr = [], cloud = [];
   const saved=[];
   const db = {from: table=>({upsert:async row=>{saved.push(row);return {};},select:()=>({eq:()=>table==="whatsapp_report_users" ?
@@ -79,7 +79,7 @@ test("QR and Cloud deliver summary, image and PDF only after branch authorizatio
   const result=await reports.evaluateReportRequest(sender,"أعلى ٢٠ مديونية السبعة",{saveInteraction:true});
   assert.equal(saved[0].state.debt.replies.length,20);
   assert.match(result.text,/15 دقيقة/);
-  assert.deepEqual(calls,[["sabaa",2026,null,{byCustomer:true,historyLimit:20,asOf:input.asOf}]]);
+  assert.deepEqual(calls,[["sabaa",2026,null,{byCustomer:true,historyLimit:100,asOf:input.asOf}]]);
   assert.equal(result.retryCommand,command.phrase);
   globalThis.__qararahQrRuntime={status:"connected",socket:{sendMessage:async(_,body)=>qr.push(Object.keys(body)[0])}};
   await compile("whatsapp-qr-runtime.ts",mocks).sendQrReport(sender,result.text,result.document);
@@ -90,15 +90,15 @@ test("QR and Cloud deliver summary, image and PDF only after branch authorizatio
     return {ok:true,json:async()=>({id:"fake"})};
   });
   await reports.sendWhatsAppReport(sender,result.text,result.document);
-  assert.deepEqual(qr,["text","image","document"]);
+  assert.deepEqual(qr,["text","image"]);
   assert.deepEqual(cloud,qr);
   assert.match(result.text,/100 مديونية اكتب PDF/);
   mocks["@/lib/whatsapp-centers"].handleCenter = async () => ({
-    legacy:"أعلى 20 مديونية السبعة", debtPdf:{branch:"sabaa",asOf:saved[0].state.debt.asOf}
+    legacy:"أعلى 20 مديونية السبعة", debtPdf:{branch:"sabaa",asOf:saved[0].state.debt.asOf,document:saved[0].state.debt.expanded}
   });
   const expanded = await reports.evaluateReportRequest(sender,"PDF",{saveInteraction:true});
   assert.equal(expanded.document.rows.length,22);
-  assert.equal(calls[1][3].historyLimit,100);
+  assert.equal(calls.length,1); // No second annual ERP read
   assert.equal(saved.length,1);
   qr.length=cloud.length=0;
   await compile("whatsapp-qr-runtime.ts",mocks).sendQrReport(sender,expanded.text,expanded.document);
@@ -156,5 +156,25 @@ test("expanded PDF caps at 100 with continuous ranks, latest receipts and five p
   assert.equal(document.rows[99][5],5000);
   assert.equal(document.debts[99].days,30);
   assert.deepEqual(document.summary,["LYD   ·   5,450,000"]);
-  assert.equal((await image.debtPages(document)).length,5);
+  const pdf = await image.expandedDebtPdf(document);
+  assert.equal(pdf.subarray(0,4).toString(),"%PDF");
+  assert.equal(pdf.toString("latin1").match(/\/Type \/Page\b/g).length,5);
+  assert.ok(pdf.length < 500000);
+});
+
+test("older payments are batched without dropping first twenty purchase dates", async () => {
+  const accounts = rows.slice(1).map((r,i)=>({...r,customerCode:"C"+i}));
+  const receipts = accounts.slice(2).map(r=>({party:r.customerCode,paid_from_account_currency:"LYD",paid_amount:1,posting_date:"2026-04-01"}));
+  let batches = 0;
+  const dates = await history.debtHistory(accounts,receipts,"Demo",input.asOf,new URL("https://example.invalid"),async url=>{
+    if (url.searchParams.get("group_by")==="party") {
+      batches++;
+      return {data:[{party:"C1",latest:"2025-10-10"}]};
+    }
+    return {data:[{posting_date:"2026-04-02"}]};
+  },100);
+  assert.equal(batches,1);
+  assert.equal(dates[19].lastPurchase,"2026-04-02");
+  assert.equal(dates[20].lastPayment,"2025-10-10");
+  assert.equal(dates[21].lastPayment,null);
 });

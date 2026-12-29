@@ -1,3 +1,4 @@
+import type { ReportExport } from "./whatsapp-report-export";
 import { handlePilot } from "@/lib/whatsapp-pilot";
 import { checkBranches, mayCheck, healthAdmin, healthScope, healthText } from "@/lib/whatsapp-branch-health";
 import { ownerFinance } from "@/lib/whatsapp-owner-finance";
@@ -48,7 +49,7 @@ export type CenterState = {
   brief?: boolean;
   preset?: string;
   section?: string;
-  debt?: { userId: string; branch: string; phrase: string; asOf?: string; replies: string[] };
+  debt?: { userId: string; branch: string; phrase: string; asOf?: string; expanded?: ReportExport; replies: string[] };
   step: "debtRank" | "home" | "topDebts" | "section" | "favorites" | "scope" | "period" | "metric" | "result" | "dates";
   key?: "sales_center" | "reps_center";
   ids?: string[];
@@ -197,7 +198,7 @@ export async function handleCenter(
       if (input === "pdf") {
         const branch = branchOptions.find(b => b.id === debt.branch && b.id !== "holding");
         if (!branch) return reply(unavailable);
-        return { legacy: "أعلى 20 مديونية " + branch.label, debtPdf: { branch: debt.branch, asOf: debt.asOf ?? today } };
+        return { legacy: "أعلى 20 مديونية " + branch.label, debtPdf: { branch: debt.branch, asOf: debt.asOf ?? today, ...(debt.expanded ? { document: debt.expanded } : {}) } };
       }
       const detail = debt.replies[Number(input) - 1];
       if (!detail) return reply("اختر من 1 إلى " + debt.replies.length + " أو أرسل 00 للرئيسية.");

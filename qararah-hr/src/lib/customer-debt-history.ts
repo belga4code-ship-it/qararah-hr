@@ -35,14 +35,40 @@ export async function debtHistory(rows: CollectionGroupRow[], receipts: Collecti
         new Date(date).toISOString().startsWith(date) ? date : null;
     } catch { return null; }
   }
+  // Fetch older receipts for ranks 21–100 in groups while looking up the first twenty.
+  // Some ERPNext versions disallow aggregates. Fall back to the individual lookup there.
+  async function olderPayments() {
+    const missing = queue.slice(20).filter(r => r.customerCode && !last.has(JSON.stringify([r.customerCode, r.currency])));
+    for (const currency of new Set(missing.map(r => r.currency))) {
+      const codes = missing.filter(r => r.currency === currency).map(r => r.customerCode);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const url = new URL("/api/resource/Payment%20Entry", base);
+      url.search = new URLSearchParams({ fields: '["party","max(posting_date) as latest"]',
+        group_by: "party", order_by: "party asc", limit_page_length: String(codes.length),
+        filters: JSON.stringify([["company","=",company],["docstatus","=",1],["posting_date","<=",asOf],
+          ["payment_type","=","Receive"],["party_type","=","Customer"],["party","in",codes],
+          ["paid_from_account_currency","=",currency],["paid_amount",">",0]]) }).toString();
+      try {
+        const { data } = await request(url, Math.min(6000, remaining));
+        if (!Array.isArray(data) || !data.every(r => codes.includes(r?.party) &&
+          typeof r.latest === "string" && /^\d{4}-\d\d-\d\d$/.test(r.latest) && r.latest <= asOf &&
+          new Date(r.latest).toISOString().startsWith(r.latest))) continue;
+        for (const code of codes) last.set(JSON.stringify([code,currency]), "");
+        for (const row of data) last.set(JSON.stringify([row.party,currency]),row.latest);
+      } catch { /* Individual queries below share the same deadline. */ }
+    }
+  }
+  const batch = olderPayments();
   const history: DebtHistory[] = [];
   let next = 0;
   async function worker() {
     while (next < queue.length) {
       const index = next++;
+      if (index >= 20) await batch;
       const { customerCode: code = "", currency } = queue[index];
       const lastPayment = last.get(JSON.stringify([code, currency])) ?? await latest(code, currency, true);
-      history[index] = { lastPayment, lastPurchase: limit === 100 ? null : await latest(code, currency, false) };
+      history[index] = { lastPayment: lastPayment || null, lastPurchase: index >= 20 ? null : await latest(code, currency, false) };
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));
