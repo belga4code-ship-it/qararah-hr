@@ -608,6 +608,13 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
   const { data: commands, error: commandError } = await db.from("whatsapp_report_commands")
     .select("phrase,report_key,branch_id,enabled").eq("enabled", true);
   if (commandError) throw commandError;
+  if (raw !== commandText) {
+    if (options.saveInteraction) await clearCenter(phone);
+  } else if (!topDebtRequest(commandText)) {
+    const result = await handleCenter(phone, commandText, user, commands || [], Boolean(options.saveInteraction), assertErpAccess);
+    if (result && !("status" in result)) commandText = result.legacy;
+    else if (result) return result;
+  }
   const top = topDebtRequest(commandText);
   if (top) {
     const permission = resolveReportCommand(user, commandText, commands || []);
@@ -630,13 +637,6 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
       { byCustomer: true, asOf: today });
     if (report.branchId !== permission.branch_id || report.asOf !== today) throw Error("تقرير الفرع غير مكتمل");
     return { ...base, status: "success" as const, source: "ERPNext", retryCommand: permission.phrase, ...topDebtReport(report) };
-  }
-  if (raw !== commandText) {
-    if (options.saveInteraction) await clearCenter(phone);
-  } else {
-    const result = await handleCenter(phone, commandText, user, commands || [], Boolean(options.saveInteraction), assertErpAccess);
-    if (result && !("status" in result)) commandText = result.legacy;
-    else if (result) return result;
   }
   if (isHelpCommand(commandText)) {
     const text = helpMenu(user, commands || []);

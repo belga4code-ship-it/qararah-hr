@@ -231,6 +231,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       return;
     }
     const result = await evaluateReportRequest(found.phone, phrase, { saveInteraction: true });
+    if (result.reportKey === "help" || "listMenu" in result || "quickMenu" in result) operation.stopWaiting();
     if ((audio || button || "quickMenu" in result || "imageReport" in result) &&
         !await canUseSimplifiedChannel(db, found.phone, audio ? "voice" : result.reportKey==="branch_health" ? "health" : "visual")) {
       await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);

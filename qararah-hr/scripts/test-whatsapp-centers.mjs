@@ -394,3 +394,24 @@ test("health buttons check role and current branch every time",async()=>{
   assert.match((await send("فحص شامل")).text,/صلاحية/);
   assert.equal(calls.length,2);
 });
+
+test("debt menu 4 then 3 lists only authorized branches and rechecks grants", async () => {
+  const { user, commands, send } = setup();
+  for (const id of ["sabaa", "enbaak"]) {
+    const phrase = "تحصيل " + id;
+    commands.push({phrase, branch_id:id, report_key:"customer_group_collections", enabled:true});
+    if (id === "sabaa") user.allowed_commands.push(phrase);
+  }
+  await send("00");
+  const section = await send("4");
+  assert.match(section.text, /3\. أعلى 20 مديونية/);
+  assert.match(section.text, /4\. مقبوضات العملاء/);
+  const selection = await send("3");
+  assert.match(selection.text, /7\. السبعة/);
+  assert.doesNotMatch(selection.text, /انباك/);
+  assert.match((await send("99")).text, /3\. أعلى 20/);
+  await send("3");
+  assert.equal((await send("٧")).legacy, "أعلى 20 مديونية السبعة");
+  user.allowed_commands = [];
+  assert.equal((await send("7")).legacy, undefined);
+});

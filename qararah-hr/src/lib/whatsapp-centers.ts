@@ -48,7 +48,7 @@ export type CenterState = {
   brief?: boolean;
   preset?: string;
   section?: string;
-  step: "home" | "section" | "favorites" | "scope" | "period" | "metric" | "result" | "dates";
+  step: "home" | "topDebts" | "section" | "favorites" | "scope" | "period" | "metric" | "result" | "dates";
   key?: "sales_center" | "reps_center";
   ids?: string[];
   range?: Range;
@@ -394,7 +394,7 @@ export async function handleCenter(
         .join("\n"),
     );
   };
-  if (back && state.step === "scope" && state.section) {
+  if (back && (state.step === "scope" || state.step === "topDebts") && state.section) {
     const parent = items.find((i) => i.id === state.section && i.action === "section");
     if (parent)
       return show(
@@ -404,6 +404,17 @@ export async function handleCenter(
   }
   if (shortcut === "home" || (back && ["home", "scope", "section", "favorites"].includes(state.step)))
     return home();
+  const debtBranches = branchOptions.filter(b => b.id !== "holding" && commands.some(c =>
+    c.branch_id === b.id && c.report_key === "customer_group_collections" && canRunCommand(user, c)));
+  const chooseDebtBranch = () => show(
+    { step: "topDebts", section: "4", ids: debtBranches.map(b => b.id) },
+    ["أعلى 20 مديونية · اختار رقم الفرع", ...debtBranches.map(b => b.number + ". " + b.label)].join("\n") + nav,
+  );
+  if (!shortcut && !direct && state.step === "topDebts") {
+    const branch = debtBranches.find(b => b.number === input && state.ids?.includes(b.id));
+    if (!branch) return debtBranches.length ? chooseDebtBranch() : reply(unavailable);
+    return { legacy: "أعلى 20 مديونية " + branch.label };
+  }
   let replay = false;
   if (!shortcut && !direct && ["home", "section"].includes(state.step)) {
     const entry =
@@ -416,6 +427,7 @@ export async function handleCenter(
         { ...state, step: "section", section: entry.id },
         entry.label + "\n" + lines(choices.get(entry.id)!) + nav,
       );
+    if (entry.action === "topDebts") return debtBranches.length ? chooseDebtBranch() : reply(unavailable);
     if (entry.action === "catalog")
       return reply(
         "للكتالوجات عبر اتصال QR اكتب «كتالوج» واسم الفرع، مثلاً «كتالوج السبعة» أو «كتالوج انباك أبيض»." +

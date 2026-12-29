@@ -5,7 +5,7 @@ const sections = [
   ["1", "📊 ملخص اليوم", "brief"],
   ["2", "💰 المبيعات", "sales", "4", "5", "7", "3", "yesterday", "items", "buyers", "returns"],
   ["3", "🏆 أداء المندوبين", "reps"],
-  ["4", "💳 المديونية والتحصيل", "2", "10", "receipts"],
+  ["4", "💳 المديونية والتحصيل", "2", "10", "topDebts", "receipts"],
   ["5", "📦 المخزون", "1", "6"],
   ["6", "👥 مجموعات العملاء", "8", "10"],
   ["7", "🕘 الموارد البشرية", "0"],
@@ -20,6 +20,7 @@ const labels: Record<string, string> = {
   buyers: "أبرز العملاء",
   returns: "المرتجعات",
   reps: "أداء المندوبين",
+  topDebts: "أعلى 20 مديونية · صورة وPDF",
   receipts: "مقبوضات العملاء من مركز المبيعات",
   catalog: "كتالوجات الفروع",
   brief: "ملخص اليوم",
@@ -33,7 +34,9 @@ export function menuFor(user: Parameters<typeof helpMenu>[0], commands: Paramete
     const list: Item[] = [];
     for (const [position, action] of entries.entries()) {
       const legacy = reportTypes.find((r) => r.number === action);
-      const permitted = legacy
+      const permitted = action === "topDebts"
+        ? commands.some(c => c.branch_id !== "holding" && c.report_key === "customer_group_collections" && canRunCommand(user, c))
+        : legacy
         ? keys.has(legacy.key)
         : action === "catalog" ||
           (action === "reps"

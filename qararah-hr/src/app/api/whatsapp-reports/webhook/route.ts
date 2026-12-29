@@ -102,6 +102,7 @@ export async function POST(request: Request) {
         return;
       }
       const result = await evaluateReportRequest(sender, phrase, { saveInteraction: true });
+      if (result.reportKey === "help" || "listMenu" in result || "quickMenu" in result) operation.stopWaiting();
       if ((audio || button || "quickMenu" in result || "imageReport" in result) &&
           !await canUseSimplifiedChannel(db, sender, audio ? "voice" : result.reportKey==="branch_health" ? "health" : "visual")) {
         await db.from("whatsapp_report_logs").update({ status: "ignored", send_status: "not_sent" }).eq("id", logged.id);
