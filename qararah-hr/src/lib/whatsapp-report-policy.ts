@@ -176,7 +176,13 @@ export function reportAlias(phrase: string) {
   if (match[2] && !branch) return null;
   return { reportKey, branchId: branch?.id || null };
 }
-export const isReportAlias = (phrase: string) => Boolean(reportAlias(phrase));
+export function topDebtRequest(phrase: string) {
+  const value = normalizeCommand(phrase).replace(/[أإآ]/g, "ا").replace(/[٠-٩۰-۹]/g, d => String(d.charCodeAt(0) & 15));
+  const match = /^(?:اعلى|اعلي|اكبر) 20 (?:مديوني[ةه]|ديون)(?: (?:فرع )?(.+))?$/.exec(value);
+  if (!match) return null;
+  return { branch: match[1] ? findReportBranch(match[1])?.id ?? "" : null };
+}
+export const isReportAlias = (phrase: string) => Boolean(topDebtRequest(phrase) || reportAlias(phrase));
 export function needsBranchSelection(user: ReportUser | null, phrase: string) {
   if (!user?.enabled || user.branch_id !== "holding") return false;
   const normalized = normalizeCommand(phrase);
@@ -186,6 +192,13 @@ export function needsBranchSelection(user: ReportUser | null, phrase: string) {
     Boolean(alias && !alias.branchId);
 }
 export function resolveReportCommand(user: ReportUser | null, phrase: string, commands: ReportCommand[]) {
+  const top = topDebtRequest(phrase);
+  if (top) {
+    const branch = top.branch ?? user?.branch_id;
+    if (!branch || branch === "holding") return null;
+    return commands.find(item => item.report_key === "customer_group_collections" &&
+      item.branch_id === branch && canRunCommand(user, item)) ?? null;
+  }
   const direct = numericReportCommand(user, phrase, commands) ||
     commands.find(item => normalizeCommand(item.phrase) === normalizeCommand(phrase));
   if (direct) return direct;
@@ -222,6 +235,9 @@ export function helpMenu(user: ReportUser, commands: ReportCommand[]) {
   }
   if (commands.some(command => command.report_key === "customer_group_collections" && canRunCommand(user, command)))
     lines.push(user.branch_id === "holding" ? `للتحصيل: 10 السبعة للشهر الحالي، 10 السبعة شهر ${month} أو 10 السبعة ${year}.` : `للتحصيل: 10 للشهر الحالي، 10 شهر ${month} أو 10 ${year}.`);
+  const authorized = reportBranches.filter(b => b.id !== "holding" &&
+    commands.some(c => c.branch_id === b.id && c.report_key === "customer_group_collections" && canRunCommand(user, c)));
+  if (authorized.length) lines.push("صورة وPDF وملخص · أعلى 20 مديونية " + authorized[0].name);
   return lines.length ? `الأوامر المتاحة لك:\n${lines.join("\n")}\n\nأرسل رقم التقرير ثم اختر الفرع من القائمة، أو اكتب الرقم واسم الفرع مباشرة. في اتصال QR، لإعادة ملف فشل إرساله: إعادة PDF.` :
     "لا توجد تقارير مفعّلة لهذا الرقم حاليًا.";
 }

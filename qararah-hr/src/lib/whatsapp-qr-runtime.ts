@@ -61,6 +61,14 @@ async function sendQrReportToJid(socket: WASocket, jid: string, text: string, re
   context?: { sender: string; command: string; logId: string }) {
   for (const chunk of splitWhatsAppText(text)) await socket.sendMessage(jid, { text: chunk });
   if (!report) return;
+  if (report.key === "top_customer_debts") {
+    try {
+      const { debtImage } = await import("@/lib/whatsapp-top-debt-image");
+      await socket.sendMessage(jid, { image: await debtImage(report), mimetype: "image/png" });
+    } catch {
+      await socket.sendMessage(jid, { text: "تعذر إرسال الصورة. بنحاول إرسال ملف PDF." }).catch(() => {});
+    }
+  }
   let retryId: string | null = null;
   if (context) try { retryId = await savePdfRetry(context.sender, context.command, report); } catch { console.error("PDF retry snapshot unavailable"); }
   const { errors } = await deliverIndependentFiles({

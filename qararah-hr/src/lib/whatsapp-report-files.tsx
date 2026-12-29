@@ -293,7 +293,11 @@ function validateReportFile(report: ReportExport) {
 
 export async function createPdfReportFile(report: ReportExport) {
   validateReportFile(report);
-  const pdf = report.key === "daily_customer_activity"
+  const pdf = report.key === "top_customer_debts"
+    ? await renderToBuffer(<Document title={report.title}><Page size="A4" wrap={false}>
+        <Image src={await (await import("./whatsapp-top-debt-image")).debtImage(report)} style={{ width: "100%" }} />
+      </Page></Document>)
+    : report.key === "daily_customer_activity"
     ? await (await import("./whatsapp-customer-pdf.mjs")).customerPdf(report)
     : await renderToBuffer(<PdfReport report={report} />);
   if (!pdf.length) throw new Error("تعذر إنشاء PDF.");

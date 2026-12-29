@@ -21,7 +21,8 @@ import { fetchStock } from "@/lib/erpnext-stock";
 import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
 import { analyzeInventory } from "@/lib/inventory-analysis";
 import { salesFromDrive, debtsFromDrive, payablesFromDrive, stockFromDrive } from "@/lib/qararah-drive-fallback";
-import { reportBranches, branchComparisonScope, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceRequest, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency, usesSimplifiedReports } from "@/lib/whatsapp-report-policy";
+import { topDebtReport } from "@/lib/whatsapp-top-debts";
+import { topDebtRequest, reportBranches, branchComparisonScope, canRunCommand, helpMenu, isHelpCommand, needsBranchSelection, normalizeCommand, normalizePhone, parseAttendanceRequest, parseCustomerGroupCommand, resolveReportCommand, splitWhatsAppText, topDebtorsByCurrency, usesSimplifiedReports } from "@/lib/whatsapp-report-policy";
 import { sortStockRows, customerGroupDebtDate, customerGroupMonths, customerGroupPeriod, customerGroupProfitMatrix, customerGroupProfitRanking,
   customerGroupSalesMatrix, customerGroupSalesRanking, dormantItemsByUnit, previousMonthToDate,
   salesTotal, shiftMonthClamped, stockValue } from "@/lib/whatsapp-report-metrics";
@@ -607,6 +608,29 @@ export async function evaluateReportRequest(sender: string, phrase: string, opti
   const { data: commands, error: commandError } = await db.from("whatsapp_report_commands")
     .select("phrase,report_key,branch_id,enabled").eq("enabled", true);
   if (commandError) throw commandError;
+  const top = topDebtRequest(commandText);
+  if (top) {
+    const permission = resolveReportCommand(user, commandText, commands || []);
+    const base = { userName: user.name, reportKey: "customer_group_collections", branch: permission?.branch_id ?? null };
+    if (!permission) {
+      const choices = reportBranches.filter(b => b.id !== "holding" &&
+        (commands || []).some(c => c.branch_id === b.id && c.report_key === base.reportKey && canRunCommand(user, c)));
+      if (choices.length && (!top.branch || top.branch === "holding"))
+        return { ...base, status: "success" as const, source: null,
+          text: "اكتب «أعلى 20 مديونية» ثم اسم الفرع · " + choices.map(b => b.name).join("، ") };
+      return { ...base, status: "denied" as const, source: null, text: "" };
+    }
+    assertErpAccess();
+    if (options.saveInteraction) {
+      await clearCenter(phone);
+      await cancelBranchDialogue(phone);
+    }
+    const today = tripoliDate();
+    const report = await fetchCustomerGroupCollections(permission.branch_id, Number(today.slice(0, 4)), null,
+      { byCustomer: true, asOf: today });
+    if (report.branchId !== permission.branch_id || report.asOf !== today) throw Error("تقرير الفرع غير مكتمل");
+    return { ...base, status: "success" as const, source: "ERPNext", retryCommand: permission.phrase, ...topDebtReport(report) };
+  }
   if (raw !== commandText) {
     if (options.saveInteraction) await clearCenter(phone);
   } else {
@@ -731,12 +755,21 @@ export async function sendWhatsAppReport(to: string, body: string, report?: Repo
       throw new Error(`تعذر رفع ملف التقرير إلى واتساب (HTTP ${uploaded.status}).`);
     const sent = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(id)}/messages`, {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ messaging_product: "whatsapp", to: to.replace(/^\+/, ""), type: "document",
-        document: { id: media.id, filename: file.fileName } }),
+      body: JSON.stringify({ messaging_product: "whatsapp", to: to.replace(/^\+/, ""), ...(file.mimeType === "image/png"
+        ? { type: "image", image: { id: media.id } }
+        : { type: "document", document: { id: media.id, filename: file.fileName } }) }),
       cache: "no-store", signal: AbortSignal.timeout(30000),
     });
     if (!sent.ok) throw new Error(`تعذر إرسال ملف التقرير عبر واتساب (HTTP ${sent.status}).`);
   };
+  if (report.key === "top_customer_debts") {
+    try {
+      const { debtImage } = await import("@/lib/whatsapp-top-debt-image");
+      await sendFile({ bytes: await debtImage(report), mimeType: "image/png", fileName: "top-debts.png" });
+    } catch {
+      await sendWhatsAppText(to, "تعذر إرسال الصورة. بنحاول إرسال ملف PDF.").catch(() => {});
+    }
+  }
   let excelError: unknown;
   if (!report.formats || report.formats.includes("excel")) try { await sendFile(await createExcelReportFile(report)); }
   catch (error) { excelError = error; }
