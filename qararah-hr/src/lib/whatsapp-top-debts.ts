@@ -6,10 +6,10 @@ import type { ReportExport } from "./whatsapp-report-export";
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 const money = (n: number) => number.format(n);
 
-export function topDebtReport(report: CustomerGroupCollectionsReport) {
-  const title = "أعلى 20 مديونية";
+export function topDebtReport(report: CustomerGroupCollectionsReport, limit: 20 | 100 = 20) {
+  const title = "أعلى " + limit + " مديونية";
   const period = report.year + "-01-01 — " + report.asOf;
-  const ranked = debtLeaders(report.rows);
+  const ranked = debtLeaders(report.rows, limit);
   const debts = ranked.map((row, index) => {
     const { lastPayment = null, lastPurchase = null } = report.history?.[index] ?? {};
     const days = lastPayment ? (Date.parse(report.asOf) - Date.parse(lastPayment)) / 86400000 : null;
@@ -37,12 +37,13 @@ export function topDebtReport(report: CustomerGroupCollectionsReport) {
   if (report.warnings.some(w => w.includes("لا يطابق"))) summary.push("تنبيه · راجع مطابقة الأرصدة بين الأشهر.");
   if (!ranked.length) return { text: summary.concat("لا توجد مديونيات تبلغ الحد المطلوب.").join("\n") };
   const document: ReportExport = {
-    key: "top_customer_debts", branchId: report.branchId, branch: report.branch, title, period,
+    key: limit === 100 ? "top_100_customer_debts" : "top_customer_debts", branchId: report.branchId, branch: report.branch, title, period,
     updatedAt: report.fetchedAt, source: "ERPNext", formats: ["pdf"], summary: totals, debts,
     columns: ["الزبون", "العملة", "دين البداية", "المشتريات", "المقبوض", "المتبقي"],
     rows: ranked.map((row, i) => [customerLabel(row.group, i), row.currency, row.openingDebt, row.totalInvoiced,
       report.receiptsAvailable ? row.totalCashReceived : null, row.closingDebt]),
   };
+  if (limit === 100) return { document, text: report.branch + " · " + ranked.length + " حساب · " + report.asOf };
   const replies = ranked.map((row, i) => {
     const detail = debts[i];
     const display = (value: number | null) => value === null ? "غير متاح" : money(value);

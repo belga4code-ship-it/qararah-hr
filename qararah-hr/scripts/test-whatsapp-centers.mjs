@@ -422,12 +422,16 @@ test("debt rank uses the original order and cannot survive permission removal", 
   const phrase="تحصيل مجموعات العملاء السبعة";
   commands.push({phrase,branch_id:"sabaa",enabled:true,report_key:"customer_group_collections"});
   user.allowed_commands.push(phrase);
-  const debt={userId:user.id,branch:"sabaa",phrase,replies:["one","two","three"]};
+  const debt={userId:user.id,branch:"sabaa",phrase,asOf:"2026-05-01",replies:["one","two","three"]};
   sessions.set("a",{state:{step:"debtRank",debt},expires_at:new Date(Date.now()+900000).toISOString()});
+  assert.deepEqual((await send("PDF")).debtPdf,{branch:"sabaa",asOf:"2026-05-01"});
   assert.equal((await send("٣")).text,"three");
   assert.equal((await send("1")).text,"one");
   assert.match((await send("4")).text,/اختر/);
   user.allowed_commands=[];
+  assert.match((await send("pdf")).text,/صلاحية/);
+  assert.equal(sessions.size,0);
+  sessions.set("a",{state:{step:"debtRank",debt},expires_at:new Date(Date.now()+900000).toISOString()});
   assert.match((await send("3")).text,/صلاحية/);
   assert.equal(sessions.size,0);
 });

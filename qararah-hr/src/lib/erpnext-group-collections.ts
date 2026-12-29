@@ -13,7 +13,7 @@ export type CustomerGroupCollectionsReport = ReturnType<typeof analyzeCustomerGr
   fetchedAt: string; receiptsAvailable: boolean; receiptSource: string; customerDetails?: CustomerCollectionDetail[];
 };
 
-export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; from?: string; includeCustomers?: boolean; byCustomer?: boolean; withHistory?: boolean } = {}): Promise<CustomerGroupCollectionsReport> {
+export async function fetchCustomerGroupCollections(branch: string, year: number, selectedMonth: number | null = null, options: { asOf?: string; from?: string; includeCustomers?: boolean; byCustomer?: boolean; historyLimit?: 20 | 100 } = {}): Promise<CustomerGroupCollectionsReport> {
   const current = tripoliDate();
   const currentYear = Number(current.slice(0, 4));
   if (!Number.isInteger(year) || year < 2000 || year > currentYear) throw new Error("اختر سنة صحيحة حتى السنة الحالية.");
@@ -117,8 +117,8 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
   if (receiptResult.error) analyzed.warnings.push(receiptResult.error);
   if (!options.byCustomer) analyzed.warnings.push("تجميع المجموعة حسب دليل العملاء الحالي؛ تغيير مجموعة العميل تاريخيًا قد يغير المقارنة.");
   analyzed.warnings.push("الحركات الأخرى والفروقات قيم مشتقة للمطابقة وليست تصنيفًا للمستندات؛ راجع القيود لمعرفة نوع كل حركة.");
-  const history = options.byCustomer && options.withHistory
-    ? await debtHistory(analyzed.rows, receiptResult.data, company, asOf, base, request) : undefined;
+  const history = options.byCustomer && options.historyLimit
+    ? await debtHistory(analyzed.rows, receiptResult.data, company, asOf, base, request, options.historyLimit) : undefined;
   return { ...analyzed, history, ...(options.includeCustomers && !options.byCustomer ? { customerDetails: analyzeCustomerCollectionDetails(snapshots, receiptResult.data, directory) } : {}),
     branch: config.name, branchId: branch, company, year, asOf,
     fetchedAt: new Date().toISOString(), receiptsAvailable: receiptResult.data !== null,

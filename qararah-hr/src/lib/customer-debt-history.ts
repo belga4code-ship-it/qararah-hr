@@ -2,20 +2,21 @@ import type { CollectionGroupRow, CollectionReceipt } from "./customer-group-col
 
 export type DebtHistory = { lastPayment: string | null; lastPurchase: string | null };
 
-export function debtLeaders(rows: CollectionGroupRow[]) {
+export function debtLeaders(rows: CollectionGroupRow[], limit: 20 | 100 = 20) {
   return rows.filter(row => Math.round(row.closingDebt * 1000) >= 1000000)
-    .sort((a, b) => b.closingDebt - a.closingDebt).slice(0, 20);
+    .sort((a, b) => b.closingDebt - a.closingDebt).slice(0, limit);
 }
 
 export async function debtHistory(rows: CollectionGroupRow[], receipts: CollectionReceipt[] | null,
-  company: string, asOf: string, base: URL, request: (url: URL, timeout: number) => Promise<Record<string, unknown>>) {
+  company: string, asOf: string, base: URL, request: (url: URL, timeout: number) => Promise<Record<string, unknown>>,
+  limit: 20 | 100 = 20) {
   const last = new Map<string, string>();
   for (const receipt of receipts ?? []) {
     const key = JSON.stringify([receipt.party, receipt.paid_from_account_currency.trim()]);
     if (receipt.paid_amount > 0 && receipt.posting_date <= asOf && receipt.posting_date > (last.get(key) ?? ""))
       last.set(key, receipt.posting_date);
   }
-  const queue = debtLeaders(rows);
+  const queue = debtLeaders(rows, limit);
   const deadline = Date.now() + 25000;
   async function latest(code: string, currency: string, payment: boolean) {
     const remaining = deadline - Date.now();
@@ -41,7 +42,7 @@ export async function debtHistory(rows: CollectionGroupRow[], receipts: Collecti
       const index = next++;
       const { customerCode: code = "", currency } = queue[index];
       const lastPayment = last.get(JSON.stringify([code, currency])) ?? await latest(code, currency, true);
-      history[index] = { lastPayment, lastPurchase: await latest(code, currency, false) };
+      history[index] = { lastPayment, lastPurchase: limit === 100 ? null : await latest(code, currency, false) };
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));

@@ -26,14 +26,22 @@ export function debtImage(report: ReportExport) {
 }
 
 export async function debtPages(report: ReportExport) {
+  if (report.key === "top_100_customer_debts") {
+    const pages: Buffer[] = [];
+    for (let start = 0; start < report.rows.length; start += 20)
+      pages.push(await render(report, undefined, start));
+    return pages;
+  }
   const pages = [await debtImage(report)];
   if (report.debts) for (let offset = 0; offset < report.rows.length; offset += 10)
     pages.push(await render(report, offset));
   return pages;
 }
 
-async function render(report: ReportExport, offset?: number) {
-  const width = 1600, height = offset === undefined ? 623 + 82 * report.rows.length : 2263;
+async function render(report: ReportExport, offset?: number, start = 0) {
+  const expanded = report.key === "top_100_customer_debts";
+  const visible = expanded ? report.rows.slice(start, start + 20) : report.rows;
+  const width = 1600, height = offset === undefined ? 623 + 82 * visible.length : 2263;
   const shapes: string[] = [], layers: OverlayOptions[] = [];
   function box(x: number, y: number, w: number, h: number, fill: string) {
     shapes.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`);
@@ -104,8 +112,9 @@ async function render(report: ReportExport, offset?: number) {
     box(32, 344, 1536, 68, ink);
     for (const [i, title] of headers.entries()) await label(title, centers[i], 378, widths[i], 39, white);
     await label("#",1534,378,50,34,white);
-    for (const [index, row] of report.rows.entries()) {
-      const y = 412 + index * 82;
+    for (const [line, row] of visible.entries()) {
+      const index = start + line;
+      const y = 412 + line * 82;
       const d = report.debts?.[index];
       const days = d?.days;
       const { fill, text: tone } = paymentBand(days);
@@ -126,14 +135,17 @@ async function render(report: ReportExport, offset?: number) {
         await label(typeof cell === "number" ? whole.format(cell) : "غير متاح",centers[i],y+41,widths[i],i===5 ? 48 : 44,color);
       }
     }
-    const bottom = 420 + report.rows.length * 82;
+    const bottom = 420 + visible.length * 82;
     box(32,bottom,1536,75,teal);
     await label("إجمالي القائمة",1350,bottom+37,398,40,white);
     const totals = new Map<string,number>();
     for (const row of report.rows) totals.set(String(row[1]), (totals.get(String(row[1])) ?? 0) + Number(row[5]));
     await label(Array.from(totals,([unit,total])=>unit+"   "+whole.format(total)).join("   |   "),565,bottom+37,1030,44,white);
     await label("آخر دفعة حسب إيصالات القبض المعتمدة. المدة منذ آخر قبض لا تعني مدة تأخر الفاتورة.",800,bottom+109,1490,32);
-    await label("الأرقام مقربة لأقرب وحدة. القيم الدقيقة والفروقات في ملف PDF.",800,bottom+148,1490,30,teal);
+    await label(expanded
+      ? "صفحة " + (start / 20 + 1) + " من " + Math.ceil(report.rows.length / 20) +
+        "   |   الإجمالي لكل القائمة   |   الأرقام مقربة لأقرب وحدة"
+      : "الأرقام مقربة لأقرب وحدة. القيم الدقيقة والفروقات في ملف PDF.",800,bottom+148,1490,30,teal);
   }
   const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${shapes.join("")}</svg>`);
   return sharp(svg).composite(layers).png().toBuffer();

@@ -79,7 +79,7 @@ test("QR and Cloud deliver summary, image and PDF only after branch authorizatio
   const result=await reports.evaluateReportRequest(sender,"أعلى ٢٠ مديونية السبعة",{saveInteraction:true});
   assert.equal(saved[0].state.debt.replies.length,20);
   assert.match(result.text,/15 دقيقة/);
-  assert.deepEqual(calls,[["sabaa",2026,null,{byCustomer:true,withHistory:true,asOf:input.asOf}]]);
+  assert.deepEqual(calls,[["sabaa",2026,null,{byCustomer:true,historyLimit:20,asOf:input.asOf}]]);
   assert.equal(result.retryCommand,command.phrase);
   globalThis.__qararahQrRuntime={status:"connected",socket:{sendMessage:async(_,body)=>qr.push(Object.keys(body)[0])}};
   await compile("whatsapp-qr-runtime.ts",mocks).sendQrReport(sender,result.text,result.document);
@@ -91,6 +91,19 @@ test("QR and Cloud deliver summary, image and PDF only after branch authorizatio
   });
   await reports.sendWhatsAppReport(sender,result.text,result.document);
   assert.deepEqual(qr,["text","image","document"]);
+  assert.deepEqual(cloud,qr);
+  assert.match(result.text,/100 مديونية اكتب PDF/);
+  mocks["@/lib/whatsapp-centers"].handleCenter = async () => ({
+    legacy:"أعلى 20 مديونية السبعة", debtPdf:{branch:"sabaa",asOf:saved[0].state.debt.asOf}
+  });
+  const expanded = await reports.evaluateReportRequest(sender,"PDF",{saveInteraction:true});
+  assert.equal(expanded.document.rows.length,22);
+  assert.equal(calls[1][3].historyLimit,100);
+  assert.equal(saved.length,1);
+  qr.length=cloud.length=0;
+  await compile("whatsapp-qr-runtime.ts",mocks).sendQrReport(sender,expanded.text,expanded.document);
+  await reports.sendWhatsAppReport(sender,expanded.text,expanded.document);
+  assert.deepEqual(qr,["text","document"]);
   assert.deepEqual(cloud,qr);
 });
 
@@ -131,4 +144,17 @@ test("hide phone numbers, preserve code and reconcile the gross closing differen
 test("payment bands include boundary days and keep missing history neutral", () => {
   assert.deepEqual([0,30,31,60,61,90,91,365,null].map(day => image.paymentBand(day).fill),
     ["#d3f5df","#d3f5df","#ffe577","#ffe577","#dc252c","#dc252c","#790c22","#790c22","#edf1f5"]);
+});
+
+test("expanded PDF caps at 100 with continuous ranks, latest receipts and five pages", async () => {
+  const accounts = Array.from({length:105},(_,i)=>({...rows[1],customerCode:"C"+i,closingDebt:i*1000}));
+  const receipts = accounts.map(r=>({party:r.customerCode,paid_from_account_currency:"LYD",paid_amount:1,posting_date:"2026-04-01"}));
+  const dates = await history.debtHistory(accounts,receipts,"Demo",input.asOf,new URL("https://example.invalid"),
+    async ()=>{throw Error("unexpected history lookup");},100);
+  const { document } = top.topDebtReport({...input,rows:accounts,history:dates},100);
+  assert.equal(document.rows.length,100);
+  assert.equal(document.rows[99][5],5000);
+  assert.equal(document.debts[99].days,30);
+  assert.deepEqual(document.summary,["LYD   ·   5,450,000"]);
+  assert.equal((await image.debtPages(document)).length,5);
 });
