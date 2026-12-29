@@ -1,4 +1,4 @@
-import { debtHistory, type DebtHistory } from "./customer-debt-history";
+import { debtInvoiceCounts, debtHistory, type DebtHistory } from "./customer-debt-history";
 import "server-only";
 import { branchConnections } from "./erpnext-sales";
 import { tripoliDate } from "./qararah-exchange";
@@ -9,6 +9,7 @@ import { analyzeAnnualCustomers, analyzeCustomerGroupCollections, type Collectio
 
 export type CustomerGroupCollectionsReport = ReturnType<typeof analyzeCustomerGroupCollections> & {
   history?: DebtHistory[];
+  invoiceCounts?: (number | null)[];
   branch: string; branchId: string; company: string; year: number; asOf: string;
   fetchedAt: string; receiptsAvailable: boolean; receiptSource: string; customerDetails?: CustomerCollectionDetail[];
 };
@@ -117,9 +118,13 @@ export async function fetchCustomerGroupCollections(branch: string, year: number
   if (receiptResult.error) analyzed.warnings.push(receiptResult.error);
   if (!options.byCustomer) analyzed.warnings.push("تجميع المجموعة حسب دليل العملاء الحالي؛ تغيير مجموعة العميل تاريخيًا قد يغير المقارنة.");
   analyzed.warnings.push("الحركات الأخرى والفروقات قيم مشتقة للمطابقة وليست تصنيفًا للمستندات؛ راجع القيود لمعرفة نوع كل حركة.");
-  const history = options.byCustomer && options.historyLimit
-    ? await debtHistory(analyzed.rows, receiptResult.data, company, asOf, base, request, options.historyLimit) : undefined;
-  return { ...analyzed, history, ...(options.includeCustomers && !options.byCustomer ? { customerDetails: analyzeCustomerCollectionDetails(snapshots, receiptResult.data, directory) } : {}),
+  const [history, invoiceCounts] = await Promise.all([
+    options.byCustomer && options.historyLimit
+      ? debtHistory(analyzed.rows, receiptResult.data, company, asOf, base, request, options.historyLimit) : undefined,
+    options.byCustomer && options.historyLimit === 100
+      ? debtInvoiceCounts(analyzed.rows, company, from, asOf, base, request) : undefined,
+  ]);
+  return { ...analyzed, history, invoiceCounts, ...(options.includeCustomers && !options.byCustomer ? { customerDetails: analyzeCustomerCollectionDetails(snapshots, receiptResult.data, directory) } : {}),
     branch: config.name, branchId: branch, company, year, asOf,
     fetchedAt: new Date().toISOString(), receiptsAvailable: receiptResult.data !== null,
     receiptSource: "Payment Entry · Receive · Customer" };

@@ -74,3 +74,62 @@ export async function debtHistory(rows: CollectionGroupRow[], receipts: Collecti
   await Promise.all(Array.from({ length: 4 }, worker));
   return history;
 }
+
+// Keep counts aligned with the same ranked customer/currency accounts used by the PDF.
+export async function debtInvoiceCounts(rows: CollectionGroupRow[], company: string, from: string, asOf: string,
+  base: URL, request: (url: URL, timeout: number) => Promise<Record<string, unknown>>) {
+  const ranked = debtLeaders(rows, 100);
+  const counts = new Array<number | null>(ranked.length).fill(null);
+  const deadline = Date.now() + 12000;
+  for (const currency of new Set(ranked.map(row => row.currency))) {
+    const codes = [...new Set(ranked.filter(r => r.currency === currency).map(r => r.customerCode)
+      .filter((code): code is string => Boolean(code)))];
+    for (let i = 0; i < codes.length; i += 50) {
+      const batch = codes.slice(i, i + 50);
+      async function query(grouped: boolean, offset = 0) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw Error("Invoice count deadline");
+        const url = new URL("/api/resource/Sales%20Invoice", base);
+        url.search = new URLSearchParams({
+          fields: grouped ? '["customer","count(name) as invoice_count"]' : '["customer","name"]',
+          ...(grouped ? { group_by: "customer", order_by: "customer asc" } : { order_by: "name asc" }),
+          limit_page_length: "500", limit_start: String(offset),
+          filters: JSON.stringify([["company","=",company],["docstatus","=",1],["is_return","=",0],
+            ["posting_date",">=",from],["posting_date","<=",asOf],["party_account_currency","=",currency],
+            ["customer","in",batch]]),
+        }).toString();
+        const { data } = await request(url, Math.min(6000,remaining));
+        if (!Array.isArray(data) || data.some(r => !batch.includes(r?.customer))) throw Error("Invalid invoice data");
+        return data;
+      }
+      const totals = new Map<string,number>();
+      try {
+        try {
+          for (const r of await query(true)) {
+            const n = Number(r.invoice_count);
+            if (!Number.isSafeInteger(n) || n < 1 || totals.has(r.customer)) throw Error("Invalid invoice count");
+            totals.set(r.customer,n);
+          }
+        } catch {
+          // ERPNext installations that restrict aggregate fields can still list submitted invoices.
+          totals.clear();
+          const seen = new Set<string>();
+          for (let offset = 0; ; offset += 500) {
+            const page = await query(false,offset);
+            for (const r of page) {
+              if (!r.name || seen.has(r.name)) throw Error("Incomplete invoice page");
+              seen.add(r.name);
+              totals.set(r.customer,(totals.get(r.customer) ?? 0) + 1);
+            }
+            if (page.length < 500) break;
+          }
+        }
+        ranked.forEach((row,index) => {
+          if (row.currency === currency && row.customerCode && batch.includes(row.customerCode))
+            counts[index] = totals.get(row.customerCode) ?? 0;
+        });
+      } catch { /* A failed batch stays unavailable, never a false zero. */ }
+    }
+  }
+  return counts;
+}

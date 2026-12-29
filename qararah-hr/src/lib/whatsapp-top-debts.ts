@@ -16,7 +16,9 @@ export function topDebtReport(report: CustomerGroupCollectionsReport, limit: 20 
     const movement = summarizeGroupReconciliation(row.months);
     const difference = report.receiptsAvailable && row.totalCashReceived !== null
       ? row.closingDebt - (row.openingDebt + row.totalInvoiced - row.totalCashReceived) : null;
-    return { lastPayment, lastPurchase, days, difference, openingCredit: row.openingCredit, closingCredit: row.closingCredit,
+    const receiptCount = report.receiptsAvailable && row.totalCashReceived !== null
+      ? row.months.reduce((sum, month) => sum + month.receiptCount, 0) : null;
+    return { invoiceCount: report.invoiceCounts?.[index] ?? null, receiptCount, lastPayment, lastPurchase, days, difference, openingCredit: row.openingCredit, closingCredit: row.closingCredit,
       paid: movement.ledgerPaid, returned: movement.returned, other: movement.otherChanges, continuity: movement.continuityDifference };
   });
   const summary = [`*${title} · ${report.branch}* · ${report.asOf}`];

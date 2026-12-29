@@ -32,30 +32,20 @@ export async function debtPages(report: ReportExport) {
   return pages;
 }
 
-type PdfCanvas = {
-  box(x: number, y: number, w: number, h: number, color: string): void;
-  label(value: string, center: number, y: number, width: number, size: number, color: string): void;
-  logo(): void;
-};
-
 export async function expandedDebtPdf(report: ReportExport) {
   const { debtPdf } = await import("./whatsapp-debt-pdf.mjs");
-  return debtPdf(report, (start: number, canvas: PdfCanvas) => render(report, undefined, start, canvas),
-    fontfile, join(process.cwd(), "public/qararah-mark.jpeg"));
+  return debtPdf(report, paymentBand, fontfile, join(process.cwd(), "public/qararah-mark.jpeg"));
 }
 
-async function render(report: ReportExport, offset?: number, start = 0, canvas?: PdfCanvas) {
-  const expanded = report.key === "top_100_customer_debts";
-  const visible = expanded ? report.rows.slice(start, start + 20) : report.rows;
+async function render(report: ReportExport, offset?: number) {
+  const visible = report.rows;
   const width = 1600, height = offset === undefined ? 623 + 82 * visible.length : 2263;
   const shapes: string[] = [], layers: OverlayOptions[] = [];
   function box(x: number, y: number, w: number, h: number, fill: string) {
-    if (canvas) return canvas.box(x,y,w,h,fill);
     shapes.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`);
   }
   async function label(value: string, center: number, y: number, w: number, size: number, color = ink, wrap = false) {
     const clean = value.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, " ").trim() || "—";
-    if (canvas) return canvas.label(clean,center,y,w,size,color);
     const text = clean.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     const { data, info } = await sharp({ text: {
       text: `<span foreground="${color}">${text}</span>`, font: `Amiri Bold ${size}`, fontfile, rgba: true,
@@ -66,11 +56,8 @@ async function render(report: ReportExport, offset?: number, start = 0, canvas?:
   }
   box(0, 0, width, height, white);
   box(0, 0, width, 16, teal);
-  if (canvas) canvas.logo();
-  else {
-    const logo = await sharp(join(process.cwd(), "public/qararah-mark.jpeg")).resize(156, 156).png().toBuffer();
-    layers.push({ input: logo, left: 62, top: 47 });
-  }
+  const logo = await sharp(join(process.cwd(), "public/qararah-mark.jpeg")).resize(156, 156).png().toBuffer();
+  layers.push({ input: logo, left: 62, top: 47 });
   await label("قرارة 365   |   " + report.branch, 1210, 72, 675, 46, teal);
   await label(report.title, 1210, 165, 675, 83);
   await label(report.period, 536, 99, 558, 39);
@@ -124,7 +111,7 @@ async function render(report: ReportExport, offset?: number, start = 0, canvas?:
     for (const [i, title] of headers.entries()) await label(title, centers[i], 378, widths[i], 39, white);
     await label("#",1534,378,50,34,white);
     for (const [line, row] of visible.entries()) {
-      const index = start + line;
+      const index = line;
       const y = 412 + line * 82;
       const d = report.debts?.[index];
       const days = d?.days;
@@ -153,12 +140,8 @@ async function render(report: ReportExport, offset?: number, start = 0, canvas?:
     for (const row of report.rows) totals.set(String(row[1]), (totals.get(String(row[1])) ?? 0) + Number(row[5]));
     await label(Array.from(totals,([unit,total])=>unit+"   "+whole.format(total)).join("   |   "),565,bottom+37,1030,44,white);
     await label("آخر دفعة حسب إيصالات القبض المعتمدة. المدة منذ آخر قبض لا تعني مدة تأخر الفاتورة.",800,bottom+109,1490,32);
-    await label(expanded
-      ? "صفحة " + (start / 20 + 1) + " من " + Math.ceil(report.rows.length / 20) +
-        "   |   الإجمالي لكل القائمة   |   الأرقام مقربة لأقرب وحدة"
-      : "الأرقام مقربة لأقرب وحدة. أرسل رقم الترتيب للقيم الدقيقة والفروقات.",800,bottom+148,1490,30,teal);
+    await label("الأرقام مقربة لأقرب وحدة. أرسل رقم الترتيب للقيم الدقيقة والفروقات.",800,bottom+148,1490,30,teal);
   }
-  if (canvas) return Buffer.alloc(0);
   const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${shapes.join("")}</svg>`);
   return sharp(svg).composite(layers).png().toBuffer();
 }

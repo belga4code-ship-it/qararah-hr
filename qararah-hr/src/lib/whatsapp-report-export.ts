@@ -16,6 +16,7 @@ export type ReportExport = {
   updatedAt: string;
   summary: string[];
   debts?: {
+    invoiceCount?: number | null; receiptCount?: number | null;
     lastPayment: string | null; lastPurchase: string | null; days: number | null;
     openingCredit: number; closingCredit: number; paid: number; returned: number;
     other: number; continuity: number; difference: number | null;

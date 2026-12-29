@@ -158,6 +158,7 @@ test("expanded PDF caps at 100 with continuous ranks, latest receipts and five p
   assert.deepEqual(document.summary,["LYD   ·   5,450,000"]);
   const pdf = await image.expandedDebtPdf(document);
   assert.equal(pdf.subarray(0,4).toString(),"%PDF");
+  assert.match(pdf.toString("latin1"),/\/MediaBox \[0 0 841\.89 595\.28\]/);
   assert.equal(pdf.toString("latin1").match(/\/Type \/Page\b/g).length,5);
   assert.ok(pdf.length < 500000);
 });
@@ -177,4 +178,35 @@ test("older payments are batched without dropping first twenty purchase dates", 
   assert.equal(dates[19].lastPurchase,"2026-04-02");
   assert.equal(dates[20].lastPayment,"2025-10-10");
   assert.equal(dates[21].lastPayment,null);
+});
+
+test("invoice counts follow rank, approved period, customer and currency; receipts sum across months",async()=>{
+  const accounts = [1,3,2].map(i=>({...rows[i],customerCode:i===2?"B":"A",currency:i===1?"USD":"LYD",
+    months:[{...rows[i].months[0],receiptCount:i},{...rows[i].months[0],receiptCount:2}]}));
+  const filters=[];
+  const counts=await history.debtInvoiceCounts(accounts,"Demo","2026-01-01",input.asOf,new URL("https://example.invalid"),async url=>{
+    const f=JSON.parse(url.searchParams.get("filters"));
+    filters.push(f);
+    return {data:[{customer:"A",invoice_count:f.find(([k])=>k==="party_account_currency")[2]==="USD"?2:8}]};
+  });
+  assert.deepEqual(filters[0].slice(0,5),[["company","=","Demo"],["docstatus","=",1],["is_return","=",0],
+    ["posting_date",">=","2026-01-01"],["posting_date","<=",input.asOf]]);
+  assert.deepEqual(counts,[8,0,2]);
+  const {document}=top.topDebtReport({...input,rows:accounts,invoiceCounts:counts},100);
+  assert.deepEqual(document.debts.map(d=>[d.invoiceCount,d.receiptCount]),[[8,5],[0,4],[2,3]]);
+  assert.equal(top.topDebtReport({...input,receiptsAvailable:false},100).document.debts[0].receiptCount,null);
+});
+
+test("restricted invoice aggregation falls back to invoice names; failed pages stay unknown", async()=>{
+  const args=[[{...rows[2],customerCode:"A"}],"Demo","2026-01-01",input.asOf,new URL("https://example.invalid")];
+  const page = Array.from({length:500},(_,i)=>({customer:"A",name:"INV"+i}));
+  const query=async url=>{
+    if(url.searchParams.has("group_by")) throw Error("restricted");
+    return {data:url.searchParams.get("limit_start")==="0"?page:[{customer:"A",name:"INV500"}]};
+  };
+  assert.deepEqual(await history.debtInvoiceCounts(...args,query),[501]);
+  assert.deepEqual(await history.debtInvoiceCounts(...args,async url=>{
+    if(url.searchParams.get("limit_start")==="500") throw Error("failed");
+    return query(url);
+  }),[null]);
 });
