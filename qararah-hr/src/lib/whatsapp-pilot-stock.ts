@@ -11,6 +11,8 @@ export type Product = {
   unit: string;
   ids: string[];
   availableIds: string[];
+  // Search snapshot only. Selection always reads Stock Balance again.
+  quantities?: Record<string, number>;
 };
 type Row = Record<string, unknown>;
 const fmt = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 3 });
@@ -89,6 +91,26 @@ function tokens(s: string) {
     for (const spelling of group) s = s.replaceAll(spelling, " " + group[0] + " ");
   return words(s).split(/ +/).filter(Boolean);
 }
+function searchText(value: string) {
+  return words(
+    toWesternDigits(value)
+      .replace(/(\d)\s*(?:[xX×*]|في|فى)\s*(?=\d)/g, "$1 ")
+      .replace(/(\d)[٫,،](?=\d)/g, "$1."),
+  );
+}
+function matchesItem(parts: string[], name: string, code: string) {
+  const item = tokens(searchText(name)).join(" ");
+  const haystack = item + " " + words(code);
+  const dimensions = parts.filter((p) => /^\d+(?:\.\d+)?$/.test(p));
+  // A 60x60 query needs two occurrences in the name. The SKU cannot supply one side.
+  const numbers: string[] = (dimensions.length > 1 ? item : haystack).match(/\d+(?:\.\d+)?/g) ?? [];
+  for (const part of dimensions) {
+    const index = numbers.indexOf(part);
+    if (index < 0) return false;
+    numbers.splice(index, 1);
+  }
+  return parts.every((p) => dimensions.includes(p) || haystack.includes(p));
+}
 function identity(p: Product) {
   return JSON.stringify([p.code, p.name, p.unit, p.group]);
 }
@@ -134,7 +156,7 @@ async function branchStock(c: ErpConnection, today: string, timeout: () => numbe
 }
 // One balance report per matching branch, before ranking or paging results.
 async function availableCodes(c: ErpConnection, matches: Product[], today: string, timeout: () => number) {
-  const positive = new Set<string>();
+  const positive = new Map<string, number>();
   if (!matches.length) return { positive, incomplete: false };
   const units = new Map(matches.map((p) => [p.code, p.unit]));
   const invalid = new Set<string>();
@@ -155,7 +177,7 @@ async function availableCodes(c: ErpConnection, matches: Product[], today: strin
     return { positive, incomplete: true };
   }
   for (const [code, qty] of totals) {
-    if (!invalid.has(code) && Number(qty.toFixed(3)) > 0) positive.add(code);
+    if (!invalid.has(code) && Number(qty.toFixed(3)) > 0) positive.set(code, qty);
   }
   return { positive, incomplete: invalid.size > 0 };
 }
@@ -167,7 +189,7 @@ export async function searchProducts(
   today: string,
 ) {
   category ??= "all";
-  const parts = tokens(words(query));
+  const parts = tokens(searchText(query));
   if (!parts.length || parts.join("").length < 2) return { products: [], warning: "اكتب اسم أو كود أوضح." };
   const anchor = parts.reduce((a, b) => (a.length >= b.length ? a : b));
   const terms = new Set(
@@ -216,16 +238,18 @@ export async function searchProducts(
         if (!group) throw Error("missing group");
         const kind = commercialGroup(group, name);
         if (!kind || (category !== "all" && kind !== category)) continue;
-        const haystack = tokens(words(name + " " + code)).join(" ");
-        if (
-          parts.every((p) => (/^\d+$/.test(p) ? haystack.split(/[^0-9]+/).includes(p) : haystack.includes(p)))
-        )
+        if (words(code) === words(query) || matchesItem(parts, name, code))
           matches.push({ code, name, unit, group, ids: [c.id], availableIds: [] });
       }
       offset += res.data.length;
     }
     const { positive, incomplete } = await availableCodes(c, matches, today, timeout);
-    for (const item of matches) if (positive.has(item.code)) item.availableIds.push(c.id);
+    for (const item of matches) {
+      const qty = positive.get(item.code);
+      if (qty === undefined) continue;
+      item.availableIds.push(c.id);
+      item.quantities = { [c.id]: qty };
+    }
     return { matches, limited: limited || incomplete };
   });
   const products = new Map<string, Product>();
@@ -239,6 +263,7 @@ export async function searchProducts(
       else if (!existing.ids.includes(id)) {
         existing.ids.push(id);
         existing.availableIds.push(...item.availableIds);
+        existing.quantities = { ...existing.quantities, ...item.quantities };
       }
     }
   }

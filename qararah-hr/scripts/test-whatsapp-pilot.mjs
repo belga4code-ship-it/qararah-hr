@@ -579,3 +579,35 @@ test("disabled registration or different phone cannot use the menu via sender lo
   assert.equal(await controls.pilotSenderId(db, phone), undefined);
   assert.equal(load("owner", {}, "off").pilotPhone(phone, "fake"), false);
 });
+
+test("Libyan stock requests match repeated dimensions, Arabic digits and size separators", async () => {
+  const catalog = [
+    product("130001", "مجموعة الترابيع", "ترابيع داينو رويال 2*60*60"),
+    product("130002", "مجموعة الترابيع", "ترابيع داينو رويال 2x60x30"),
+    product("130003", "مجموعة الترابيع", "ترابيع داينو رويال 2×60×30.5"),
+  ];
+  const { send } = fixture(catalog);
+  for (const query of [
+    "قداش عندنا من ترابيع داني ريال مقاس ٦٠ في ٦٠؟",
+    "عندنا دينورويال 60x60 في المخزون",
+    "Dino Royal 60×60",
+  ]) {
+    assert.match((await send(query)).text, /130001/, query);
+  }
+  assert.match((await send("ترابيع داينو رويال 30*60")).text, /130002/);
+  assert.match((await send("ترابيع داينو رويال ٣٠٫٥ في ٦٠")).text, /130003/);
+});
+
+test("stock choices show only confirmed net quantities without extra balance requests", async () => {
+  const { send, calls } = fixture([base, second], (id, items) =>
+    items.flatMap((item) => [
+      { ...item, warehouse: "A", bal_qty: id === "gr" ? 15.125 : 0 },
+      { ...item, warehouse: "B", bal_qty: id === "gr" ? -3 : 0 },
+    ]),
+  );
+  const menu = await send("داني ريال");
+  assert.equal(rows(menu).length, 2);
+  assert.match(rows(menu)[0].description, /12\.125/);
+  assert.doesNotMatch(menu.text, /السبعة/);
+  assert.equal(calls.filter(([, , p]) => p.report_name === "Stock Balance").length, 2);
+});

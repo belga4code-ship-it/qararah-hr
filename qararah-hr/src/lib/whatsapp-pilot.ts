@@ -364,7 +364,13 @@ export async function handlePilot(
         item.code,
         item.unit,
         (item.availableIds ?? item.ids)
-          .map((id) => branchOptions.find((b) => b.id === id)?.label ?? id)
+          .map((id) => {
+            const branch = branchOptions.find((b) => b.id === id)?.label ?? id;
+            const qty = item.quantities?.[id];
+            return qty === undefined
+              ? branch
+              : branch + " " + qty.toLocaleString("en-US", { maximumFractionDigits: 3 });
+          })
           .join("، "),
         item.group,
       ]
@@ -378,7 +384,7 @@ export async function handlePilot(
       [
         warning,
         "📦 *نتائج البحث* · " + (page + 1) + "–" + (page + chunk.length) + " من " + products.length,
-        "اختار الصنف من القائمة أو ابعث رقمه.",
+        "الرصيد وقت البحث. اختار الصنف أو ابعث رقمه باش نحدّث الكمية.",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -623,7 +629,13 @@ export async function handlePilot(
     let warning = "";
     if (!choice && !action) {
       const parsed = stockQuery(
-        (explicit?.[1] ?? raw).replace(/^(?:نبي (?:نبحث|ندور)(?: علي| على| عن)?|دور علي|دور على) +/, ""),
+        (explicit?.[1] ?? raw)
+          .replace(
+            /^(?:نبي (?:نبحث|ندور)(?: علي| على| عن)?|دور علي|دور على|(?:قداش|كم|شن) (?:عندنا|متوفر|فيه)(?: من)?|هل عندنا|عندنا) +/,
+            "",
+          )
+          .replace(/ +(?:في المخزون|بالمخزون|في المخازن)$/, "")
+          .replace(/ +مقاس +(?=\d)/g, " "),
       );
       let category = parsed.category;
       if (!category && save) {
