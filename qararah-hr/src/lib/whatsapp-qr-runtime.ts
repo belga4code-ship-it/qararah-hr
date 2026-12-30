@@ -138,10 +138,24 @@ async function sendPreview(socket: WASocket, jid: string, text: string, report: 
   }
 }
 
-export async function sendManagerPreview(phone: string, caption: string, image?: Buffer) {
+export async function sendManagerPreview(phone: string, caption: string, image?: Buffer, onDelivery?: () => Promise<void>) {
   if (!runtime.socket || runtime.status !== "connected" || !/^\+2189\d{8}$/.test(phone)) throw Error("QR unavailable");
-  await runtime.socket.sendMessage(phone.slice(1) + "@s.whatsapp.net",
-    image ? { image, caption, mimetype: "image/png" } : { text: caption });
+  const socket = runtime.socket;
+  const jid = phone.slice(1) + "@s.whatsapp.net";
+  const body = image ? { image, caption, mimetype: "image/png" } : { text: caption };
+  if (!onDelivery) { await socket.sendMessage(jid, body); return; }
+  const messageId = randomUUID().replaceAll("-", "").toUpperCase();
+  const stop = () => { clearTimeout(timer); socket.ev.off("messages.update", listen); };
+  function listen(updates: WAMessageUpdate[]) {
+    if (!updates.some(({ key, update }) => key.id === messageId && key.fromMe &&
+        (update.status ?? 0) >= WAMessageStatus.DELIVERY_ACK)) return;
+    stop();
+    void onDelivery?.().catch(() => console.error("Trial receipt unavailable"));
+  }
+  const timer = setTimeout(stop, 15 * 60000);
+  timer.unref();
+  socket.ev.on("messages.update", listen);
+  await socket.sendMessage(jid, body, { messageId });
 }
 
 export async function sendQrReport(phone: string, text: string, report?: ReportExport, previewLogId?: string) {
@@ -178,7 +192,10 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const db = createAdminClient();
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
-  const managerPdf = process.env.WHATSAPP_MANAGER_DEBT === "true" && /^pdf(?: [1-9])?$/i.test(phrase);
+  const pdfPhrase = /^pdf(?: [1-9])?$/i.test(phrase);
+  const trialPdf = pdfPhrase && found.phone.endsWith("4894") && Date.now() < Date.parse("2026-12-31T22:00:00Z")
+    ? await (await import("./whatsapp-manager-trial")).trialPdf(db, found.phone, phrase) : undefined;
+  const managerPdf = !!trialPdf || (process.env.WHATSAPP_MANAGER_DEBT === "true" && pdfPhrase);
   let trialSearch=false;
   if (audio || button) {
     if (!await canUseSimplifiedChannel(db, found.phone, audio ? "voice" : button && isHealthButton(button) ? "health" : "visual")) return;
@@ -219,7 +236,7 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
       phrase = voice.command;
     }
     if (managerPdf) {
-      const daily = await (await import("./whatsapp-manager-schedule")).scheduledPdf(db, found.phone, phrase);
+      const daily = trialPdf ?? await (await import("./whatsapp-manager-schedule")).scheduledPdf(db, found.phone, phrase);
       if (daily) {
         const file = await (await import("./whatsapp-report-queue")).serializeReport(() => createPdfReportFile(daily.report));
         if (!await daily.allowed()) {

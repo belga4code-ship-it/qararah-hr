@@ -44,14 +44,19 @@ async function destination(db: Db, slot: Slot) {
     return null;
   return grant.data as { phone: string; name: string };
 }
-async function load(db: Db, slot: Slot, day: string) {
-  if (slot[0] !== "combined") return snapshot(slot, day, (await readActualDebt(slot[0], day)).data);
+export async function prepareManagerReport(slot: Slot, day: string, name: string, parts: () => Promise<Snapshot[]>) {
+  const data = slot[0] === "combined" ? combined(day, await parts()) :
+    snapshot(slot, day, (await readActualDebt(slot[0], day)).data);
+  const { caption, preview } = managerReport(slot, data, name);
+  const image = preview.rows.length
+    ? await (await import("./whatsapp-top-debt-image")).debtImage(preview)
+    : undefined;
+  return { data, caption, image };
+}
+async function officialParts(db: Db, day: string) {
   const result = await db.from(table).select("snapshot").eq("day", day).neq("unit", "combined");
   if (result.error) throw Error("Missing snapshots");
-  return combined(
-    day,
-    (result.data ?? []).map((r) => r.snapshot),
-  );
+  return (result.data ?? []).map((r) => r.snapshot as Snapshot);
 }
 export async function managerTick(now = new Date()) {
   const { day, due } = localPlan(now);
@@ -68,11 +73,7 @@ export async function managerTick(now = new Date()) {
   try {
     const target = await destination(db, slot);
     if (!target) throw Error("Missing destination");
-    const data = await load(db, slot, day);
-    const { caption, preview } = managerReport(slot, data, target.name);
-    const image = preview.rows.length
-      ? await (await import("./whatsapp-top-debt-image")).debtImage(preview)
-      : undefined;
+    const { data, caption, image } = await prepareManagerReport(slot, day, target.name, () => officialParts(db, day));
     const current = localPlan(new Date());
     if (
       current.day !== day ||

@@ -171,3 +171,62 @@ test("scheduled QR targets, saved PDF scope, revocation and unconfirmed delivery
   await mod.managerTick();
   assert.equal(events.at(-1), "unknown");
 });
+
+test("trial claims only pending slots, pins the approved account and isolates PDFs and receipts", async t => {
+  const now = date("00:30").getTime();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const old = process.env;
+  process.env = { ...old, RENDER_EXTERNAL_HOSTNAME:"qararah-hr.onrender.com", WHATSAPP_MANAGER_DEBT:"false",
+    WHATSAPP_QR_ALLOWED:"true", WHATSAPP_ALLOW_ELEVATED_ERP_PILOT:"true" };
+  t.after(() => {process.env=old;});
+  const phone = "+218910004894", other = "+218920004894", sends = [];
+  let approved = true, ambiguous = false;
+  const row = {seq:1, state:"pending", attempts:0};
+  const db = {from(table) {
+    const filters = {};
+    let mutation;
+    const q = {
+      select(){return q;}, eq(k,v){filters[k]=v;return q;}, update(v){mutation=v;return q;},
+      order(){return q;}, limit(){return q;},
+      single(){return {data:{provider:"qr",enabled:true}};},
+      in(){Object.assign(row,mutation);return {};},
+      then(ok){ok({data:[{phone:other,id:1},{phone,id:2}]});},
+      maybeSingle(){
+        assert.equal(table,"whatsapp_manager_trial");
+        if (!Object.entries(filters).every(([k,v])=>row[k]===v)) return {data:null};
+        return {data:Object.assign(row,mutation)};
+      }
+    };
+    return q;
+  }};
+  const trial=load("manager-trial",{
+    "node:crypto":{randomUUID:()=>"boot"},
+    "./whatsapp-owner":{customerTrialRecipient:(p,id)=>approved && p===phone && id===2},
+    "./whatsapp-manager-plan":logic,
+    "./whatsapp-manager-schedule":{prepareManagerReport:async slot=>({
+      data:snapshot(slot,day,source([500,15000])),caption:"trial",image:Buffer.from("png")})},
+    "./whatsapp-qr-runtime":{qrStatus:()=>({status:"connected"}),sendManagerPreview:async (p,c,i,ack)=>{
+      sends.push(p);if(ambiguous) throw Error("unknown");await ack();
+    }}
+  });
+  const tick=()=>trial.runTrialSlot(db,1,0,now);
+  await trial.runTrialSlot(db,1,0,now+1);
+  assert.equal(sends.length,0);
+  await Promise.all([tick(),tick()]);
+  await tick();
+  assert.deepEqual(sends,[phone]);
+  assert.equal(row.state,"sent");
+  assert.ok(row.delivered_at);
+  assert.equal(await trial.trialPdf(db,other,"PDF 1"),undefined);
+  const pdf=await trial.trialPdf(db,phone,"PDF 1");
+  assert.equal(pdf.report.rows.length,1);
+  approved=false;
+  assert.equal(await pdf.allowed(),false);
+  Object.assign(row,{state:"pending",attempts:0});
+  await tick();
+  assert.equal(sends.length,1);
+  approved=true; ambiguous=true;
+  await tick();await tick();
+  assert.equal(row.state,"unknown");
+  assert.equal(sends.length,2);
+});
