@@ -15,6 +15,13 @@ export type Line = {
   rep?: string;
   days?: number | null;
   invoice?: string;
+  debt?: {
+    code: string;
+    opening: number | null;
+    purchases: number | null;
+    receipts: number | null;
+    trend: string;
+  };
 };
 export type DetailResult = { currency: string; rows: Line[]; total: number; warnings: string[] };
 export function headers(kind: DetailKind, view: View) {
@@ -30,9 +37,15 @@ export function headers(kind: DetailKind, view: View) {
     case "debts":
       return [
         "العميل",
+        "المديونية",
+        "دين أول السنة",
+        "مشتريات الفترة",
+        "المقبوض",
+        "تغيّر الدين",
+        "الاتجاه",
+        "الكود",
         "المجموعة",
         "المندوب",
-        "المديونية",
         "آخر سند قبض",
         "قيمة السند",
         "أيام دون سداد",
@@ -75,4 +88,25 @@ export function salesRows() {
       });
     },
   };
+}
+
+export const movementHeaders = [
+  "الشهر",
+  "رصيد البداية",
+  "المشتريات",
+  "المقبوض",
+  "السداد الدفتري",
+  "المرتجعات",
+  "تسويات وأخرى",
+  "رصيد النهاية",
+];
+export function debtTrend(
+  balance: number,
+  opening: number | null,
+  invoices: number | null,
+  receipts: number | null,
+) {
+  const delta = opening == null ? null : Math.round((balance - opening) * 1000);
+  const direction = delta == null ? "غير متاح" : delta > 0 ? "ترتفع" : delta < 0 ? "تنخفض" : "ثابتة";
+  return invoices != null && invoices >= 2 && receipts === 0 ? direction + " · شراء متكرر دون سداد" : direction;
 }

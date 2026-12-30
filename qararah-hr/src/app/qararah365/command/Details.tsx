@@ -11,6 +11,7 @@ import {
   type DetailResult,
 } from "@/lib/command-details";
 import { previous, type Range, type Row } from "@/lib/sales-command";
+import { CustomerHistory, DebtDates, yearToDate, debtMetrics, type Customer } from "./DebtReview";
 import { download, type Sheet } from "./export";
 
 const size = 40;
@@ -20,7 +21,7 @@ const hints: Record<DetailKind, string> = {
   sales: "صافي البيع قبل الضريبة بعد خصم المرتجعات، ويشمل المبيعات بين الفروع.",
   payments: "سندات قبض العملاء المعتمدة بعملة الشركة. يحدد المندوب من مجموعة العميل المعتمدة.",
   debts:
-    "الأرصدة المدينة الحالية بعد الاستبعادات. يعتمد عدد الأيام على آخر سند قبض معتمد. الشرطة تعني غياب البيانات.",
+    "الحسابات المدينة حتى نهاية الفترة بعد استبعاد التعاملات الداخلية والسلف والمديونيات القديمة. اضغط اسم العميل لعرض حركته الشهرية. الشرطة تعني غياب البيانات.",
   invoices: "فواتير البيع المعتمدة دون إشعارات الإرجاع. اضغط رقم الفاتورة لعرض أصنافها وأسعارها.",
   profit:
     "قائمة الأرباح والخسائر حسب دليل حسابات كل فرع. تشمل البنود الفرعية والمجاميع، ويؤخذ صافي الربح من ملخص القائمة.",
@@ -101,7 +102,10 @@ function Table({ sheet, open }: { sheet: Sheet; open?: (index: number) => void }
           {sheet.rows.map((row, i) => (
             <tr key={i}>
               {row.map((value, j) => (
-                <td key={j}>
+                <td
+                  key={j}
+                  data-direction={sheet.headers[j] === "الاتجاه" ? String(value).split(" · ")[0] : undefined}
+                >
                   {open && j === 0 ? (
                     <button onClick={() => open(i)}>{fmt(value)}</button>
                   ) : (
@@ -166,13 +170,14 @@ type Props = {
   changed: boolean;
 };
 export default function Details(props: Props) {
+  const [period, apply] = useState(yearToDate(props.range.to));
   const [view, select] = useState<View>("branches");
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     panel.current?.scrollIntoView({ block: "start" });
   }, []);
   return (
-    <article className="sc-detail sc-report" ref={panel}>
+    <article className="sc-detail sc-report" data-report={props.kind} ref={panel}>
       <div className="sc-actions">
         <h2>{details[props.kind]}</h2>
         <button onClick={props.close}>إغلاق التقرير ×</button>
@@ -187,13 +192,21 @@ export default function Details(props: Props) {
           ))}
         </div>
       )}
-      <DetailBody key={view} {...props} view={view} />
+      {props.kind === "debts" && <DebtDates today={props.range.to} apply={apply} />}
+      <DetailBody
+        key={view + period.from + period.to}
+        {...props}
+        range={props.kind === "debts" ? period : props.range}
+        view={view}
+      />
     </article>
   );
 }
 function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props & { view: View }) {
   const ids = scope.map((r) => r.id).join(",");
   const { results, busy, reload, retryBranch } = useDetails(ids, kind, view, range, unit);
+  const [customer, show] = useState<Customer>();
+  const [minimum, limit] = useState("");
   const [branch, select] = useState(""),
     [search, find] = useState(""),
     [group, assign] = useState(""),
@@ -211,7 +224,10 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
       before = expected(b, kind);
     if (!r) return r === null ? [b.name + " · تعذر جلب التفاصيل"] : [];
     const warnings = r.warnings.map((w) => b.name + " · " + w);
-    if (before == null || Math.abs(before - r.total) > 0.005)
+    if (
+      (kind !== "debts" || range.to === b.report?.debts?.date) &&
+      (before == null || Math.abs(before - r.total) > 0.005)
+    )
       warnings.push(b.name + " · تختلف التفاصيل عن البطاقة. حدّث التقرير الرئيسي للمطابقة.");
     return warnings;
   });
@@ -224,7 +240,12 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
       (!group || r.group === group) &&
       (!rep || r.rep === rep) &&
       inAge(r.days, age) &&
-      (!search.trim() || r.cells.join(" ").toLowerCase().includes(search.trim().toLowerCase())),
+      (kind !== "debts" || Math.round(r.value * 1000) >= Math.round(Number(minimum) * 1000)) &&
+      (!search.trim() ||
+        (kind === "debts" ? [r.cells[0], r.debt?.code] : r.cells)
+          .join(" ")
+          .toLowerCase()
+          .includes(search.trim().toLowerCase())),
   );
   if (kind === "sales" || kind === "debts") filtered.sort((a, b) => b.value - a.value);
   if (kind === "payments" || kind === "invoices")
@@ -242,7 +263,8 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
   };
   const visible = filtered.slice(page * size, (page + 1) * size);
   const pageRows = visible.map((r) => (byBranch ? r.cells : [r.cells[0], r.name, ...r.cells.slice(1)]));
-  const hasFilters = !!(age || search || rep || group);
+  const hasFilters = !!(age || search || rep || group || minimum);
+  const metrics = kind === "debts" ? debtMetrics(filtered, total) : [];
   const summary = valid.length ? fmt(total) + (kind === "invoices" ? " فاتورة" : "") : "—";
   const caption =
     valid.length +
@@ -270,6 +292,13 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
     },
     table,
   ];
+  if (kind === "debts") {
+    sheets.unshift({
+      name: "مؤشرات المديونية",
+      headers: ["المؤشر", unit],
+      rows: metrics.map(([label, value]) => [label, value]),
+    });
+  }
   if (issues.length) sheets.push({ name: "تنبيهات", headers: ["تنبيهات المطابقة"], rows: issues.map((w) => [w]) });
   const printPdf = table.rows.length > 200 || JSON.stringify(sheets).length > 65000;
   async function exportRows(type: "pdf" | "xlsx") {
@@ -310,6 +339,27 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
           }
         }
         win.print();
+      } else if (type === "pdf" && kind === "debts") {
+        // Keep PDF tables readable on landscape A4. Excel retains a single sortable customer sheet.
+        const part = (name: string, cols: number[]): Sheet => ({
+          name,
+          headers: cols.map((i) => table.headers[i]),
+          rows: table.rows.map((r) => cols.map((i) => r[i])),
+        });
+        await download(
+          type,
+          sheets.flatMap((s) =>
+            s === table
+              ? [
+                  part("مديونية الزبائن", [0, 1, 8, 2, 3, 4, 5, 6, 7]),
+                  part("متابعة السداد والشراء", [0, 1, 8, 9, 10, 11, 12, 13, 14, 15]),
+                ]
+              : [s],
+          ),
+          range,
+          caption,
+          title,
+        );
       } else await download(type, sheets, range, caption, title);
     } catch {
       warn("تعذر التصدير. تأكد من السماح بالطباعة أو جرّب Excel.");
@@ -318,6 +368,7 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
     }
   }
   const reset = () => {
+    show(undefined);
     go(0);
     open(undefined);
   };
@@ -399,6 +450,56 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
           </select>
         )}
       </div>
+      {kind === "debts" && (
+        <>
+          <div className="sc-debt-min">
+            <label>
+              الحد الأدنى للمديونية{" "}
+              <input
+                type="number"
+                value={minimum}
+                inputMode="decimal"
+                placeholder="بدون حد"
+                min="0"
+                step="0.001"
+                onChange={(e) => {
+                  limit(e.target.value.startsWith("-") ? "0" : e.target.value);
+                  reset();
+                }}
+              />
+            </label>
+            {["", "1000", "5000", "10000", "50000"].map((n) => (
+              <button
+                key={n}
+                aria-pressed={minimum === n}
+                onClick={() => {
+                  limit(n);
+                  reset();
+                }}
+              >
+                {n ? fmt(Number(n)) + " فأكثر" : "بدون حد"}
+              </button>
+            ))}
+          </div>
+          {valid.length > 0 && (
+            <>
+              <div className="sc-debt-metrics">
+                {metrics.map(([label, v]) => (
+                  <div key={label}>
+                    <span>{label}</span>
+                    <strong dir="ltr">{fmt(v)}</strong>
+                  </div>
+                ))}
+              </div>
+              <p>
+                الإجماليات للحسابات المطابقة فقط. يُحسب العميل مرة لكل فرع. التغيّر مقارنة بدين أول السنة، والرصيد
+                الدائن في البداية يُحسب صفراً للدين. الشراء المتكرر دون سداد يعني فاتورتين أو أكثر بلا قبض خلال
+                الفترة.
+              </p>
+            </>
+          )}
+        </>
+      )}
       <div className="sc-actions">
         <b aria-live="polite">
           {busy ? "جارٍ التحميل · " : ""}
@@ -453,6 +554,15 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
         <aside key={i}>{s}</aside>
       ))}
       {error && <p role="alert">{error}</p>}
+      {customer && (
+        <CustomerHistory
+          key={JSON.stringify(customer)}
+          customer={customer}
+          range={range}
+          unit={unit}
+          close={() => show(undefined)}
+        />
+      )}
       {target && (
         <InvoiceItems
           key={JSON.stringify(target)}
@@ -470,9 +580,24 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
             rows: pageRows,
           }}
           open={
-            kind === "invoices"
-              ? (i) => open({ branch: visible[i].branch, invoice: visible[i].invoice! })
-              : undefined
+            kind === "debts"
+              ? (i) => {
+                  const row = visible[i];
+                  if (row.debt)
+                    show({
+                      branch: row.branch,
+                      branchName: row.name,
+                      name: String(row.cells[0]),
+                      code: row.debt.code,
+                      balance: row.value,
+                      opening: row.debt.opening,
+                      receipts: row.debt.receipts,
+                      purchases: row.debt.purchases,
+                    });
+                }
+              : kind === "invoices"
+                ? (i) => open({ branch: visible[i].branch, invoice: visible[i].invoice! })
+                : undefined
           }
         />
       ) : (
@@ -483,6 +608,7 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
           <button
             disabled={!page}
             onClick={() => {
+              show(undefined);
               go(page - 1);
               open(undefined);
             }}
@@ -495,6 +621,7 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
           <button
             disabled={(page + 1) * size >= filtered.length}
             onClick={() => {
+              show(undefined);
               go(page + 1);
               open(undefined);
             }}

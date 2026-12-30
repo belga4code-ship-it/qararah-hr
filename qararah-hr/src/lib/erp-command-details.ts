@@ -6,7 +6,7 @@ import { fetchDebts } from "./erpnext-debts";
 import { splitDebts } from "./command-debt";
 import { amount, days, previous, latestReceipt, type Range } from "./sales-command";
 import { approvedCustomerGroups, allocation, type Bill, type TeamLine } from "./rep-performance";
-import { salesRows, type Line, type View, type DetailKind, type DetailResult } from "./command-details";
+import { debtTrend, salesRows, type Line, type View, type DetailKind, type DetailResult } from "./command-details";
 
 type RecordRow = Record<string, unknown>;
 type Filter = [string, string, string | number | string[]];
@@ -45,7 +45,14 @@ export async function loadDetail(
   });
   const groups = approvedCustomerGroups(config.id);
   const person = (group: string) => (Object.hasOwn(groups, group) ? groups[group] : "غير مرتبط");
-  async function list(doctype: string, fields: string[], filters: Filter[], child = "", latest?: Set<string>) {
+  async function list(
+    doctype: string,
+    fields: string[],
+    filters: Filter[],
+    child = "",
+    latest?: Set<string>,
+    visit?: (row: RecordRow) => void,
+  ) {
     const isPayment = doctype === payment;
     const party = isPayment ? "party" : "customer";
     const order = latest
@@ -82,9 +89,14 @@ export async function loadDetail(
         const key = JSON.stringify([row.name, child ? row.idx : null]);
         if ((latest && !row[party]) || !row.name || keys.has(key) || keys.size >= 100000) throw Error();
         keys.add(key);
+        if (visit) {
+          const date = text(row.posting_date);
+          if (!date || date > range.to) throw Error();
+          if (date >= range.from) visit(row);
+        }
         if (!latest || latest.delete(row[party])) rows.push(row);
       }
-      if (latest && !latest.size) return rows;
+      if (latest && !latest.size && (!visit || data.at(-1).posting_date < range.from)) return rows;
     }
   }
   async function optional<T>(message: string, read: () => Promise<T>) {
@@ -201,6 +213,59 @@ export async function loadDetail(
     );
   }
   if (kind === "debts") {
+    async function movement() {
+      signal.throwIfAborted();
+      const body = await stockRequest(
+        config,
+        "/api/method/frappe.desk.query_report.run",
+        {
+          report_name: "Garrara Customer Ledger Summary",
+          ignore_prepared_report: "1",
+          filters: JSON.stringify({ company: config.company, from_date: range.from, to_date: range.to }),
+        },
+        60000,
+      );
+      const data = body.message?.result;
+      if (!Array.isArray(data)) throw Error();
+      const byCode = new Map<string, RecordRow>();
+      for (const row of data) {
+        if (
+          !row.party ||
+          (customerCode && row.party !== customerCode) ||
+          text(row.account_currency || row.currency).toUpperCase() !== currency
+        )
+          continue;
+        if (byCode.has(row.party)) throw Error();
+        byCode.set(row.party, row);
+      }
+      return byCode;
+    }
+    const field = (row: RecordRow, key: string) => amount(row[key + "_in_account_currency"] ?? row[key]);
+    if (customerCode) {
+      const row = (await movement()).get(customerCode);
+      if (!row) throw Error();
+      const opening = field(row, "opening_balance"),
+        closing = field(row, "closing_balance"),
+        invoices = field(row, "invoiced_amount"),
+        paid = field(row, "paid_amount"),
+        returns = field(row, "return_amount");
+      const entries = await list(
+        payment,
+        ["party", "posting_date", "paid_amount", "paid_from_account_currency"],
+        [...received, ["party", "=", customerCode], ["paid_from_account_currency", "=", currency], period(range)],
+      );
+      const cash = entries.reduce((sum, r) => {
+        if (r.party !== customerCode || text(r.posting_date) < range.from) throw Error();
+        return sum + latestReceipt([r], currency, range.to).lastAmount!;
+      }, 0);
+      const other = closing - opening - invoices + paid + returns;
+      return result([
+        {
+          cells: [range.from.slice(0, 7), opening, invoices, cash, paid, returns, other, closing],
+          value: closing,
+        },
+      ]);
+    }
     const ledger = await fetchDebts(config.id, range.to, {
       balancesOnly: true,
       skipAging: true,
@@ -218,6 +283,10 @@ export async function loadDetail(
         throw Error();
       return result([]);
     }
+    const fullYear = range.from.endsWith("-01-01");
+    const periodRows = fullYear ? null : await optional("تعذرت قراءة مشتريات الفترة.", movement);
+    const receipts = new Map<string, number>(),
+      counts = new Map<string, number>();
     const until: Filter = ["posting_date", "<=", range.to];
     const codes = () => new Set(customers.map((r) => r.customerCode));
     const [paid, bought] = await Promise.all([
@@ -228,6 +297,10 @@ export async function loadDetail(
           [...received, until, ["paid_from_account_currency", "=", currency]],
           "",
           codes(),
+          (row) => {
+            const code = text(row.party);
+            receipts.set(code, (receipts.get(code) ?? 0) + latestReceipt([row], currency, range.to).lastAmount!);
+          },
         );
         return new Map(data.map((r) => [r.party, latestReceipt([r], currency, range.to)]));
       }),
@@ -238,36 +311,58 @@ export async function loadDetail(
           [until, ["is_return", "=", 0]],
           "",
           codes(),
+          (row) => {
+            const code = text(row.customer);
+            counts.set(code, (counts.get(code) ?? 0) + 1);
+          },
         );
         return new Map(
           data.map((r) => [r.customer, { date: text(r.posting_date), value: amount(r.base_grand_total) }]),
         );
       }),
     ]);
-    return result(
-      customers.map((r) => {
-        const receipt = paid?.get(r.customerCode),
-          buy = bought?.get(r.customerCode),
-          rep = person(r.group);
-        return {
-          value: r.balance,
-          group: r.group,
+    const rows = customers.map((r) => {
+      const code = r.customerCode,
+        opening = r.yearOpening == null ? null : Math.max(0, r.yearOpening);
+      const periodRow = periodRows?.get(code);
+      const purchases = fullYear
+        ? (r.yearPurchases ?? null)
+        : periodRow
+          ? field(periodRow, "invoiced_amount")
+          : null;
+      const cash = paid ? (receipts.get(code) ?? 0) : null;
+      const trend = debtTrend(r.balance, opening, bought ? (counts.get(code) ?? 0) : null, cash);
+      const receipt = paid?.get(r.customerCode),
+        buy = bought?.get(r.customerCode),
+        rep = person(r.group);
+      return {
+        value: r.balance,
+        debt: { code, opening, purchases, receipts: cash, trend },
+        group: r.group,
+        rep,
+        days: paid ? (receipt?.daysSincePayment ?? null) : undefined,
+        cells: [
+          r.name,
+          r.balance,
+          opening,
+          purchases,
+          cash,
+          opening == null ? null : r.balance - opening,
+          trend,
+          code,
+          r.group,
           rep,
-          days: paid ? (receipt?.daysSincePayment ?? null) : undefined,
-          cells: [
-            r.name,
-            r.group,
-            rep,
-            r.balance,
-            receipt?.lastPayment ?? null,
-            receipt?.lastAmount ?? null,
-            receipt?.daysSincePayment ?? null,
-            buy?.date ?? null,
-            buy?.value ?? null,
-          ],
-        };
-      }),
-    );
+          receipt?.lastPayment ?? null,
+          receipt?.lastAmount ?? null,
+          receipt?.daysSincePayment ?? null,
+          buy?.date ?? null,
+          buy?.value ?? null,
+        ],
+      };
+    });
+    if (rows.some((r) => r.debt.opening == null || r.debt.purchases == null))
+      warnings.push("بعض أرصدة البداية أو المشتريات غير متاحة. لا تُحسب القيم الناقصة كصفر.");
+    return result(rows);
   }
   if (kind === "invoices") {
     const entries = await list(

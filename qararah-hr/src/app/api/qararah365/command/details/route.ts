@@ -18,7 +18,10 @@ export async function GET(request: Request) {
   try {
     if (
       !branch ||
-      (customer !== null && (kind !== "payments" || !customer.trim() || customer.length > 140)) ||
+      (kind === "debts" && from.slice(0, 4) !== to.slice(0, 4)) ||
+      (kind === "debts" && customer !== null && from.slice(0, 7) !== to.slice(0, 7)) ||
+      (customer !== null &&
+        ((kind !== "payments" && kind !== "debts") || !customer.trim() || customer.length > 140)) ||
       !Object.hasOwn(details, kind) ||
       !Object.hasOwn(views, view) ||
       from < "1900-01-01" ||
@@ -38,7 +41,7 @@ export async function GET(request: Request) {
       config,
       kind,
       view,
-      kind === "debts" ? { from: today, to: today } : { from, to },
+      { from, to },
       currency,
       AbortSignal.any([request.signal, AbortSignal.timeout(220000)]),
       id,

@@ -19,7 +19,7 @@ function load(path, mocks) {
   });
   return mod.exports;
 }
-const date = "2026-12-26",
+const date = "2026-01-31",
   company = "Test",
   currency = "LYD";
 const config = {
@@ -46,11 +46,33 @@ function setup({ authorized = true, wrongCompany = false, outsidePeriod = false,
   const calls = [];
   const stockRequest = async (config, path, q) => {
     calls.push(path);
+    if (path.endsWith("query_report.run")) {
+      const filters = JSON.parse(q.filters);
+      assert.equal(filters.company, company);
+      assert.equal(q.report_name, "Garrara Customer Ledger Summary");
+      return {
+        message: {
+          result: [
+            {
+              party: "C",
+              currency,
+              opening_balance: 20,
+              closing_balance: 55,
+              invoiced_amount: 125,
+              paid_amount: 75,
+              return_amount: 10,
+            },
+            { party: "C", currency: "USD", opening_balance: 300 },
+            { party: "OTHER", currency, closing_balance: 4000 },
+          ],
+        },
+      };
+    }
     if (path.endsWith("/A"))
       return {
         data: {
           ...base,
-          posting_date: outsidePeriod ? date : "2026-01-15",
+          posting_date: outsidePeriod ? "2026-02-01" : "2026-01-15",
           company: wrongCompany ? "Other" : company,
           docstatus: 1,
           items: [{ item_code: "X", qty: 2, base_net_rate: 50, base_net_amount: 100 }],
@@ -70,6 +92,16 @@ function setup({ authorized = true, wrongCompany = false, outsidePeriod = false,
     if (path.endsWith("Payment%20Entry")) {
       assert.ok(filters.some((f) => f[0] === "payment_type" && f[2] === "Receive"));
       if (filters.some(([field]) => field === "party")) {
+        if (filters.at(-1)[2][0] === "2026-01-01")
+          return slice([
+            {
+              name: "pay",
+              party: "C",
+              paid_from_account_currency: currency,
+              posting_date: "2026-01-20",
+              paid_amount: 70,
+            },
+          ]);
         assert.deepEqual(filters.slice(2), [
           ["party_type", "=", "Customer"],
           ["payment_type", "=", "Receive"],
@@ -125,7 +157,7 @@ function setup({ authorized = true, wrongCompany = false, outsidePeriod = false,
     },
     "./erpnext-debts": {
       fetchDebts: async (branch, asOf) => {
-        assert.equal(asOf, date);
+        assert.equal(asOf, "2026-01-31");
         return {
           customerCredits: [],
           rows: [
@@ -133,7 +165,15 @@ function setup({ authorized = true, wrongCompany = false, outsidePeriod = false,
             ["زبون", "General"],
             ["X", debt.specialGroups[0]],
             ["Y", debt.specialGroups[1]],
-          ].map(([customerCode, group]) => ({ currency, name: "Client", customerCode, group, balance: 55 })),
+          ].map(([customerCode, group]) => ({
+            currency,
+            name: "Client",
+            customerCode,
+            group,
+            balance: 55,
+            yearOpening: 20,
+            yearPurchases: 125,
+          })),
         };
       },
     },
@@ -188,7 +228,8 @@ test("Debt uses current balances, removes all three exclusions and reads latest 
   const data = await setup().read("debts");
   assert.equal(data.total, 55);
   assert.equal(data.rows.length, 1);
-  assert.deepEqual(data.rows[0].cells.slice(4), [date, 70, 0, date, 110]);
+  assert.deepEqual(data.rows[0].cells.slice(-5), [date, 70, 0, date, 110]);
+  assert.deepEqual(data.rows[0].cells.slice(1, 8), [55, 20, 125, 70, 35, "ترتفع", "C"]);
   assert.ok(detail.inAge(60, "60") && !detail.inAge(60, "30") && detail.inAge(90, "90"));
   assert.ok(detail.inAge(null, "none") && !detail.inAge(undefined, "none"));
 });
@@ -210,12 +251,27 @@ test("Monthly receipts combine paged entries across years and keep empty months"
   const res = await request("payments&customer=C", "2025-11-15");
   assert.equal(res.status, 200);
   const data = await res.json();
-  assert.deepEqual(data.rows.map((row) => row.cells), [
-    ["2026-01", 2, 7000],
-    ["2025-12", 0, 0],
-    ["2025-11", 1, 10000],
-  ]);
+  assert.deepEqual(
+    data.rows.map((row) => row.cells),
+    [
+      ["2026-01", 2, 7000],
+      ["2025-12", 0, 0],
+      ["2025-11", 1, 10000],
+    ],
+  );
   assert.equal(data.total, 17000);
   assert.equal((await request("payments&customer=")).status, 400);
   assert.equal((await request("sales&customer=C")).status, 400);
+});
+
+test("Monthly ledger separates cash from book settlement, returns and adjustments", async () => {
+  const data = await setup().read("debts&customer=C");
+  assert.deepEqual(data.rows[0].cells, ["2026-01", 20, 125, 70, 75, 10, -5, 55]);
+  assert.equal((await setup().request("debts&customer=C", "2025-12-30")).status, 400);
+});
+test("Debt direction flags repeated purchases only with confirmed zero receipts", () => {
+  assert.equal(detail.debtTrend(12, 20, 1, 0), "تنخفض");
+  assert.equal(detail.debtTrend(20, 20, 2, null), "ثابتة");
+  assert.equal(detail.debtTrend(55, 20, 2, 0), "ترتفع · شراء متكرر دون سداد");
+  assert.equal(detail.debtTrend(55, 20, 2, 1), "ترتفع");
 });

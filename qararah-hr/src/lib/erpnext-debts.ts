@@ -3,6 +3,7 @@ import { branchConnections } from "./erpnext-sales";
 
 export type DebtRow = {
   id: string; name: string; group: string; currency: string; balance: number;
+  yearOpening?: number | null; yearPurchases?: number | null;
   phone: string | null;
   customerCode: string; sales: number; active: boolean;
   lastPayment: string | null; lastAmount: number | null; daysSincePayment: number | null;
@@ -63,6 +64,10 @@ export async function fetchDebts(branch: string, date: string, options: { balanc
     const difference = (Date.parse(date) - Date.parse(value)) / 86400000;
     return Number.isFinite(difference) && difference >= 0 ? Math.floor(difference) : null;
   };
+  function ledgerValue(row: Record<string, unknown>, key: string) {
+    const value = row[key + "_in_account_currency"] ?? row[key];
+    return value != null && String(value).trim() && Number.isFinite(Number(value)) ? Number(value) : null;
+  }
   for (const row of ledger) {
     const balance = Number(row.closing_balance_in_account_currency ?? row.closing_balance);
     const currency = String(row.account_currency || row.currency || "عملة غير محددة");
@@ -79,7 +84,12 @@ export async function fetchDebts(branch: string, date: string, options: { balanc
       continue;
     }
     const lastPayment = typeof row.latest_payment_date === "string" ? row.latest_payment_date : null;
-    rows.set(id, { id, name: String(row.customer_name || row.party_name || row.party), phone: null,
+    rows.set(id, { id,
+      ...(options.classificationGroups === "all" ? {
+        yearOpening: ledgerValue(row, "opening_balance"),
+        yearPurchases: ledgerValue(row, "invoiced_amount"),
+      } : {}),
+      name: String(row.customer_name || row.party_name || row.party), phone: null,
       customerCode: String(row.party), sales: Number(row.invoiced_amount) || 0, active: activeCodes.has(String(row.party)),
       group: String(row.customer_group || "غير محدد"), currency, balance,
       lastPayment, lastAmount: row.latest_payment_amount == null ? null : Number(row.latest_payment_amount),
