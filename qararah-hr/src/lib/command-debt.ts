@@ -5,6 +5,12 @@ import type { DebtBreakdown } from "./sales-command";
 // Review of 2026-12-28. Fingerprints avoid embedding customer identifiers in source.
 // Match only the issuing branch and exact ERP customer code, never display names.
 const approved: Record<string, readonly string[]> = {
+  misrata_cut: [
+    "fb9c450407b5a0e12f391e44ed05c739073a8baeab91f08cb401b6893f53f093", // shared customer directory, row 6184
+  ],
+  misrata_cut_new: [
+    "dfd41ddfdc48cca47d463eef7de9cc6b874e293d11678861729e5c88c748859f", // shared customer directory, row 5956
+  ],
   tameer: [
     "b464328564c4264bed060099f99d180490d8239fabc6fa4cc6f5b681171e667f", // row 5597
     "9a7e480c820aa716ad1a979be7d0a4c0e08cbc06bb55ea29293b32490c32258c", // row 5632

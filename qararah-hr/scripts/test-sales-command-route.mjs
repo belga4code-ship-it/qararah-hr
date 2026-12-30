@@ -109,3 +109,21 @@ test("Only the approved Sabaa staff account moves from customer debt to internal
     { name: code, debit: 0, credit: 150 },
   ]);
 });
+
+test("Each cutting factory excludes only its approved counterparty from customer debt", () => {
+  const gr = { customerCode: "شركة قرارة الرئيسي مصراتة GR", group: "مديونية مصانع الشركة", name: "GR", balance: 200 };
+  const fk = { customerCode: "مجموعة شركة قرارة FK القابضة", group: "مجموعة عملاء القص والجلي", name: "FK", balance: 100 };
+  for (const [branch, internal, external] of [
+    ["misrata_cut", gr, fk],
+    ["misrata_cut_new", fk, gr],
+  ]) {
+    const other = { ...internal, customerCode: "different-code", balance: 50 };
+    const report = debt.splitDebts(branch, [gr, fk, other], []);
+    assert.deepEqual(report.customers, [external, other]);
+    assert.deepEqual(report.breakdown.internal, [{ name: internal.name, debit: internal.balance, credit: 0 }]);
+    const credit = { ...internal, id: internal.customerCode + "|LYD", currency: "LYD" };
+    assert.deepEqual(debt.splitDebts(branch, [], [credit]).breakdown.internal, [
+      { name: internal.name, debit: 0, credit: internal.balance },
+    ]);
+  }
+});
