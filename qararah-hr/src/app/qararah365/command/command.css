@@ -563,17 +563,19 @@
 .sc-report .sc-bill th[scope="row"] {
   position: static;
 }
-.sc-report[data-report="debts"] .sc-detail-table :is(th, td):first-child {
+.sc-report[data-report="debts"] > .sc-detail-table :is(th, td):nth-child(2),
+.sc-report[data-report="debts"] .sc-bill .sc-detail-table :is(th, td):first-child {
   position: sticky;
   right: 0;
   background: #edf8f6;
   z-index: 1;
   max-width: min(34vw, 230px);
 }
-.sc-report[data-report="debts"] .sc-detail-table thead th:first-child {
+.sc-report[data-report="debts"] > .sc-detail-table thead th:nth-child(2),
+.sc-report[data-report="debts"] .sc-bill .sc-detail-table thead th:first-child {
   z-index: 2;
 }
-.sc-report[data-report="debts"] .sc-detail-table td:first-child button {
+.sc-report[data-report="debts"] .sc-detail-table td:nth-child(2) button {
   white-space: normal;
   text-align: start;
   max-width: min(32vw, 216px);
@@ -587,4 +589,11 @@
 }
 .sc-report td[data-direction="تنخفض"] {
   color: #007265;
+}
+
+.sc-report[data-report="debts"] > .sc-detail-table td:nth-child(7) {
+  font-weight: 700;
+}
+.sc-report[data-report="debts"] > .sc-detail-table td:is(:nth-child(9), :nth-child(12)) {
+  white-space: nowrap;
 }

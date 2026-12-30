@@ -1,3 +1,4 @@
+import { debtWidths } from "@/lib/command-details";
 import path from "node:path";
 import { Document, Page, Text, View, Font, renderToBuffer } from "@react-pdf/renderer";
 import type { Sheet } from "./export";
@@ -39,7 +40,15 @@ export async function makePdf(title: string, dates: string, sheets: Sheet[]) {
                 }}
               >
                 {row.map((v, j) => (
-                  <Text key={j} style={{ width: 100 / row.length + "%", paddingHorizontal: 3 }}>
+                  <Text
+                    key={j}
+                    style={{
+                      width: (row.length === debtWidths.length ? debtWidths[j] : 100 / row.length) + "%",
+                      ...(row.length === debtWidths.length
+                        ? { fontSize: 9, paddingHorizontal: 1 }
+                        : { paddingHorizontal: 3 }),
+                    }}
+                  >
                     {v === null
                       ? "—"
                       : typeof v === "number"

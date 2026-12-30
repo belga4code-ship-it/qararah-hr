@@ -2,6 +2,8 @@
 import { useEffect, useState, useRef } from "react";
 import {
   details,
+  debtDisplay,
+  debtWidths,
   views,
   headers,
   itemHeaders,
@@ -87,7 +89,8 @@ function useDetails(
     },
   };
 }
-function Table({ sheet, open }: { sheet: Sheet; open?: (index: number) => void }) {
+function Table({ sheet, open, debt = false }: { sheet: Sheet; open?: (index: number) => void; debt?: boolean }) {
+  const display = debt ? debtDisplay : fmt;
   return (
     <div className="sc-detail-table">
       <table>
@@ -106,10 +109,10 @@ function Table({ sheet, open }: { sheet: Sheet; open?: (index: number) => void }
                   key={j}
                   data-direction={sheet.headers[j] === "الاتجاه" ? String(value).split(" · ")[0] : undefined}
                 >
-                  {open && j === 0 ? (
-                    <button onClick={() => open(i)}>{fmt(value)}</button>
+                  {open && j === (debt ? 1 : 0) ? (
+                    <button onClick={() => open(i)}>{display(value)}</button>
                   ) : (
-                    <bdi>{fmt(value)}</bdi>
+                    <bdi>{display(value)}</bdi>
                   )}
                 </td>
               ))}
@@ -255,6 +258,8 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
       ? valid.reduce((s, b) => s + results[b.id]!.total, 0)
       : filtered.reduce((s, r) => s + r.value, 0);
   const title = details[kind] + (kind === "sales" ? " حسب " + views[view] : "");
+  const debt = kind === "debts";
+  const display = debt ? debtDisplay : fmt;
   const byBranch = kind === "sales" && view === "branches";
   const table: Sheet = {
     name: title,
@@ -262,10 +267,12 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
     rows: filtered.map((r) => (byBranch ? r.cells : [r.name, ...r.cells])),
   };
   const visible = filtered.slice(page * size, (page + 1) * size);
-  const pageRows = visible.map((r) => (byBranch ? r.cells : [r.cells[0], r.name, ...r.cells.slice(1)]));
+  const pageRows = debt
+    ? table.rows.slice(page * size, (page + 1) * size)
+    : visible.map((r) => (byBranch ? r.cells : [r.cells[0], r.name, ...r.cells.slice(1)]));
   const hasFilters = !!(age || search || rep || group || minimum);
   const metrics = kind === "debts" ? debtMetrics(filtered, total) : [];
-  const summary = valid.length ? fmt(total) + (kind === "invoices" ? " فاتورة" : "") : "—";
+  const summary = valid.length ? display(total) + (kind === "invoices" ? " فاتورة" : "") : "—";
   const caption =
     valid.length +
     " من " +
@@ -314,6 +321,17 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
         const style = doc.createElement("style");
         style.textContent =
           "@page{size:A4 landscape;margin:10mm}body{font:12px Arial;color:#16364f}table{width:100%;border-collapse:collapse}td,th{padding:5px;border:1px solid #aac}th{background:#edf6f5}tr{break-inside:avoid}";
+        if (debt)
+          style.textContent += `
+          @page{size:A4 landscape;margin:8mm}
+          body{margin:0} h4{break-after:avoid} thead{display:table-header-group}
+          .debt{table-layout:fixed;font-size:10px;line-height:1.45}
+          .debt th,.debt td{padding:4px 2px;text-align:center}
+          .debt td{overflow-wrap:anywhere}
+          .debt td:nth-child(2),.debt td:nth-child(3){text-align:right}
+          .debt td:nth-child(9),.debt td:nth-child(12){white-space:nowrap;direction:ltr}
+          .debt td:nth-child(7){font-weight:bold}
+          .debt tbody tr:nth-child(even){background:#f2f7f7}`;
         doc.head.append(style);
         for (const label of [title, caption, range.from + " — " + range.to]) {
           const h = doc.createElement("h3");
@@ -325,6 +343,16 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
           h.textContent = sheet.name;
           doc.body.append(h);
           const t = doc.createElement("table");
+          if (debt && sheet === table) {
+            t.className = "debt";
+            const cols = doc.createElement("colgroup");
+            for (const width of debtWidths) {
+              const col = doc.createElement("col");
+              col.style.width = width + "%";
+              cols.append(col);
+            }
+            t.append(cols);
+          }
           doc.body.append(t);
           const header = t.createTHead().insertRow();
           for (const label of sheet.headers) {
@@ -335,32 +363,15 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
           const body = t.createTBody();
           for (const cells of sheet.rows) {
             const tr = body.insertRow();
-            for (const v of cells) tr.insertCell().textContent = fmt(v);
+            for (const v of cells) {
+              const cell = tr.insertCell();
+              cell.textContent = display(v);
+              if (debt && typeof v === "number") cell.dir = "ltr";
+            }
           }
         }
         win.print();
-      } else if (type === "pdf" && kind === "debts") {
-        // Keep PDF tables readable on landscape A4. Excel retains a single sortable customer sheet.
-        const part = (name: string, cols: number[]): Sheet => ({
-          name,
-          headers: cols.map((i) => table.headers[i]),
-          rows: table.rows.map((r) => cols.map((i) => r[i])),
-        });
-        await download(
-          type,
-          sheets.flatMap((s) =>
-            s === table
-              ? [
-                  part("مديونية الزبائن", [0, 1, 8, 2, 3, 4, 5, 6, 7]),
-                  part("متابعة السداد والشراء", [0, 1, 8, 9, 10, 11, 12, 13, 14, 15]),
-                ]
-              : [s],
-          ),
-          range,
-          caption,
-          title,
-        );
-      } else await download(type, sheets, range, caption, title);
+      } else await download(type, sheets, range, caption, title, debt);
     } catch {
       warn("تعذر التصدير. تأكد من السماح بالطباعة أو جرّب Excel.");
     } finally {
@@ -487,7 +498,7 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
                 {metrics.map(([label, v]) => (
                   <div key={label}>
                     <span>{label}</span>
-                    <strong dir="ltr">{fmt(v)}</strong>
+                    <strong dir="ltr">{display(v)}</strong>
                   </div>
                 ))}
               </div>
@@ -574,9 +585,10 @@ function DetailBody({ scope, kind, view, unit, range, changed, outside }: Props 
       )}
       {visible.length ? (
         <Table
+          debt={debt}
           sheet={{
             ...table,
-            headers: byBranch ? table.headers : [table.headers[1], "الفرع", ...table.headers.slice(2)],
+            headers: byBranch || debt ? table.headers : [table.headers[1], "الفرع", ...table.headers.slice(2)],
             rows: pageRows,
           }}
           open={

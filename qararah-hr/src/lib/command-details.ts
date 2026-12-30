@@ -37,20 +37,17 @@ export function headers(kind: DetailKind, view: View) {
     case "debts":
       return [
         "العميل",
-        "المديونية",
+        "المجموعة",
         "دين أول السنة",
         "مشتريات الفترة",
         "المقبوض",
-        "تغيّر الدين",
+        "دين نهاية الفترة",
         "الاتجاه",
-        "الكود",
-        "المجموعة",
-        "المندوب",
-        "آخر سند قبض",
-        "قيمة السند",
+        "تاريخ آخر سند قبض",
+        "قيمة آخر سند قبض",
         "أيام دون سداد",
-        "آخر شراء",
-        "قيمة الشراء",
+        "تاريخ آخر شراء",
+        "قيمة آخر شراء",
       ];
   }
 }
@@ -109,4 +106,11 @@ export function debtTrend(
   const delta = opening == null ? null : Math.round((balance - opening) * 1000);
   const direction = delta == null ? "غير متاح" : delta > 0 ? "ترتفع" : delta < 0 ? "تنخفض" : "ثابتة";
   return invoices != null && invoices >= 2 && receipts === 0 ? direction + " · شراء متكرر دون سداد" : direction;
+}
+
+// Percentages on landscape A4, in the same RTL order as the exported debt columns.
+export const debtWidths = [6, 14, 9, 7, 7, 7, 8, 7, 8, 7, 5, 8, 7];
+const dinars = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+export function debtDisplay(v: string | number | null) {
+  return typeof v === "number" ? dinars.format(Math.abs(v) < 0.5 ? 0 : v) : (v ?? "—");
 }

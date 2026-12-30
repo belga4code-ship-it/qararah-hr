@@ -13,7 +13,7 @@ function valid(sheets: Sheet[]) {
       short(t.name) &&
       Array.isArray(t.headers) &&
       t.headers.length >= 1 &&
-      t.headers.length <= 10 &&
+      t.headers.length <= 13 &&
       t.headers.every(short) &&
       Array.isArray(t.rows) &&
       (total += t.rows.length) <= 500 &&

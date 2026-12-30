@@ -229,7 +229,9 @@ test("Debt uses current balances, removes all three exclusions and reads latest 
   assert.equal(data.total, 55);
   assert.equal(data.rows.length, 1);
   assert.deepEqual(data.rows[0].cells.slice(-5), [date, 70, 0, date, 110]);
-  assert.deepEqual(data.rows[0].cells.slice(1, 8), [55, 20, 125, 70, 35, "ترتفع", "C"]);
+  assert.deepEqual(data.rows[0].cells.slice(0, 7), ["Client", group, 20, 125, 70, 55, "ترتفع"]);
+  assert.equal(data.rows[0].debt.code, "C");
+  assert.equal(data.rows[0].rep, "عبدالله ابوزقية GR");
   assert.ok(detail.inAge(60, "60") && !detail.inAge(60, "30") && detail.inAge(90, "90"));
   assert.ok(detail.inAge(null, "none") && !detail.inAge(undefined, "none"));
 });
@@ -274,4 +276,38 @@ test("Debt direction flags repeated purchases only with confirmed zero receipts"
   assert.equal(detail.debtTrend(20, 20, 2, null), "ثابتة");
   assert.equal(detail.debtTrend(55, 20, 2, 0), "ترتفع · شراء متكرر دون سداد");
   assert.equal(detail.debtTrend(55, 20, 2, 1), "ترتفع");
+});
+
+test("Debt table matches the 13 print columns and rounds display only", () => {
+  assert.deepEqual(
+    ["الفرع", ...detail.headers("debts", "branches")],
+    [
+      "الفرع",
+      "العميل",
+      "المجموعة",
+      "دين أول السنة",
+      "مشتريات الفترة",
+      "المقبوض",
+      "دين نهاية الفترة",
+      "الاتجاه",
+      "تاريخ آخر سند قبض",
+      "قيمة آخر سند قبض",
+      "أيام دون سداد",
+      "تاريخ آخر شراء",
+      "قيمة آخر شراء",
+    ],
+  );
+  assert.equal(detail.debtWidths.length, 13);
+  assert.equal(
+    detail.debtWidths.reduce((s, n) => s + n, 0),
+    100,
+  );
+  assert.deepEqual([7370.894, 156438.236, 1290150.96, -0.001, null, "2026-12-30"].map(detail.debtDisplay), [
+    "7,371",
+    "156,438",
+    "1,290,151",
+    "0",
+    "—",
+    "2026-12-30",
+  ]);
 });

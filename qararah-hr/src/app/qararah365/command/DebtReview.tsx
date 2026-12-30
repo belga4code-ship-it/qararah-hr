@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { days, shift, type Range } from "@/lib/sales-command";
-import { movementHeaders, type Line } from "@/lib/command-details";
+import { debtDisplay, movementHeaders, type Line } from "@/lib/command-details";
 import { download, type Sheet } from "./export";
 
 export const yearToDate = (date: string) => ({ from: date.slice(0, 4) + "-01-01", to: date });
@@ -81,8 +81,6 @@ export type Customer = {
   purchases: number | null;
 };
 type Cells = Line["cells"];
-const fmt = (n: Cells[number]) =>
-  typeof n === "number" ? n.toLocaleString("en-US", { maximumFractionDigits: 3 }) : (n ?? "—");
 export function CustomerHistory({
   customer,
   range,
@@ -156,7 +154,7 @@ export function CustomerHistory({
     <section ref={ref} className="sc-bill">
       <div className="sc-actions">
         <h3>
-          حركة {customer.name} · {customer.branchName} · <bdi>{code}</bdi>
+          حركة {customer.name} · {customer.branchName}
         </h3>
         <button onClick={close}>إغلاق الحركة ×</button>
       </div>
@@ -182,7 +180,7 @@ export function CustomerHistory({
                 {rows[m] ? (
                   rows[m]!.slice(1).map((v, i) => (
                     <td key={i}>
-                      <bdi>{fmt(v)}</bdi>
+                      <bdi>{debtDisplay(v)}</bdi>
                     </td>
                   ))
                 ) : (
@@ -219,9 +217,14 @@ export function CustomerHistory({
             key={k}
             onClick={() => {
               fail(false);
-              void download(k, [sheet], range, customer.branchName + " · " + unit, "حركة " + customer.name).catch(
-                () => fail(true),
-              );
+              void download(
+                k,
+                [sheet],
+                range,
+                customer.branchName + " · " + unit,
+                "حركة " + customer.name,
+                true,
+              ).catch(() => fail(true));
             }}
           >
             {k === "pdf" ? "PDF" : "Excel"} الحركة
