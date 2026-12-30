@@ -12,6 +12,11 @@ const approved: Record<string, readonly string[]> = {
     "dfd41ddfdc48cca47d463eef7de9cc6b874e293d11678861729e5c88c748859f", // shared customer directory, row 5956
   ],
   tameer: [
+    "96d134c51381da321f80ddf34779ac721393dc3f9f030b4697544430c94c51ee", // row 1574
+    "fe95b59e1936b0f26ff4e13f15a825cdd1e51fb5e83ba37f2f6fec480aae0b61", // row 1569
+    "288625be5c05605a282b1c413557ad132e6cd13ad8f3febdf24168dd53d0cccd", // row 1553
+    "5233e06786566e9c7e051e4d53f470e6d9c9130ad83f3ee2a745a5c6aa967def", // row 1552
+    "005649a163ba7e5b42c2cfc74e1eb56bbb1a46fca0f8182b0f4983f87cdc50d5", // row 1551
     "b464328564c4264bed060099f99d180490d8239fabc6fa4cc6f5b681171e667f", // row 5597
     "9a7e480c820aa716ad1a979be7d0a4c0e08cbc06bb55ea29293b32490c32258c", // row 5632
     "6d9f8dfdef701c461da6dcdc133a7731e40111cb16cabd7a8211beccf2e4c97a", // row 5628
@@ -27,6 +32,8 @@ const approved: Record<string, readonly string[]> = {
     "9925a93db7e2ab2d6719a010ce4fc2fb8cd0ed771760dcfa227a2bbc61cfe9a6", // row 11328
   ],
   enbaak: [
+    "f45967ecb8ac89504ce3a452351e0e97300586cb9e2f01efcf7188ce9dccf71f", // row 8913
+    "5edfdf6a298a8bd0f5129e1b0e46713912db9f67f280545fcc53e8eaf4e4e7c6", // row 8461
     "44c5920e0c69583fad1751ed236c477fdaf6a166bf7dd9f9070628ecb5c8263e", // row 8949
     "1438af1ed6b165d9cd38c91fba9a11bd5ccd635276e96d1c68b158575c7824e6", // row 8952
     "bfd95aa1129380c29c4184161d87c3cbdcf2b4e89fb1a510f729bca45c29f6d9", // row 8950
