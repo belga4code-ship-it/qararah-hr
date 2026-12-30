@@ -20,7 +20,7 @@ const labels: Record<string, string> = {
   buyers: "أبرز العملاء",
   returns: "المرتجعات",
   reps: "أداء المندوبين",
-  topDebts: "أعلى 20 مديونية · صورة وPDF",
+  topDebts: "مديونية الزبائن الفعلية · صورة وPDF",
   receipts: "مقبوضات العملاء من مركز المبيعات",
   catalog: "كتالوجات الفروع",
   brief: "ملخص اليوم",

@@ -7,6 +7,7 @@ import * as branches from "../src/lib/whatsapp-branch-dialogue-policy.ts";
 import * as sales from "../src/lib/sales-command.ts";
 const phone = "+10000000001";
 const modules = {
+  "node:crypto": await import("node:crypto"),
   "./whatsapp-report-policy": policy,
   "./whatsapp-branch-dialogue-policy": branches,
   "@/lib/whatsapp-branch-dialogue-policy": branches,
@@ -614,6 +615,7 @@ test("stock choices show only confirmed net quantities without extra balance req
 
 test("first menu option 3 opens authorized debt branches by number and by tap", async () => {
   const { pilot, db, commands, user } = fixture();
+  user.id = "demo";
   const centers = load("centers", {
     "@/lib/whatsapp-pilot": pilot, "@/lib/whatsapp-owner": owner,
     "@/lib/whatsapp-center-input": input, "@/lib/whatsapp-report-policy": policy,
@@ -625,14 +627,16 @@ test("first menu option 3 opens authorized debt branches by number and by tap", 
   });
   const send = text => centers.handleCenter(phone, text, user, commands, true, () => {});
   const home = await send("00");
-  assert.match(rows(home)[2].title, /^3\. أعلى 20 مديونية/);
+  assert.match(rows(home)[2].title, /^3\. مديونية الزبائن/);
   assert.match((await select(send, home, 3)).text, /7\. السبعة/);
-  assert.equal((await send("7")).legacy, "أعلى 20 مديونية السبعة");
+  assert.match((await send("7")).text, /الحد الأدنى/);
+  assert.deepEqual((await send("٣")).actual, {branch:"sabaa",minimum:5000});
+  assert.deepEqual((await send("حد ٢٥٠٠")).actual, {branch:"sabaa",minimum:2500});
   await send("00");
   user.allowed_commands = user.allowed_commands.filter(key => !key.endsWith("sabaa"));
   const menu = await send("٣");
   assert.match(menu.text, /الجي آر/);
   assert.doesNotMatch(menu.text, /السبعة/);
   user.allowed_commands = user.allowed_commands.filter(key => !key.startsWith("customer_group_collections"));
-  assert.doesNotMatch((await send("00")).text, /أعلى 20/);
+  assert.doesNotMatch((await send("00")).text, /مديونية الزبائن/);
 });

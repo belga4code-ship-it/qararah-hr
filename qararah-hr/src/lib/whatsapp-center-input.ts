@@ -60,7 +60,7 @@ export function isCenterInput(raw: string) {
     starts.has(s) ||
     ownerWords.has(s) ||
     legacyRequests.has(s) ||
-    /^(حذف [1-8]|حفظ|تحديث|تغيير الفرع|تغيير الفتره|رجوع|الغاء|خروج|pdf|excel|اكسل|مندوب \d{1,4}|\d{1,2}|20\d\d-\d\d(?:-\d\d 20\d\d-\d\d-\d\d)?)$/.test(
+    /^(حد \d{1,12}|حذف [1-8]|حفظ|تحديث|تغيير الفرع|تغيير الفتره|رجوع|الغاء|خروج|pdf|excel|اكسل|مندوب \d{1,4}|\d{1,2}|20\d\d-\d\d(?:-\d\d 20\d\d-\d\d-\d\d)?)$/.test(
       s,
     )
   );

@@ -397,6 +397,7 @@ test("health buttons check role and current branch every time",async()=>{
 
 test("debt menu 4 then 3 lists only authorized branches and rechecks grants", async () => {
   const { user, commands, send } = setup();
+  user.id = "manager";
   for (const id of ["sabaa", "enbaak"]) {
     const phrase = "تحصيل " + id;
     commands.push({phrase, branch_id:id, report_key:"customer_group_collections", enabled:true});
@@ -404,14 +405,16 @@ test("debt menu 4 then 3 lists only authorized branches and rechecks grants", as
   }
   await send("00");
   const section = await send("4");
-  assert.match(section.text, /3\. أعلى 20 مديونية/);
+  assert.match(section.text, /3\. مديونية الزبائن الفعلية/);
   assert.match(section.text, /4\. مقبوضات العملاء/);
   const selection = await send("3");
   assert.match(selection.text, /7\. السبعة/);
   assert.doesNotMatch(selection.text, /انباك/);
-  assert.match((await send("99")).text, /3\. أعلى 20/);
+  assert.match((await send("99")).text, /3\. مديونية الزبائن/);
   await send("3");
-  assert.equal((await send("٧")).legacy, "أعلى 20 مديونية السبعة");
+  assert.match((await send("٧")).text, /الحد الأدنى/);
+  assert.deepEqual((await send("٣")).actual, {branch:"sabaa",minimum:5000});
+  assert.deepEqual((await send("حد ٢٥٠٠")).actual, {branch:"sabaa",minimum:2500});
   user.allowed_commands = [];
   assert.equal((await send("7")).legacy, undefined);
 });

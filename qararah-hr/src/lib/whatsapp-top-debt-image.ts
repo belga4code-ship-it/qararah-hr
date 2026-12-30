@@ -39,7 +39,8 @@ export async function expandedDebtPdf(report: ReportExport) {
 
 async function render(report: ReportExport, offset?: number) {
   const visible = report.rows;
-  const width = 1600, height = offset === undefined ? 623 + 82 * visible.length : 2263;
+  const actual = report.key === "actual_debt_preview";
+  const width = actual ? 2048 : 1600, height = actual ? 1350 : offset === undefined ? 623 + 82 * visible.length : 2263;
   const shapes: string[] = [], layers: OverlayOptions[] = [];
   function box(x: number, y: number, w: number, h: number, fill: string) {
     shapes.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`);
@@ -56,6 +57,30 @@ async function render(report: ReportExport, offset?: number) {
   }
   box(0, 0, width, height, white);
   box(0, 0, width, 16, teal);
+  if (actual) {
+    await label(report.title, 1500, 65, 980, 52, teal);
+    await label(report.period+"  |  "+report.summary[0], 510, 65, 960, 37);
+    const widths = [76,490,260,215,225,215,248,255];
+    async function row(values: (string | number | null)[], y: number, heading = false) {
+      let x = width-32;
+      for (const [i,value] of values.entries()) {
+        await label(String(value ?? "—"), x-widths[i]/2, y, widths[i]-15, heading ? 35 : 34,
+          heading ? white : i === 6 ? teal : ink);
+        x -= widths[i];
+      }
+    }
+    box(32,120,width-64,64,ink);
+    await row(["#", "العميل", "المجموعة", "دين أول السنة", "المشتريات", "المقبوض", "المديونية", "آخر سند قبض"],152,true);
+    for (const [i,r] of visible.entries()) {
+      const y = 184+i*54;
+      box(32,y,width-64,54,i%2 ? "#f0f6f7" : white);
+      box(287,y,248,53,"#e1f2ed");
+      await row([i+1,r[1],r[2],r[3],r[4],r[5],r[6],r[8]],y+27);
+    }
+    await label("أعلى "+visible.length+" حسب المديونية  ·  المبالغ مقربة لأقرب وحدة  ·  للتفاصيل أرسل PDF",1024,1304,1940,37,teal);
+    const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${shapes.join("")}</svg>`);
+    return sharp(svg).composite(layers).png().toBuffer();
+  }
   const logo = await sharp(join(process.cwd(), "public/qararah-mark.jpeg")).resize(156, 156).png().toBuffer();
   layers.push({ input: logo, left: 62, top: 47 });
   await label("قرارة 365   |   " + report.branch, 1210, 72, 675, 46, teal);

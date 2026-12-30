@@ -66,7 +66,7 @@ export function topDebtReport(report: CustomerGroupCollectionsReport, limit: 20 
   return { text: summary.join("\n"), document, replies };
 }
 
-function customerLabel(value: string, index: number) {
+export function customerLabel(value: string, index: number) {
   return value.replace(/\+?(?:[\d٠-٩۰-۹][ ().\-]*){7,}[\d٠-٩۰-۹]/gu, "")
     .replace(/^[\s·/–-]+|[\s·/–-]+$/gu, "") || "زبون " + (index + 1);
 }

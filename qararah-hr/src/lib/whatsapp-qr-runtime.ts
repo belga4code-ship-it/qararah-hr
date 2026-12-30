@@ -61,12 +61,16 @@ async function sendQrReportToJid(socket: WASocket, jid: string, text: string, re
   context?: { sender: string; command: string; logId: string }) {
   for (const chunk of splitWhatsAppText(text)) await socket.sendMessage(jid, { text: chunk });
   if (!report) return;
-  if (report.key === "top_customer_debts") {
+  if (report.key === "top_customer_debts" || report.key === "actual_debt_preview") {
     try {
       const { debtImage } = await import("@/lib/whatsapp-top-debt-image");
       await socket.sendMessage(jid, { image: await debtImage(report), mimetype: "image/png" });
       return;
     } catch {
+      if (report.key === "actual_debt_preview") {
+        await socket.sendMessage(jid, { text: "تعذر إرسال الصورة. اكتب PDF لطلب الملف." });
+        return;
+      }
       await socket.sendMessage(jid, { text: "تعذر إرسال الصورة. بنحاول إرسال ملف PDF." }).catch(() => {});
     }
   }

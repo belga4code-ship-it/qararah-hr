@@ -26,8 +26,12 @@ export function visualRuns(text) {
 }
 
 // PDFKit flushes each page when the next one starts. Only compressed bytes are retained.
-export async function customerPdf(report) {
-  const doc = new PDFDocument({ autoFirstPage: false, margin: 0, size: "A4",
+/** @param {number[] | null} [landscapeWidths] */
+export async function customerPdf(report, landscapeWidths = null) {
+  const wide = Boolean(landscapeWidths);
+  const bottom = wide ? 543 : 790;
+  const size = wide ? 9 : 10;
+  const doc = new PDFDocument({ autoFirstPage: false, margin: 0, size: "A4", layout: wide ? "landscape" : "portrait",
     fontLayoutCache: false, bufferPages: false, info: { Title: report.title } });
   const output = [];
   /** @type {Promise<Buffer>} */
@@ -40,7 +44,7 @@ export async function customerPdf(report) {
   doc.registerFont("bold", path.join(fonts, "Amiri-Bold.ttf"));
   const opts = { lineBreak: false, features: [] };
   let page = 0, y = 0;
-  const left = 25, width = 545;
+  const left = 25, width = wide ? 792 : 545;
   function line(text, right, top, size, color, bold = false) {
     doc.font(bold ? "bold" : "regular").fontSize(size).fillColor(color);
     const runs = visualRuns(text);
@@ -53,7 +57,7 @@ export async function customerPdf(report) {
   }
   function wrap(value, max, bold) {
     const text = String(value ?? "—").replace(/\s+/g, " ").trim() || "—";
-    doc.font(bold ? "bold" : "regular").fontSize(10);
+    doc.font(bold ? "bold" : "regular").fontSize(size);
     const lines = [];
     let current = "";
     const fits = s => doc.widthOfString(s, opts) <= max;
@@ -76,17 +80,17 @@ export async function customerPdf(report) {
     doc.addPage();
     page++;
     doc.rect(left, 24, width, 42).fill(ink);
-    line(report.title, 558, 29, 16, "#ffffff", true);
-    line(report.period, 112, 34, 12, "#ffffff");
-    line(title, 568, 74, 14, teal, true);
-    doc.rect(left, 800, width, 1).fill("#b8d6d4");
-    line("قرارة   ·   للاستخدام الداخلي", 568, 804, 10, ink);
-    line(String(page), 58, 804, 10, ink);
+    line(report.title, width+13, 29, 16, "#ffffff", true);
+    line(report.period, wide ? 202 : 112, 34, 12, "#ffffff");
+    line(title, width+23, 74, 14, teal, true);
+    doc.rect(left, bottom+10, width, 1).fill("#b8d6d4");
+    line("قرارة   ·   للاستخدام الداخلي", width+23, bottom+14, 10, ink);
+    line(String(page), 58, bottom+14, 10, ink);
     y = 107;
   }
   async function table(title, columns, rows, overview = false) {
-    const fractions = overview ? [24,13,9,19,18,17] : columns.length === 5
-      ? [28,18,16,15,23] : [23,16,18,15,13,15];
+    const fractions = landscapeWidths || (overview ? [24,13,9,19,18,17] : columns.length === 5
+      ? [28,18,16,15,23] : [23,16,18,15,13,15]);
     if (columns.length !== fractions.length) throw Error("Unexpected daily report columns");
     const widths = fractions.map(n => width * n / 100);
     const cells = (row, bold = false) => row.map((v,i) => wrap(v, widths[i]-11, bold));
@@ -96,7 +100,7 @@ export async function customerPdf(report) {
       doc.rect(left, y, width, height).fill(bold ? teal : stripe ? "#eaf3f3" : "#f8fafa");
       let x = left + width;
       values.forEach((lines,i) => {
-        lines.forEach((v,j) => line(v, x-5, y+3+j*17, 10, bold ? "#ffffff" : ink, bold));
+        lines.forEach((v,j) => line(v, x-5, y+3+j*17, size, bold ? "#ffffff" : ink, bold));
         x -= widths[i];
       });
       y += height;
@@ -105,24 +109,38 @@ export async function customerPdf(report) {
     // Share the page for short daily sections, keeping the heading with the first row.
     const needed = 36 + 16 + 17 * (Math.max(...header.map(v => v.length)) +
       (rows.length ? Math.max(...cells(rows[0]).map(v => v.length)) : 1));
-    if (y + needed > 790) begin(title);
+    if (y + needed > bottom) begin(title);
     else if (!overview) {
-      line(title, 568, y + 7, 14, teal, true);
+      line(title, width+23, y + 7, 14, teal, true);
       y += 36;
     }
     heading();
     for (const [index,row] of rows.entries()) {
       const values = cells(row);
       const n = Math.max(...values.map(v => v.length));
-      if (y + n*17 + 8 > 790) { begin(title); heading(); }
+      if (y + n*17 + 8 > bottom) { begin(title); heading(); }
       for (let offset = 0; offset < n;) {
-        const count = Math.min(n-offset, Math.floor((790-y-8)/17));
+        const count = Math.min(n-offset, Math.floor((bottom-y-8)/17));
         if (count < 1) { begin(title); heading(); continue; }
         draw(values.map(v => v.slice(offset,offset+count)), count, index%2===1);
         offset += count;
       }
       if (index % 24 === 0) await yieldLoop();
     }
+  }
+  if (wide) {
+    const title = report.summary[0];
+    begin(title);
+    for (const warning of report.summary.slice(1)) {
+      for (const part of wrap(warning, width-12, false)) {
+        if (y > bottom-24) begin(title);
+        line(part, width+23, y, size, ink);
+        y += 18;
+      }
+    }
+    await table(title, report.columns, report.rows, true);
+    doc.end();
+    return finished;
   }
   begin("ملخص الفروع");
   for (const item of report.summary) {

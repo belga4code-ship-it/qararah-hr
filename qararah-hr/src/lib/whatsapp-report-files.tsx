@@ -293,7 +293,10 @@ function validateReportFile(report: ReportExport) {
 
 export async function createPdfReportFile(report: ReportExport) {
   validateReportFile(report);
-  const pdf = report.key === "top_100_customer_debts"
+  if (report.key === "actual_debt" && report.rows.length > 100) throw Error("تجاوز حد 100 زبون.");
+  const pdf = report.key === "actual_debt"
+    ? await (await import("./whatsapp-customer-pdf.mjs")).customerPdf(report, (await import("./command-details")).debtWidths)
+    : report.key === "top_100_customer_debts"
     ? await (await import("./whatsapp-top-debt-image")).expandedDebtPdf(report)
     : report.key === "top_customer_debts"
     ? await renderToBuffer(<Document title={report.title}>
@@ -303,6 +306,7 @@ export async function createPdfReportFile(report: ReportExport) {
     : report.key === "daily_customer_activity"
     ? await (await import("./whatsapp-customer-pdf.mjs")).customerPdf(report)
     : await renderToBuffer(<PdfReport report={report} />);
+  if (pdf.length > 100_000_000) throw Error("حجم PDF يتجاوز 100 ميغابايت.");
   if (!pdf.length) throw new Error("تعذر إنشاء PDF.");
   return { fileName: `${reportFileBase(report)}.pdf`, mimeType: "application/pdf", bytes: pdf };
 }

@@ -400,7 +400,7 @@ export async function handlePilot(
     const top = ids("customer_group_collections").some(id => id !== "holding");
     const entries = choices(["month", "week", ...(top ? [] : ["receipts" as const]), "debts",
       "profit", "stock", "branches", "reps", "health", "more"]);
-    if (top) entries.splice(2, 0, { label: "أعلى 20 مديونية", command: "أعلى 20 مديونية" });
+    if (top) entries.splice(2, 0, { label: "مديونية الزبائن", command: "أعلى 20 مديونية" });
     return send("مرحبتين بيك يا " + user.name + " 👋\nاختار من قائمة قرارة أو ابعث اسم الصنف.",
       root, {}, "help", {}, { title: "قائمة قرارة", entries });
   }

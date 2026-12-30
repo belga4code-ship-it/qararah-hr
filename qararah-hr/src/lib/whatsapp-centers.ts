@@ -50,7 +50,7 @@ export type CenterState = {
   preset?: string;
   section?: string;
   debt?: { userId: string; branch: string; phrase: string; asOf?: string; expanded?: ReportExport; replies: string[] };
-  step: "debtRank" | "home" | "topDebts" | "section" | "favorites" | "scope" | "period" | "metric" | "result" | "dates";
+  step: "debtMinimum" | "debtRank" | "home" | "topDebts" | "section" | "favorites" | "scope" | "period" | "metric" | "result" | "dates";
   key?: "sales_center" | "reps_center";
   ids?: string[];
   range?: Range;
@@ -187,6 +187,9 @@ export async function handleCenter(
     }
   } else if (!shortcut && !direct && !ownerWord) return null;
 
+  const custom = /^حد (\d{1,12})$/.exec(input);
+  if (state.step === "debtRank" && state.debt?.expanded?.key === "actual_debt" && (back || custom))
+    state.step = "debtMinimum";
   if (state.step === "debtRank") {
     const debt = state.debt;
     if (!shortcut && !direct && (input === "pdf" || /^\d+$/.test(input))) {
@@ -219,8 +222,10 @@ export async function handleCenter(
     c.branch_id === b.id && c.report_key === "customer_group_collections" && canRunCommand(user, c)));
   const chooseDebtBranch = () => show(
     { step: "topDebts", section: "4", ids: debtBranches.map(b => b.id) },
-    ["أعلى 20 مديونية · اختار رقم الفرع", ...debtBranches.map(b => b.number + ". " + b.label)].join("\n") + nav,
+    ["مديونية الزبائن الفعلية · اختار رقم الفرع", ...debtBranches.map(b => b.number + ". " + b.label)].join("\n") + nav,
   );
+  const minimumMenu = (s: State, label: string) => show(s, label +
+    " · اختار الحد الأدنى للمديونية\n1. بدون حد\n2. 1,000 فأكثر\n3. 5,000 فأكثر\n4. 10,000 فأكثر\n5. 50,000 فأكثر\nأو اكتب مثلاً «حد 2500»" + nav);
   if (openTopDebts) return debtBranches.length ? chooseDebtBranch() : reply(unavailable);
   const { items, choices } = menuFor(user, commands);
   const salesIds = branchOptions
@@ -440,7 +445,22 @@ export async function handleCenter(
   if (!shortcut && !direct && state.step === "topDebts") {
     const branch = debtBranches.find(b => b.number === input && state.ids?.includes(b.id));
     if (!branch) return debtBranches.length ? chooseDebtBranch() : reply(unavailable);
-    return { legacy: "أعلى 20 مديونية " + branch.label };
+    const permission = commands.find(c => c.branch_id === branch.id &&
+      c.report_key === "customer_group_collections" && canRunCommand(user, c));
+    if (!permission || !user.id) return reply(unavailable);
+    state = { step:"debtMinimum", debt:{ userId:user.id, branch:branch.id, phrase:permission.phrase, replies:[] } };
+    return minimumMenu(state, branch.label);
+  }
+  if (!shortcut && !direct && state.step === "debtMinimum") {
+    const debt = state.debt;
+    const branch = debtBranches.find(b => b.id === debt?.branch);
+    if (!branch || !debt || debt.userId !== user.id || !commands.some(c => c.branch_id === branch.id &&
+      c.report_key === "customer_group_collections" && c.phrase === debt.phrase && canRunCommand(user,c)))
+      return reply(unavailable);
+    if (back) return chooseDebtBranch();
+    const minimum = custom ? Number(custom[1]) : [0,1000,5000,10000,50000][Number(input)-1];
+    if (minimum === undefined) return minimumMenu(state, branch.label);
+    return { legacy: "أعلى 20 مديونية " + branch.label, actual: { minimum, branch: branch.id } };
   }
   let replay = false;
   if (!shortcut && !direct && ["home", "section"].includes(state.step)) {

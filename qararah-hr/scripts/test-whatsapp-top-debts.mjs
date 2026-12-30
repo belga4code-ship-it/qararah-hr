@@ -105,6 +105,26 @@ test("QR and Cloud send image first, then PDF on demand without a second ERP rea
   await reports.sendWhatsAppReport(sender,expanded.text,expanded.document);
   assert.deepEqual(qr,["text","document"]);
   assert.deepEqual(cloud,qr);
+  const legacy = "أعلى 20 مديونية السبعة";
+  mocks["@/lib/whatsapp-centers"].handleCenter = async () => ({legacy, actual:{minimum:5000,branch:"sabaa"}});
+  const actual = compile("whatsapp-actual-debt.ts", {"./command-details":details,"./whatsapp-top-debts":top});
+  mocks["./whatsapp-actual-debt"] = {fetchActualDebt:async (branch,date,minimum) => {
+    assert.deepEqual([branch,date,minimum],["sabaa",input.asOf,5000]);
+    return actual.actualDebt({currency:"LYD",warnings:[],rows:rows.map(r=>({
+      value:r.closingDebt,cells:["عميل 0911234567","مجموعة",0,0,0,r.closingDebt,"ترتفع",null,null,null,null,null]
+    }))},branch,"السبعة",date,minimum);
+  }};
+  const preview = await reports.evaluateReportRequest(sender,"3",{saveInteraction:true});
+  assert.equal(preview.document.key,"actual_debt_preview");
+  assert.equal(preview.document.rows.length,18);
+  assert.doesNotMatch(JSON.stringify(saved[1]),/0911234567/);
+  mocks["@/lib/whatsapp-centers"].handleCenter = async () => ({
+    legacy,debtPdf:{branch:"sabaa",asOf:input.asOf,document:saved[1].state.debt.expanded}
+  });
+  const actualPdf = await reports.evaluateReportRequest(sender,"PDF",{saveInteraction:true});
+  assert.equal(actualPdf.document.key,"actual_debt");
+  assert.deepEqual(actualPdf.document.rows,preview.document.rows);
+  assert.equal(calls.length,1);
 });
 
 test("history picks latest receipt by customer and currency, searches older receipts and rejects future invoices", async () => {
@@ -209,4 +229,28 @@ test("restricted invoice aggregation falls back to invoice names; failed pages s
     if(url.searchParams.get("limit_start")==="500") throw Error("failed");
     return query(url);
   }),[null]);
+});
+
+import * as details from "../src/lib/command-details.ts";
+import { customerPdf } from "../src/lib/whatsapp-customer-pdf.mjs";
+test("actual debts use an inclusive threshold and landscape preview of the first 20 of 100", async () => {
+  const {actualDebt} = compile("whatsapp-actual-debt.ts", {"./command-details":details,"./whatsapp-top-debts":top});
+  const data = {currency:"LYD",warnings:[],rows:Array.from({length:120},(_,i)=>({
+    value:i*1000, cells:["شركة الرخام والتوريدات "+i,"مجموعة المبيعات",123456,45600,12000,i*1000,"ترتفع","2026-02-15",12000,75,"2026-04-30",45600]
+  }))};
+  const run = m => actualDebt(data,"sabaa","السبعة",input.asOf,m);
+  const {document,expanded,replies}=run(1000);
+  assert.equal(replies.length,20);
+  assert.equal(expanded.rows.length,100);
+  assert.deepEqual(document.rows,expanded.rows.slice(0,20));
+  assert.equal(expanded.columns.length,13);
+  assert.equal(expanded.rows[0][6],"119,000");
+  assert.equal(run(118000).expanded.rows.length,2);
+  assert.equal(run(120000).document,undefined);
+  const png = await image.debtImage(document);
+  const {width,height}=await sharp(png).metadata();
+  assert.ok(width>height);
+  const pdf = await customerPdf(expanded,details.debtWidths);
+  assert.ok(pdf.length>1000 && pdf.length<=100_000_000);
+  assert.match(pdf.toString("latin1"),/MediaBox \[0 0 841\.89 595\.28\]/);
 });
