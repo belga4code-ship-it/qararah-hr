@@ -290,7 +290,9 @@ export function startCustomerAlerts() {
   state.__customerAlerts = true;
   async function tick() {
     try {
-      await checkCustomerAlerts();
+      if (process.env.WHATSAPP_MANAGER_DEBT === "true") {
+        await (await import("./whatsapp-report-queue")).serializeReport(() => checkCustomerAlerts());
+      } else await checkCustomerAlerts();
     } catch {
       console.error("Customer alert check unavailable");
     } finally {

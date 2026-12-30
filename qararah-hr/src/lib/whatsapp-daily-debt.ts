@@ -214,7 +214,10 @@ export function startDailyDebtSchedule() {
     if (!date || handling || date === finishedDate) return;
     handling = true;
     try {
-      if (await deliver(date)) finishedDate = date;
+      const delivered = process.env.WHATSAPP_MANAGER_DEBT === "true"
+        ? await (await import("./whatsapp-report-queue")).serializeReport(() => deliver(date))
+        : await deliver(date);
+      if (delivered) finishedDate = date;
     } catch {
       console.error("Daily debt report preparation failed.");
     } finally {

@@ -133,7 +133,9 @@ export function startOwnerSchedule() {
         if (job === "alerts") lastAlertCheck = check;
         if (previous.data?.some(row => row.job === job)) continue;
         try {
-          await deliver(db, today, job);
+          if (process.env.WHATSAPP_MANAGER_DEBT === "true") {
+            await (await import("./whatsapp-report-queue")).serializeReport(() => deliver(db, today, job));
+          } else await deliver(db, today, job);
         } catch {
           console.error("Owner delivery failed.", job);
         }

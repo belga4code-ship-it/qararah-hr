@@ -138,6 +138,12 @@ async function sendPreview(socket: WASocket, jid: string, text: string, report: 
   }
 }
 
+export async function sendManagerPreview(phone: string, caption: string, image?: Buffer) {
+  if (!runtime.socket || runtime.status !== "connected" || !/^\+2189\d{8}$/.test(phone)) throw Error("QR unavailable");
+  await runtime.socket.sendMessage(phone.slice(1) + "@s.whatsapp.net",
+    image ? { image, caption, mimetype: "image/png" } : { text: caption });
+}
+
 export async function sendQrReport(phone: string, text: string, report?: ReportExport, previewLogId?: string) {
   if (!runtime.socket || runtime.status !== "connected") throw new Error("اتصال QR غير متاح لإرسال التقرير.");
   const normalized = normalizePhone(phone);
@@ -172,12 +178,13 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
   const db = createAdminClient();
   const { data: settings } = await db.from("whatsapp_report_settings").select("enabled,provider").eq("id", true).single();
   if (!settings?.enabled || settings.provider !== "qr") return;
+  const managerPdf = process.env.WHATSAPP_MANAGER_DEBT === "true" && /^pdf(?: [1-9])?$/i.test(phrase);
   let trialSearch=false;
   if (audio || button) {
     if (!await canUseSimplifiedChannel(db, found.phone, audio ? "voice" : button && isHealthButton(button) ? "health" : "visual")) return;
   } else {
     const { data: commands } = await db.from("whatsapp_report_commands").select("phrase").eq("enabled", true);
-    if (!isCatalogRequest(phrase) && !isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
+    if (!managerPdf && !isCatalogRequest(phrase) && !isCenterInput(phrase) && !branchChoice(phrase) && !branchDetailRequest(phrase) && !isBranchDetailMenu(phrase) && !["إلغاء", "الغاء"].includes(phrase) && !parseGroupInteraction(phrase) && !isHelpCommand(phrase) && !isRetryPdfCommand(phrase) && !isNumericReportCommand(phrase) && !isReportAlias(phrase) &&
       !commands?.some(item => normalizeCommand(item.phrase) === phrase)) {
         if(phrase.length>96||(!/[\p{L}]/u.test(phrase) && !/^[0-9٠-٩۰-۹]{5,6}$/.test(phrase))||!pilotPhone(found.phone,await pilotSenderId(db,found.phone)))return;
         trialSearch=true;
@@ -210,6 +217,24 @@ async function handleMessage(socket: WASocket, message: WAMessage) {
         return;
       }
       phrase = voice.command;
+    }
+    if (managerPdf) {
+      const daily = await (await import("./whatsapp-manager-schedule")).scheduledPdf(db, found.phone, phrase);
+      if (daily) {
+        const file = await (await import("./whatsapp-report-queue")).serializeReport(() => createPdfReportFile(daily.report));
+        if (!await daily.allowed()) {
+          await db.from("whatsapp_report_logs").update({status:"denied", send_status:"not_sent"}).eq("id", logged.id);
+          return;
+        }
+        sendStarted = true;
+        await sendQrFile(found.jid, file);
+        await db.from("whatsapp_report_logs").update({status:"success",send_status:"sent",report_key:"actual_debt",branch_id:daily.report.branchId}).eq("id",logged.id);
+        return;
+      }
+      if (phrase.includes(" ")) {
+        await db.from("whatsapp_report_logs").update({status:"ignored",send_status:"not_sent"}).eq("id",logged.id);
+        return;
+      }
     }
     if (isRetryPdfCommand(phrase)) {
       const retry = await claimPdfRetry(found.phone);

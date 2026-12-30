@@ -2,7 +2,7 @@ import { customerLabel } from "./whatsapp-top-debts";
 import { debtDisplay, details, headers, type DetailResult } from "./command-details";
 import type { ReportExport } from "./whatsapp-report-export";
 
-export async function fetchActualDebt(id: string, date: string, minimum: number) {
+export async function readActualDebt(id: string, date: string) {
   const { branchConnections, fetchBranchCompanyCurrency } = await import("./erpnext-sales");
   const { loadDetail } = await import("./erp-command-details");
   const config = (await branchConnections()).find((b) => b.id === id);
@@ -17,7 +17,12 @@ export async function fetchActualDebt(id: string, date: string, minimum: number)
     AbortSignal.timeout(180000),
     "",
   );
-  return actualDebt(data, id, config.name, date, minimum);
+  return { data, name: config.name };
+}
+
+export async function fetchActualDebt(id: string, date: string, minimum: number) {
+  const {data, name} = await readActualDebt(id, date);
+  return actualDebt(data, id, name, date, minimum);
 }
 
 export function actualDebt(data: DetailResult, branchId: string, branch: string, date: string, minimum: number) {

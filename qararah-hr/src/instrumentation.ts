@@ -11,6 +11,10 @@ export function register() {
   }
   if (process.env.RENDER_EXTERNAL_HOSTNAME === "qararah-hr.onrender.com" &&
       process.env.RENDER_WEB_CONCURRENCY && process.env.NEXT_PHASE !== "phase-production-build") {
+    if (process.env.WHATSAPP_MANAGER_DEBT === "true") {
+      void import("@/lib/whatsapp-manager-schedule").then(({ startManagerSchedule }) => startManagerSchedule())
+        .catch(() => console.error("Manager schedule could not start."));
+    }
     if (["sample","true","daily"].includes(process.env.WHATSAPP_CUSTOMER_ALERTS || "")) {
       void import("@/lib/whatsapp-customer-alerts").then(({ startCustomerAlerts }) => startCustomerAlerts())
         .catch(() => console.error("Customer alerts could not start."));
