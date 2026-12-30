@@ -18,6 +18,12 @@ export async function checkErpSyncConnection(branch: string) {
   const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.key || !config.secret || !config.company) throw new Error("اتصال الفرع غير مهيأ.");
   const started = Date.now();
+  if (branch === "misrata_cut" || branch === "misrata_cut_new") {
+    const company = await stockRequest(config, "/api/resource/Company/" + encodeURIComponent(config.company), {}, 15000);
+    if (company.data?.name !== config.company || !company.data.default_currency)
+      throw new Error("تعذر التحقق من اسم شركة المصنع وعملتها في ERPNext.");
+    return { branch, responseMs: Date.now() - started };
+  }
   const body = await stockRequest(branch, "/api/method/frappe.auth.get_logged_user", {}, 15000);
   if (typeof body.message !== "string" || !body.message) throw new Error("فشل التحقق من حساب ERPNext.");
   return { branch: config.id, responseMs: Date.now() - started };

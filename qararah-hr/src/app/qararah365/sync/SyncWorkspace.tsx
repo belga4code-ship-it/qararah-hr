@@ -41,10 +41,13 @@ function BranchConnectionEditor({ branch, disabled, onSaved }: {
     finally { setSaving(false); }
   }
 
+  if (branch.id === "misrata_cut" || branch.id === "misrata_cut_new") {
+    return <p>شركة ERPNext · {branch.company} · يستخدم المصنع اتصال الرئيسي. تقدر تعدّل الاتصال من القابضة أو جي آر.</p>;
+  }
   return <details className="sync-connection-editor"><summary>إعداد اتصال ERPNext لهذا الفرع</summary>
     <form onSubmit={event => void save(event)} autoComplete="off">
       <p>أدخل عنوان السيرفر واسم الشركة كما يظهر في ERPNext. اترك حقلي المفتاح وكلمة مرور API فارغين للاحتفاظ بالقيم الحالية.</p>
-      {(branch.id === "holding" || branch.id === "gr") && <p>القابضة وجي آر يستخدمان نفس سيرفر ERPNext؛ تعديل بيانات الاتصال هنا يحدّثهما معاً، مع بقاء اسم الشركة مستقلاً لكل فرع.</p>}
+      {(branch.id === "holding" || branch.id === "gr") && <p>تعديل الاتصال هنا يشمل القابضة وجي آر ومصنعي القص، ويحتفظ كل فرع باسم شركته في ERPNext.</p>}
       <div className="sync-connection-fields">
         <label>عنوان سيرفر ERPNext<input type="url" required maxLength={300} value={url} placeholder="https://example.garrara.ly"
           onChange={event => setUrl(event.target.value)} disabled={disabled || saving} /></label>

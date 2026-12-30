@@ -1,5 +1,5 @@
 import { qararahReportReader, qararahReportUser } from "@/lib/qararah-report-access";
-import { branchConnections } from "@/lib/erpnext-sales";
+import { branchConnections, isSalesBranch } from "@/lib/erpnext-sales";
 import { analyzeInventory, type InventoryAnalysis, type InventoryAnalysisOptions,
   type InventoryItemSetting } from "@/lib/inventory-analysis";
 import { fetchInventoryBranch } from "@/lib/inventory-analysis-source";
@@ -25,8 +25,8 @@ function parseRequest(value: unknown) {
       body.sourceMode === "live" || body.sourceMode === "drive" ? body.sourceMode : null;
   if (!sourceMode) throw new Error("مصدر البيانات غير صالح.");
   const branches = body.branches;
-  if (!Array.isArray(branches) || branches.length < 1 || branches.length > 7 ||
-      !branches.every(branch => typeof branch === "string" && /^[a-z_]{2,30}$/.test(branch)) ||
+  if (!Array.isArray(branches) || branches.length < 1 || branches.length > 9 ||
+      !branches.every(branch => typeof branch === "string" && isSalesBranch(branch)) ||
       new Set(branches).size !== branches.length) throw new Error("اختر فرعاً واحداً أو الفروع المهيأة.");
   if (!validDate(body.from) || !validDate(body.to) || body.from > body.to ||
       (Date.parse(body.to) - Date.parse(body.from)) / 86400000 > 732 || body.to > todayInTripoli())

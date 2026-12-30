@@ -15,7 +15,7 @@ export type SalesReport = {
 };
 
 export function validateSalesFilters(filters: SalesFilters) {
-  if (filters.branch && !["holding", "gr", "enbaak", "tameer", "sabaa", "ain_zara", "wadi_al_rabee"].includes(filters.branch)) throw new Error("الفرع المحدد غير متاح.");
+  if (filters.branch && !isSalesBranch(filters.branch)) throw new Error("الفرع المحدد غير متاح.");
   const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
   if (!validDate(filters.from) || !validDate(filters.to)) throw new Error("اختر تاريخ بداية ونهاية صحيحين.");
@@ -66,15 +66,58 @@ function mergeConnections(records: StoredErpConnection[]) {
   });
 }
 
-export async function branchConnections() {
-  if (!process.env.SUPABASE_SECRET_KEY) return environmentConnections();
+const factories = [
+  { id: "misrata_cut", name: "مصنع القص · مصراتة", company: "مصنع قرارة مصراته" },
+  { id: "misrata_cut_new", name: "مصنع القص الجديد · مصراتة", company: "مصنع قرارة مصراتة الجديد" },
+];
 
-  try { return mergeConnections(await readStoredErpConnections()); }
-  catch (error) {
-    // Existing Render environment connections keep working before the migration is applied.
-    console.error("ERPNext saved connection lookup failed:", error instanceof Error ? error.message : "unknown error");
-    return environmentConnections();
+export function isSalesBranch(id: string) {
+  return factories.some(item => item.id === id) || environmentConnections().some(item => item.id === id);
+}
+
+// ERP installations differ in the final letter of Misrata. Only accept exact Company
+// IDs, never customer names or substring matches. Share one lookup across parallel reports.
+let directory: { server: string; expires: number; names: Promise<string[]> } | undefined;
+function companyNames(main: ErpConnection): Promise<string[]> {
+  if (!main.url || !main.key || !main.secret) return Promise.resolve([]);
+  const server = JSON.stringify([main.url, main.updatedAt]);
+  if (directory?.server === server && directory.expires > Date.now()) return directory.names;
+  const names = (async () => {
+    const url = new URL("/api/resource/Company", main.url);
+    if (url.protocol !== "https:" || url.username || url.password) return [];
+    url.searchParams.set("fields", '["name"]');
+    url.searchParams.set("filters", JSON.stringify([["name", "like", "مصنع قرارة مصرات%"]]));
+    const response = await fetch(url, { headers: { Authorization: `token ${main.key}:${main.secret}` },
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(4000) });
+    if (!response.ok) return [];
+    const { data } = await response.json();
+    return data.map((row: { name: string }) => row.name).filter((name: unknown) => typeof name === "string");
+  })().catch(() => []);
+  directory = { server, expires: Date.now() + 300000, names };
+  return names;
+}
+
+async function withFactories(base: ErpConnection[]) {
+  // Derive credentials after decryption so saved settings and key rotations apply immediately.
+  const main = base.find(item => item.id === "gr" && item.source === "saved")
+    ?? base.find(item => item.id === "holding")!;
+  const names = await companyNames(main);
+  return [...base, ...factories.map(factory => {
+    const variant = factory.company.includes("مصراته")
+      ? factory.company.replace("مصراته", "مصراتة") : factory.company.replace("مصراتة", "مصراته");
+    const company = !names.includes(factory.company) && names.includes(variant) ? variant : factory.company;
+    return { ...main, ...factory, company };
+  })];
+}
+
+export async function branchConnections() {
+  if (process.env.SUPABASE_SECRET_KEY) {
+    try { return withFactories(mergeConnections(await readStoredErpConnections())); }
+    catch (error) {
+      console.error("ERPNext saved connection lookup failed:", error instanceof Error ? error.message : "unknown error");
+    }
   }
+  return withFactories(environmentConnections());
 }
 
 export async function fetchBranchCompanyCurrency(branch: string): Promise<string | null> {
@@ -127,7 +170,7 @@ export async function saveBranchConnection(input: { branch: string; url: string;
     branch, url: url.origin, key, secret,
     company: branch === input.branch ? company : current.find(item => item.id === branch)!.company,
   })));
-  return publicConnections(mergeConnections(await readStoredErpConnections()));
+  return publicConnections(await withFactories(mergeConnections(await readStoredErpConnections())));
 }
 
 export async function fetchSalesReport(filters: SalesFilters, options: { skipQuantities?: boolean } = {}): Promise<SalesReport> {
