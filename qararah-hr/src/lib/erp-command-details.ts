@@ -35,7 +35,9 @@ export async function loadDetail(
   signal: AbortSignal,
   documentId: string,
   customerCode: string | null = null,
+  reader?: import("./manager-debt-read").DebtReader,
 ): Promise<DetailResult> {
+  if (reader && (kind !== "debts" || view !== "branches" || documentId || customerCode || currency !== "LYD" || range.from !== range.to.slice(0,4)+"-01-01")) throw Error("Restricted debt scope");
   const warnings: string[] = [];
   const result = (rows: Line[], total = rows.reduce((sum, r) => sum + r.value, 0)) => ({
     currency,
@@ -81,7 +83,7 @@ export async function loadDetail(
           limit_start: String(keys.size),
           limit_page_length: "500",
         },
-        30000,
+        30000, reader,
       );
       if (!Array.isArray(data)) throw Error();
       if (!data.length) return rows;
@@ -269,7 +271,7 @@ export async function loadDetail(
     const ledger = await fetchDebts(config.id, range.to, {
       balancesOnly: true,
       skipAging: true,
-      classificationGroups: "all",
+      classificationGroups: "all", reader,
     });
     const debits = ledger.rows.filter((r) => r.currency.toUpperCase() === currency);
     if (debits.length !== ledger.rows.length) warnings.push("استُبعدت أرصدة بعملات أخرى.");

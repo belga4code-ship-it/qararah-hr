@@ -15,10 +15,11 @@ import { qrStatus, sendManagerPreview } from "./whatsapp-qr-runtime";
 
 type Db = ReturnType<typeof createAdminClient>;
 const table = "whatsapp_manager_debt_runs";
+const restrictedLaunch = (globalThis as typeof globalThis & { debtRelease?: {active:boolean} }).debtRelease ??= { active:false };
 const enabled = () =>
   process.env.WHATSAPP_MANAGER_DEBT === "true" &&
   process.env.WHATSAPP_QR_ALLOWED === "true" &&
-  process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED === "true" &&
+  (process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED === "true" || restrictedLaunch.active) &&
   process.env.NEXT_PHASE !== "phase-production-build";
 async function destination(db: Db, slot: Slot) {
   if (!enabled() || qrStatus().status !== "connected") return null;
@@ -46,7 +47,7 @@ async function destination(db: Db, slot: Slot) {
 }
 export async function prepareManagerReport(slot: Slot, day: string, name: string, parts: () => Promise<Snapshot[]>) {
   const data = slot[0] === "combined" ? combined(day, await parts()) :
-    snapshot(slot, day, (await readActualDebt(slot[0], day)).data);
+    snapshot(slot, day, (await readActualDebt(slot[0], day, true)).data);
   const { caption, preview } = managerReport(slot, data, name);
   const image = preview.rows.length
     ? await (await import("./whatsapp-top-debt-image")).debtImage(preview)
@@ -128,6 +129,42 @@ export async function scheduledPdf(db: Db, phone: string, phrase: string) {
     allowed: async () => localPlan(new Date()).day === day && (await destination(db, slot))?.phone === phone,
   };
 }
+// A release is approved by the database only after all receipts, resource checks
+// and an exact WhatsApp directory match. No chat or message is sent by lookup.
+export function startRestrictedLaunch() {
+  const sha = process.env.RENDER_GIT_COMMIT;
+  if (!sha || process.env.WHATSAPP_MANAGER_DEBT !== undefined ||
+      process.env.RENDER_EXTERNAL_HOSTNAME !== "qararah-hr.onrender.com" ||
+      process.env.WHATSAPP_QR_ALLOWED !== "true" || !process.env.RENDER_WEB_CONCURRENCY) return;
+  async function verify() {
+    try {
+      if (qrStatus().status !== "connected") return;
+      const db = createAdminClient();
+      const check = await db.rpc("manager_release_check", { revision:sha, matches:null });
+      if (check.error) throw Error();
+      let ready = check.data === "ready";
+      if (check.data === "lookup") {
+        const grants = await db.from("whatsapp_debt_managers").select("scope,phone").order("scope");
+        if (grants.error || grants.data?.length !== 6) throw Error();
+        const { registeredManagers } = await import("./whatsapp-qr-runtime");
+        const found = await registeredManagers(grants.data.map(g => g.phone));
+        const matches = grants.data.filter((_,i) => found[i]).map(g => g.scope);
+        const result = await db.rpc("manager_release_check", { revision:sha, matches });
+        ready = !result.error && result.data === "ready";
+      }
+      if (!ready || process.env.WHATSAPP_MANAGER_DEBT !== undefined) return;
+      restrictedLaunch.active = true;
+      process.env.WHATSAPP_MANAGER_DEBT = "true";
+      startManagerSchedule();
+      console.info("Restricted manager schedule ready");
+    } catch { console.error("Manager readiness unavailable"); }
+    finally {
+      if (!restrictedLaunch.active) setTimeout(verify, 60000).unref();
+    }
+  }
+  setTimeout(verify, 20000).unref();
+}
+
 export function startManagerSchedule() {
   const holder = globalThis as typeof globalThis & { managerDebtRunning?: boolean };
   if (!enabled() || holder.managerDebtRunning) return;

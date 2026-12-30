@@ -138,6 +138,15 @@ async function sendPreview(socket: WASocket, jid: string, text: string, report: 
   }
 }
 
+export async function registeredManagers(phones: string[]) {
+  const socket = runtime.socket;
+  if (!socket || runtime.status !== "connected" || phones.length !== 6 ||
+      phones.some(p => !/^\+2189\d{8}$/.test(p))) throw Error("Manager lookup unavailable");
+  const contacts = await socket.onWhatsApp(...phones);
+  if (!contacts || socket !== runtime.socket || runtime.status !== "connected") throw Error("Lookup interrupted");
+  return phones.map(phone => contacts.some(r => r.exists && r.jid === phone.slice(1)+"@s.whatsapp.net"));
+}
+
 export async function sendManagerPreview(phone: string, caption: string, image?: Buffer, onDelivery?: () => Promise<void>) {
   if (!runtime.socket || runtime.status !== "connected" || !/^\+2189\d{8}$/.test(phone)) throw Error("QR unavailable");
   const socket = runtime.socket;

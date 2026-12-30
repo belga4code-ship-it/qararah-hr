@@ -2,11 +2,12 @@ import { customerLabel } from "./whatsapp-top-debts";
 import { debtDisplay, details, headers, type DetailResult } from "./command-details";
 import type { ReportExport } from "./whatsapp-report-export";
 
-export async function readActualDebt(id: string, date: string) {
+export async function readActualDebt(id: string, date: string, restricted = false) {
   const { branchConnections, fetchBranchCompanyCurrency } = await import("./erpnext-sales");
   const { loadDetail } = await import("./erp-command-details");
   const config = (await branchConnections()).find((b) => b.id === id);
-  const currency = config && (await fetchBranchCompanyCurrency(id));
+  const reader = restricted && config ? (await import("./manager-debt-read")).debtReader(config, date) : undefined;
+  const currency = config && (await fetchBranchCompanyCurrency(id, reader));
   if (!config || !currency) throw Error("تعذر تحديد الفرع أو العملة.");
   const data = await loadDetail(
     config,
@@ -15,7 +16,7 @@ export async function readActualDebt(id: string, date: string) {
     { from: date.slice(0, 4) + "-01-01", to: date },
     currency,
     AbortSignal.timeout(180000),
-    "",
+    "", null, reader,
   );
   return { data, name: config.name };
 }

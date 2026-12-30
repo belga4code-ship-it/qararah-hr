@@ -120,7 +120,7 @@ export async function branchConnections() {
   return withFactories(environmentConnections());
 }
 
-export async function fetchBranchCompanyCurrency(branch: string): Promise<string | null> {
+export async function fetchBranchCompanyCurrency(branch: string, reader?: import("./manager-debt-read").DebtReader): Promise<string | null> {
   const config = (await branchConnections()).find(item => item.id === branch);
   if (!config?.url || !config.company || !config.key || !config.secret) return null;
   try {
@@ -128,7 +128,7 @@ export async function fetchBranchCompanyCurrency(branch: string): Promise<string
     if (base.protocol !== "https:" || base.username || base.password) return null;
     const url = new URL(`/api/resource/Company/${encodeURIComponent(config.company)}`, base);
     url.searchParams.set("fields", JSON.stringify(["default_currency"]));
-    const response = await fetch(url, { headers: { Authorization: `token ${config.key}:${config.secret}` },
+    const response = await (reader ?? fetch)(url, { headers: { Authorization: `token ${config.key}:${config.secret}` },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12000) });
     if (!response.ok) return null;
     const body = await response.json();

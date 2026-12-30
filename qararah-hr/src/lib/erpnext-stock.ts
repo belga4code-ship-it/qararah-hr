@@ -14,11 +14,11 @@ async function connection(branch: string | ErpConnection) {
   return { config, base };
 }
 
-export async function stockRequest(branch: string | ErpConnection, path: string, params: Record<string, string>, timeoutMs = 60000) {
+export async function stockRequest(branch: string | ErpConnection, path: string, params: Record<string, string>, timeoutMs = 60000, reader?: import("./manager-debt-read").DebtReader) {
   const { config, base } = await connection(branch);
   const url = new URL(path, base);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  const response = await fetch(url, { headers: { Authorization: `token ${config.key}:${config.secret}` },
+  const response = await (reader ?? fetch)(url, { headers: { Authorization: `token ${config.key}:${config.secret}` },
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) throw new Error(`تعذر قراءة ERPNext (HTTP ${response.status}).`);
   return response.json();

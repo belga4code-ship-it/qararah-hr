@@ -13,7 +13,7 @@ export type DirectoryCustomer = { code: string; name: string; group: string; pho
 export type CustomerCredit = { id: string; name: string; group: string; currency: string; balance: number };
 export type DebtReport = { rows: DebtRow[]; customerCredits: CustomerCredit[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean; directoryAvailable?: boolean };
 
-export async function fetchDebts(branch: string, date: string, options: { balancesOnly?: boolean; skipAging?: boolean; classificationGroups?: string[] | "all" } = {}): Promise<DebtReport> {
+export async function fetchDebts(branch: string, date: string, options: { reader?: import("./manager-debt-read").DebtReader; balancesOnly?: boolean; skipAging?: boolean; classificationGroups?: string[] | "all" } = {}): Promise<DebtReport> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0, 10) !== date) throw new Error("تاريخ التقرير غير صحيح.");
   const config = (await branchConnections()).find(item => item.id === branch);
@@ -25,7 +25,7 @@ export async function fetchDebts(branch: string, date: string, options: { balanc
     url.searchParams.set("report_name", name);
     url.searchParams.set("ignore_prepared_report", "1");
     url.searchParams.set("filters", JSON.stringify({ company: config!.company, ...filters }));
-    const response = await fetch(url, {
+    const response = await (options.reader ?? fetch)(url, {
       headers: { Authorization: `token ${config!.key}:${config!.secret}` },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(60000),
     });
@@ -108,7 +108,7 @@ export async function fetchDebts(branch: string, date: string, options: { balanc
     }
     url.searchParams.set("limit_page_length", "500");
     url.searchParams.set("limit_start", String(phoneOffset));
-    const response = await fetch(url, {
+    const response = await (options.reader ?? fetch)(url, {
       headers: { Authorization: `token ${config.key}:${config.secret}` },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(60000),
     });

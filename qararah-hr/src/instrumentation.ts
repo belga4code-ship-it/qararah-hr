@@ -15,6 +15,10 @@ export function register() {
       void import("@/lib/whatsapp-manager-trial").then(({ startTrial }) => startTrial())
         .catch(() => console.error("Debt trial unavailable"));
     }
+    if (process.env.WHATSAPP_MANAGER_DEBT === undefined) {
+      void import("@/lib/whatsapp-manager-schedule").then(m => m.startRestrictedLaunch())
+        .catch(() => console.error("Manager verification unavailable"));
+    }
     if (process.env.WHATSAPP_MANAGER_DEBT === "true") {
       void import("@/lib/whatsapp-manager-schedule").then(({ startManagerSchedule }) => startManagerSchedule())
         .catch(() => console.error("Manager schedule could not start."));
