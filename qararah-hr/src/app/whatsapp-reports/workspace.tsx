@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import { canRunCommand, reportTypes } from "@/lib/whatsapp-report-policy";
 import type { ReportAudit } from "@/lib/whatsapp-report-export";
+import InvoicePreview from "./InvoicePreview";
 import styles from "./workspace-classes";
 
 type Data = { settings: { enabled: boolean; phone_number: string | null; provider: "cloud" | "qr"; updated_at: string } | null;
@@ -20,10 +21,10 @@ const menu = [
   ["00", "الرئيسية"], ["99", "رجوع"], ["88", "تغيير النطاق"], ["77", "تغيير الفترة"],
   ["55", "PDF"], ["44", "Excel"], ["33", "حفظ في المفضلة"], ["22", "تحديث التقرير"],
 ];
-type Tab = "connection" | "users" | "commands" | "test" | "logs";
+type Tab = "connection" | "users" | "commands" | "test" | "logs" | "invoices";
 const tabs: { id: Tab; label: string }[] = [
   { id: "connection", label: "الاتصال" }, { id: "users", label: "المستخدمون والصلاحيات" },
-  { id: "commands", label: "الأوامر" }, { id: "test", label: "الاختبار" }, { id: "logs", label: "السجل" },
+  { id: "commands", label: "الأوامر" }, { id: "test", label: "الاختبار" }, { id: "logs", label: "السجل" }, { id: "invoices", label: "تنبيهات الفواتير" },
 ];
 const dateLabel = (value: string | null | undefined) => value ?
   new Intl.DateTimeFormat("ar-LY", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Tripoli" }).format(new Date(value)) : "—";
@@ -368,6 +369,7 @@ export default function WhatsAppReportsWorkspace() {
       </section>
     </div>}
 
+    {tab === "invoices" && <InvoicePreview />}
     {tab === "test" && <section className={styles.panel}>
       <div className={styles.sectionHeading}><div><span className={styles.sectionIndex}>04 / الاختبار</span><h2>جرّب التقرير قبل الإرسال</h2>
         <p>اختر رقمًا مصرحًا له وأمرًا. المعاينة والتنزيل يعملان حتى عندما يكون البوت متوقفًا.</p></div></div>

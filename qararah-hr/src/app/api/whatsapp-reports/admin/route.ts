@@ -46,6 +46,18 @@ export async function POST(request: Request) {
   const input = await request.json().catch(() => null);
   if (!input || typeof input !== "object") return Response.json({ error: "طلب غير صالح." }, { status: 400 });
   const db = createAdminClient();
+  if (input.action === "invoice_reminders_preview") {
+    if (process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED !== "true" && process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT !== "true")
+      return Response.json({error:"قراءة ERPNext غير مفعلة."}, {status:403});
+    try {
+      const { previewInvoices } = await import("@/lib/preview-invoice-reminders");
+      const result = await previewInvoices(input.branch);
+      if (!result) return Response.json({error:"اختر فرعًا من القائمة."},{status:400});
+      return Response.json(result,{headers:{"Cache-Control":"private, no-store"}});
+    } catch {
+      return Response.json({error:"تعذرت قراءة الفواتير. راجع اتصال الفرع وصلاحيات القراءة."},{status:502});
+    }
+  }
   if (input.action === "connection_test") {
     try {
       const { data: settings } = await db.from("whatsapp_report_settings").select("phone_number").eq("id", true).single();

@@ -101,6 +101,9 @@ export function customerSource(c: ErpConnection, today: string) {
       return earliest.name;
     },
     recent: () => sales([["posting_date", ">=", shift(today, -1)]]),
+    reminderBills: () => list(invoice,
+      ["customer", "customer_name", "customer_group", "outstanding_amount", "party_account_currency"],
+      [["outstanding_amount", ">", 0], ["posting_date", "<=", shift(today, -15)]]),
     open: () => sales([["outstanding_amount", ">", 0]]),
     first: async (sale: Sale) => {
       const [earliest] = await list(invoice, [], [["customer", "=", sale.customer]], true);

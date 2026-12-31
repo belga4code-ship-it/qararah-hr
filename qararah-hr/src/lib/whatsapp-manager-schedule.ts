@@ -21,7 +21,7 @@ const enabled = () =>
   process.env.WHATSAPP_QR_ALLOWED === "true" &&
   (process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED === "true" || restrictedLaunch.active) &&
   process.env.NEXT_PHASE !== "phase-production-build";
-async function destination(db: Db, slot: Slot) {
+export async function destination(db: Db, slot: Slot) {
   if (!enabled() || qrStatus().status !== "connected") return null;
   const settings = await db.from("whatsapp_report_settings").select("provider,enabled").eq("id", true).single();
   if (settings.error || !settings.data?.enabled || settings.data.provider !== "qr") return null;
@@ -173,6 +173,10 @@ export function startManagerSchedule() {
   const holder = globalThis as typeof globalThis & { managerDebtRunning?: boolean };
   if (!enabled() || holder.managerDebtRunning) return;
   holder.managerDebtRunning = true;
+  if (process.env.WHATSAPP_INVOICE_REMINDERS === "true") {
+    void import("./whatsapp-invoice-schedule").then(m => m.startInvoiceSchedule())
+      .catch(() => console.error("Invoice reminders unavailable"));
+  }
   async function tick() {
     try {
       if (localPlan(new Date()).due.length) await serializeReport(() => managerTick());

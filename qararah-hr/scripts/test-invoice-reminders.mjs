@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { invoiceReminders, reminderBranches } from "../src/lib/invoice-reminders.ts";
+
+const day = "2026-12-31";
+function bill(days, n = days, customer = "C" + n) {
+  return {
+    name: "INV-" + n,
+    customer,
+    customer_name: "حساب " + customer,
+    customer_group: "عادي",
+    posting_date: new Date(Date.parse(day) - days * 86400000).toISOString().slice(0, 10),
+    due_date: day,
+    outstanding_amount: 250.5,
+    party_account_currency: "LYD",
+  };
+}
+const preview = (rows) => invoiceReminders("السبعة", day, rows);
+test("exact posting milestones ignore payment dates, invoice due date and duplicates", () => {
+  const rows = [0, 14, 15, 16, 29, 30, 31, 45, 60, 75, 90, 105, 120].map((n) => bill(n));
+  const data = preview([...rows, bill(15)]);
+  assert.equal(data.invoices, 8);
+  assert.equal(data.customers, 8);
+  assert.equal(data.managers.length, 1);
+  assert.doesNotMatch(data.managers[0], /INV-(14|16|29|31) /);
+  assert.match(data.managers[0], /INV-105 · 105/);
+  assert.match(data.managers[0], /ارفع الحالة/);
+});
+test("no settled or credit invoices, no message on empty day, partial and mixed stages grouped once", () => {
+  assert.deepEqual(preview([0, -1].map((n, i) => ({ ...bill(30, i), outstanding_amount: n }))).managers, []);
+  const r = preview([bill(15, 11, "A"), { ...bill(45, 12, "A"), outstanding_amount: 125.125 }, bill(16, 13, "A")]);
+  assert.equal(r.customers, 1);
+  assert.equal(r.invoices, 2);
+  assert.match(r.managers[0], /125.125 د.ل/);
+  assert.doesNotMatch(r.managers[0], /INV-13|إجمالي|375.625/);
+  assert.equal(r.managers[0].match(/حساب A/g).length, 1);
+  assert.match(r.managers[0], /كتابةً/);
+});
+test("10 customers per message, no minimum balance, missing dates not invented", () => {
+  const rows = Array.from({ length: 21 }, (_, i) => ({ ...bill(15, i), outstanding_amount: 0.001 }));
+  const r = preview([...rows, { ...bill(30), posting_date: "2026-02-31" }]);
+  assert.deepEqual(
+    r.managers.map((m) => m.match(/INV-/g).length),
+    [10, 10, 1],
+  );
+  assert.equal(r.invalid, 1);
+});
+function load(name, mocks = {}) {
+  const code = ts.transpileModule(readFileSync("src/lib/" + name + ".ts", "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const out = {};
+  new Function("exports", "require", code)(out, (id) => mocks[id] ?? {});
+  return out;
+}
+test("one branch, ERPNext query only submitted open non-return invoices for that company", async () => {
+  const { customerSource } = load("whatsapp-customer-source", {
+    "./sales-command": { shift: () => bill(15).posting_date },
+    "./erpnext-stock": {
+      stockRequest: async (c, path, q) => {
+        assert.equal(path, "/api/resource/Sales%20Invoice");
+        assert.deepEqual(JSON.parse(q.filters), [
+          ["company", "=", "GRF"],
+          ["docstatus", "=", 1],
+          ["posting_date", "<=", day],
+          ["is_return", "=", 0],
+          ["outstanding_amount", ">", 0],
+          ["posting_date", "<=", bill(15).posting_date],
+        ]);
+        return { data: [] };
+      },
+    },
+  });
+  await customerSource({ company: "GRF" }, day).reminderBills();
+});
+test("eight managers' slots, disabled by default, scoped manager only and no repeat on second tick", async (t) => {
+  const old = process.env;
+  process.env = { ...old, WHATSAPP_INVOICE_REMINDERS: "false", WHATSAPP_ERP_READ_ONLY_CONFIRMED: "true" };
+  t.after(() => {
+    process.env = old;
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(day + "T10:15:00+02:00") });
+  const { plan, localPlan } = load("whatsapp-manager-plan");
+  assert.deepEqual(
+    plan.slice(0, 8).map((s) => s[0]),
+    reminderBranches.map((r) => r[0]),
+  );
+  let claimed = false;
+  const sends = [];
+  const db = {
+    from: () => ({
+      select() {
+        return this;
+      },
+      eq() {
+        return this;
+      },
+      async maybeSingle() {
+        return { data: claimed };
+      },
+      insert() {
+        claimed = true;
+        return this;
+      },
+      async single() {
+        return { data: { id: 1 } };
+      },
+      update() {
+        return this;
+      },
+    }),
+  };
+  const { sendInvoiceBatch, reminderWindow } = load("whatsapp-invoice-schedule", {
+    "./whatsapp-manager-plan": { plan, localPlan },
+    "@/lib/supabase/admin": { createAdminClient: () => db },
+    "./whatsapp-manager-schedule": { destination: async (_, slot) => ({ phone: slot[2] }) },
+    "./preview-invoice-reminders": { previewInvoices: async () => preview([bill(15)]) },
+    "./whatsapp-qr-runtime": { sendQrText: async (phone) => sends.push(phone) },
+  });
+  assert.equal(reminderWindow(new Date(day + "T12:00+02:00")), undefined);
+  await sendInvoiceBatch();
+  assert.deepEqual(sends, []);
+  process.env.WHATSAPP_INVOICE_REMINDERS = "true";
+  await sendInvoiceBatch();
+  await sendInvoiceBatch();
+  assert.deepEqual(sends, ["sabaa"]);
+});
