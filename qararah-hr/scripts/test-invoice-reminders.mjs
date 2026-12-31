@@ -20,7 +20,8 @@ function bill(days, n = days, customer = "C" + n) {
     party_account_currency: "LYD",
   };
 }
-const preview = (rows) => invoiceReminders("السبعة", day, rows);
+const preview = (rows, sample=false) => invoiceReminders(sample?"التعمير":"السبعة", day, rows, sample,
+  new Map(rows.map(r=>[r.customer,new Map([["LYD",999999],["USD",999999]])])));
 test("exact posting milestones ignore payment dates, invoice due date and duplicates", () => {
   const rows = [0, 14, 15, 16, 29, 30, 31, 45, 60, 75, 90, 105, 120].map((n) => bill(n));
   const data = preview([...rows, bill(15)]);
@@ -37,7 +38,7 @@ test("no settled or credit invoices, no message on empty day, partial and mixed 
   assert.equal(r.customers, 1);
   assert.equal(r.invoices, 2);
   assert.match(r.managers[0], /125.125 د.ل/);
-  assert.doesNotMatch(r.managers[0], /INV-13|إجمالي|375.625/);
+  assert.doesNotMatch(r.managers[0], /INV-13|375.625/);
   assert.equal(r.managers[0].match(/حساب A/g).length, 2);
   assert.match(r.managers[0], /كتابةً/);
 });
@@ -173,20 +174,20 @@ test("Tameer sample covers today's exact 15, 30 and 45 day invoices only", () =>
   const rows = [14, 15, 16, 29, 30, 31, 44, 45, 46, 60, 75, 90].map(n => bill(n));
   rows.push(...Array.from({length: 12}, (_, i) => bill(45, 100+i)));
   rows.push({...bill(30, 222), outstanding_amount: 0});
-  const data = invoiceReminders("التعمير", day, rows, true);
+  const data = preview(rows,true);
   assert.equal(data.invoices, 15);
   assert.equal(data.customers, 15);
   for (const age of [15, 30, 45]) assert.ok(data.managers[0].includes("INV-" + age + "\u2069"));
   assert.doesNotMatch(data.managers.join(" "), /INV-(14|16|29|31|44|46|60|75|90|222)\b/);
-  assert.equal(invoiceReminders("التعمير", day, [bill(60)], true).managers.length, 0);
-  assert.equal(invoiceReminders("التعمير", day, [bill(60)]).invoices, 1);
+  assert.equal(preview([bill(60)],true).managers.length, 0);
+  assert.equal(preview([bill(60)]).invoices, 1);
 });
 test("one action per age, one name per client within each age and separate invoice lines", () => {
   const [m] = preview([bill(15), bill(45, 1, "A"), bill(45, 2, "A"), bill(30), bill(45, 3)]).managers;
   assert.match(m, /🔴 \*45 يومًا[^]*🟠 \*30 يومًا[^]*🟢 \*15 يومًا/);
   assert.equal(m.match(/👤 \*حساب A\*/g).length, 1);
   assert.equal(m.match(/📞/g).length, 3);
-  assert.equal(m.match(/💰 المتبقي على الفاتورة 250\.5 د\.ل\n📄 \u2066INV-\d+\u2069/g).length, 5);
+  assert.equal(m.match(/💰 المطلوب للتحصيل 250\.5 د\.ل\n📄 \u2066INV-\d+\u2069/g).length, 5);
 });
 test("long lists preserve amounts and headings on every continuation", () => {
   const { managers } = preview(Array.from({length: 130}, (_, i) => bill(30, i, "A")));
@@ -205,24 +206,29 @@ test("page totals count distinct customers, separate currencies and never includ
  const long=preview(Array.from({length:130},(_,i)=>bill(45,i,"A")));
  assert.deepEqual(long.summaries.map(s=>s.invoices),long.managers.map(m=>m.match(/INV-/g).length));
 });
-test("approved Tameer sample renders one real PNG for its 12 invoices", async () => {
+test("Tameer sample excludes four zero debts and caps two accounts in both text and PNG", async () => {
  const rows=[382,4374,350,1197,3039,2207,7058,130,320,2558,3765,165520].map((v,i)=>({
   ...bill(i<9?45:i===11?15:30,i,"c"+(i===5?4:i===9?1:i)),outstanding_amount:v,
  }));
- const [summary]=invoiceReminders("التعمير",day,rows,true).summaries;
- assert.equal(summary.customers,10);
- assert.equal(summary.invoices,12);
- assert.equal(summary.balances[0].value,190900);
- assert.deepEqual(summary.rows.map(r=>r.balances[0].value),[19057,6323,165520]);
+ const balances = new Map([0,14606,611,12593,286,286,0,0,3040,14606,14,0].map((value,i)=>["c"+i,new Map([["LYD",value]])]));
+ const result=invoiceReminders("التعمير",day,rows,true,balances);
+ const [summary]=result.summaries;
+ assert.equal(summary.customers,6);
+ assert.equal(summary.invoices,7);
+ assert.equal(summary.balances[0].value,9099);
+ assert.deepEqual(summary.rows.map(r=>[r.age,r.balances[0].value]),[[45,6527],[30,2572]]);
+ assert.doesNotMatch(result.managers[0],/165,520|3,765|3,039|2,207|INV-(0|5|6|7|11)\b/);
+ assert.match(result.managers[0],/المطلوب للتحصيل 286 د.ل/);
+ assert.match(result.managers[0],/المطلوب للتحصيل 14 د.ل/);
  const {invoiceImage}=load("invoice-summary-image",{
    "node:path":{join},sharp:{default:sharp},"./whatsapp-report-queue":{serializeReport:fn=>fn()},
  });
  const png=await invoiceImage(summary);
  const {width,height,format}=await sharp(png).metadata();
- assert.deepEqual([width,height,format],[1080,1030,"png"]);
+ assert.deepEqual([width,height,format],[1080,876,"png"]);
  if(process.env.SAVE_INVOICE_SAMPLE) await sharp(png).toFile(process.env.SAVE_INVOICE_SAMPLE);
 });
-test("branch ledger total is shown once by code across ages without changing reminder totals", async () => {
+test("branch ledger excludes zero, credit and missing balances without matching names", async () => {
   const config = { id: "tameer", key: "test", secret: "test", company: "T", url: "https://test.garrara.ly" };
   const sales = { branchConnections: async () => [config] };
   const { fetchDebts } = load("erpnext-debts", { "./erpnext-sales": sales });
@@ -256,10 +262,32 @@ test("branch ledger total is shown once by code across ages without changing rem
   const r=await previewInvoices("tameer",true);
   assert.equal(calls,1);
   const message=r.managers[0];
-  assert.equal(message.match(/إجمالي دين الزبون بالفرع/g).length,4);
+  assert.equal(message.match(/إجمالي دين الزبون بالفرع/g).length,1);
   assert.equal(message.match(/5,487\.125 د\.ل · 40 USD/g).length,1);
-  assert.equal(message.match(/بالفرع 0 د\.ل/g).length,2);
-  assert.match(message,/بالفرع غير متاح/);
+  assert.doesNotMatch(message,/بالفرع 0 د\.ل|INV-[345]\b/);
+  assert.equal(r.unverified,1);
   assert.doesNotMatch(message,/INV-6|9,999/);
-  assert.equal(r.summaries[0].balances[0].value,1252.5);
+  assert.equal(r.summaries[0].balances[0].value,501);
+});
+test("allocate oldest first across ages and pages, never transfer balances between currencies",()=>{
+ const rows=[bill(15,1,"A"),bill(30,2,"A"),bill(45,3,"A"),{...bill(45,4,"A"),party_account_currency:"USD"}];
+ const debt=new Map([["A",new Map([["LYD",300.501],["USD",0.2]])]]);
+ const run=sample=>invoiceReminders("التعمير",day,rows,sample,debt);
+ for(const sample of [true,false]){
+   const result=run(sample);
+   assert.equal(result.invoices,3);
+   assert.equal(result.customers,1);
+   assert.deepEqual(result.summaries[0].balances,[{unit:"LYD",value:300.501},{unit:"USD",value:0.2}]);
+   assert.deepEqual(result.summaries[0].rows.map(r=>r.balances[0].value),[250.5,50.001]);
+   assert.doesNotMatch(result.managers[0],/INV-1\b/);
+ }
+ const many=Array.from({length:150},(_,i)=>bill(30,100+i,"A"));
+ const long=invoiceReminders("التعمير",day,many,false,new Map([["A",new Map([["LYD",24999.003]])]]));
+ assert.ok(long.summaries.length>1);
+ assert.equal(long.summaries.reduce((sum,s)=>sum+Math.round(s.balances[0].value*1000),0),24999003);
+ for(const value of [0,-20,NaN,Infinity]){
+   const none=invoiceReminders("التعمير",day,rows,true,new Map([["A",new Map([["LYD",value]])]]));
+   assert.deepEqual(none.managers,[]);
+   assert.deepEqual(none.summaries,[]);
+ }
 });

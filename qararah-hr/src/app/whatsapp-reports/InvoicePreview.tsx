@@ -118,6 +118,10 @@ export default function InvoicePreview() {
             <p role="status">
               {data.branch} · {data.today} · {data.invoices} فاتورة · {data.customers} عميل
             </p>
+            <p>المطلوب للتحصيل في حدود دين الزبون بالفرع، ويُوزّع على أقدم الفواتير المطابقة أولًا.</p>
+            {data.unverified > 0 && (
+              <p className={styles.error}>استُبعدت {data.unverified} فاتورة لتعذّر التحقق من رصيد الزبون بعملة الفاتورة.</p>
+            )}
             {data.invalid > 0 && (
               <p className={styles.error}>تعذّر التحقق من بيانات {data.invalid} فاتورة، فاستُبعدت من المعاينة.</p>
             )}
@@ -168,7 +172,7 @@ export default function InvoicePreview() {
                 )}
               </>
             ) : (
-              <p>لا توجد فواتير مطابقة للتذكير اليوم.</p>
+              <p>لا توجد مبالغ مؤكدة للتحصيل ضمن تنبيهات اليوم.</p>
             )}
           </>
         )}

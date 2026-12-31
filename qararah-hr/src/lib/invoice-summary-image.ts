@@ -60,7 +60,7 @@ export function invoiceImage(summary: InvoiceSummary) {
     );
     await text(summary.today.split("-").reverse().join(" / "), 204, 92, 32, white, true, 350);
     box(38, 193, 1004, 184, white, 24);
-    await text(summary.test ? "المتبقي على فواتير العيّنة" : "المتبقي على فواتير الرسالة", 770, 238, 36, muted);
+    await text(summary.test ? "صافي المطلوب في العيّنة" : "صافي المطلوب في الرسالة", 770, 238, 36, muted);
     await text(money(summary), lyd ? 819 : 770, 311, 63, green, true, lyd ? 385 : 492);
     if (lyd) await text("د.ل", 577, 315, 38, green);
     box(505, 228, 2, 117, "#d5e4e4");
@@ -75,7 +75,7 @@ export function invoiceImage(summary: InvoiceSummary) {
       [898, "عمر الفاتورة"],
       [628, "الزبائن"],
       [446, "الفواتير"],
-      [183, lyd ? "المتبقي بالدينار" : "المتبقي بالعملة"],
+      [183, lyd ? "المطلوب بالدينار" : "المطلوب بالعملة"],
     ] as const)
       await text(label, x, 429, 33, muted);
     for (const [i, row] of summary.rows.entries()) {

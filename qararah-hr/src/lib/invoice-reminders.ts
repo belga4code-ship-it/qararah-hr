@@ -8,7 +8,7 @@ export type OpenBill = {
   party_account_currency: string;
 };
 
-type Due = { id: string; days: number; remaining: string; unit: string; mills: number };
+type Due = { id: string; days: number; unit: string; mills: number };
 const clean = (text: string) => text.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/gu, " ").trim();
 function calendar(date: string) {
   const ms = Date.parse(date);
@@ -44,14 +44,17 @@ function ageLabel(age: number) {
           : "متابعة عاجلة";
 }
 
-function totalLine(accounts?: ReadonlyMap<string,number>) {
-  const values = Array.from(accounts ?? [], ([unit,value]) =>
-    value.toLocaleString("en-US", { maximumFractionDigits: 3 }) + " " + (unit === "LYD" ? "د.ل" : unit));
-  return "\n📌 إجمالي دين الزبون بالفرع " + (values.join(" · ") || "غير متاح");
+function money(value: number, unit: string) {
+  return value.toLocaleString("en-US", { maximumFractionDigits: 3 }) + " " + (unit === "LYD" ? "د.ل" : unit);
 }
 
-export function invoiceReminders(branch: string, today: string, bills: OpenBill[], tameerTest = false,
-  balances?: ReadonlyMap<string,ReadonlyMap<string,number>>) {
+export function invoiceReminders(
+  branch: string,
+  today: string,
+  bills: OpenBill[],
+  tameerTest: boolean,
+  balances: ReadonlyMap<string, ReadonlyMap<string, number>>,
+) {
   const now = calendar(today);
   if (!Number.isFinite(now)) throw Error("Invalid day");
   const groups = new Map<string, { name: string; items: Due[] }>();
@@ -82,14 +85,40 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
       name: clean(bill.customer_name || bill.customer),
       items: [] as Due[],
     };
-    const remaining =
-      value.toLocaleString("en-US", { maximumFractionDigits: 3 }) + " " + (unit === "LYD" ? "د.ل" : unit);
-    group.items.push({ id: clean(bill.name), remaining, days, unit, mills: Math.round(value * 1000) });
+    group.items.push({ id: clean(bill.name), days, unit, mills: Math.round(value * 1000) });
     groups.set(bill.customer, group);
   }
-  const ordered = [...groups.entries()]
-    .map(([code,g]) => ({ ...g, total: balances ? totalLine(balances.get(code)) : "", items: g.items.sort((a, b) => b.days - a.days) }))
-    .sort((a, b) => b.items[0].days - a.items[0].days);
+  // Allocate the branch ledger balance once per account and currency, before sampling or pagination.
+  // The allocation is a collection limit only; it does not change ERP invoice balances.
+  let unverified = 0;
+  const ordered = [];
+  for (const [code, group] of groups) {
+    const accounts = balances.get(code);
+    const available = new Map<string, number>();
+    const totals: string[] = [];
+    for (const [unit, balance] of accounts ?? []) {
+      const mills = Math.round(balance * 1000);
+      if (!Number.isSafeInteger(mills)) continue;
+      available.set(unit, mills);
+      if (mills > 0) totals.push(money(mills / 1000, unit));
+    }
+    const items: Due[] = [];
+    group.items.sort((a, b) => b.days - a.days || a.id.localeCompare(b.id));
+    for (const item of group.items) {
+      const left = available.get(item.unit);
+      if (left === undefined) {
+        unverified++;
+        continue;
+      }
+      if (left <= 0) continue;
+      const mills = Math.min(item.mills, left);
+      items.push({ ...item, mills });
+      available.set(item.unit, left - mills);
+    }
+    if (items.length)
+      ordered.push({ name: group.name, items, total: "\n📌 إجمالي دين الزبون بالفرع " + totals.join(" · ") });
+  }
+  ordered.sort((a, b) => b.items[0].days - a.items[0].days);
   if (tameerTest) {
     // Put a representative of each available age in the first test message.
     const sample = new Set<(typeof ordered)[number]>();
@@ -145,8 +174,8 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
         for (const item of items) {
           if (item.days !== age) continue;
           const client = `\n\n👤 *${name}*`;
-          const heading = client + (page.some(entry => entry.customer === customer) ? "" : total);
-          const line = `\n💰 المتبقي على الفاتورة ${item.remaining}\n📄 \u2066${item.id}\u2069`;
+          const heading = client + (page.some((entry) => entry.customer === customer) ? "" : total);
+          const line = `\n💰 المطلوب للتحصيل ${money(item.mills / 1000, item.unit)}\n📄 \u2066${item.id}\u2069`;
           const addition = (first ? section : "") + (showName ? heading : "") + line;
           if (message.length + addition.length > 3800 && message !== header) {
             finish(message);
@@ -168,6 +197,7 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
     managers,
     summaries,
     invalid,
+    unverified,
     invoices: ordered.reduce((n, g) => n + g.items.length, 0),
   };
 }
