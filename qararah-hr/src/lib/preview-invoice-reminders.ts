@@ -1,4 +1,6 @@
 import "server-only";
+import { fetchDebts } from "./erpnext-debts";
+import { debtReader } from "./manager-debt-read";
 import { category } from "./command-debt";
 import { customerLabel } from "./whatsapp-top-debts";
 import { branchConnections } from "./erpnext-sales";
@@ -29,6 +31,33 @@ export async function previewInvoices(id: unknown, tameerTest = false) {
         party_account_currency: r.party_account_currency,
       });
     }
-    return invoiceReminders(branch[1], today, bills, tameerTest);
+    const balances = new Map<string, Map<string, number>>();
+    const customers = new Set(bills.map(b => b.customer));
+    const excluded = new Set<string>();
+    if (customers.size) {
+      try {
+        await fetchDebts(config.id, today, {
+          balancesOnly: true,
+          skipAging: true,
+          reader: debtReader(config, today),
+          onLedgerBalance(code, group, currency, balance) {
+            if (!customers.has(code)) return;
+            if (category(config.id, code, group) !== "customers") {
+              excluded.add(code);
+              return;
+            }
+            const unit = currency.trim().toUpperCase();
+            if (!/^[A-Z]{3}$/.test(unit)) return;
+            const accounts = balances.get(code) ?? new Map<string, number>();
+            accounts.set(unit, Math.max(0, balance));
+            balances.set(code, accounts);
+          },
+        });
+      } catch {
+        balances.clear();
+        console.warn("Invoice reminders: customer ledger unavailable");
+      }
+    }
+    return invoiceReminders(branch[1], today, bills.filter(b => !excluded.has(b.customer)), tameerTest, balances);
   });
 }

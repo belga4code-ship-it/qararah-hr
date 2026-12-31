@@ -44,7 +44,14 @@ function ageLabel(age: number) {
           : "متابعة عاجلة";
 }
 
-export function invoiceReminders(branch: string, today: string, bills: OpenBill[], tameerTest = false) {
+function totalLine(accounts?: ReadonlyMap<string,number>) {
+  const values = Array.from(accounts ?? [], ([unit,value]) =>
+    value.toLocaleString("en-US", { maximumFractionDigits: 3 }) + " " + (unit === "LYD" ? "د.ل" : unit));
+  return "\n📌 إجمالي دين الزبون بالفرع " + (values.join(" · ") || "غير متاح");
+}
+
+export function invoiceReminders(branch: string, today: string, bills: OpenBill[], tameerTest = false,
+  balances?: ReadonlyMap<string,ReadonlyMap<string,number>>) {
   const now = calendar(today);
   if (!Number.isFinite(now)) throw Error("Invalid day");
   const groups = new Map<string, { name: string; items: Due[] }>();
@@ -80,8 +87,8 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
     group.items.push({ id: clean(bill.name), remaining, days, unit, mills: Math.round(value * 1000) });
     groups.set(bill.customer, group);
   }
-  const ordered = [...groups.values()]
-    .map((g) => ({ ...g, items: g.items.sort((a, b) => b.days - a.days) }))
+  const ordered = [...groups.entries()]
+    .map(([code,g]) => ({ ...g, total: balances ? totalLine(balances.get(code)) : "", items: g.items.sort((a, b) => b.days - a.days) }))
     .sort((a, b) => b.items[0].days - a.items[0].days);
   if (tameerTest) {
     // Put a representative of each available age in the first test message.
@@ -133,16 +140,17 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
       const color = age === 15 ? "🟢" : age === 30 ? "🟠" : "🔴";
       const section = `\n\n${color} *${age} يومًا – ${label}*\n📞 ${request(age)}`;
       let first = true;
-      for (const [customer, { name, items }] of batch.entries()) {
+      for (const [customer, { name, items, total }] of batch.entries()) {
         let showName = true;
         for (const item of items) {
           if (item.days !== age) continue;
           const client = `\n\n👤 *${name}*`;
-          const line = `\n💰 المتبقي ${item.remaining}\n📄 \u2066${item.id}\u2069`;
-          const addition = (first ? section : "") + (showName ? client : "") + line;
+          const heading = client + (page.some(entry => entry.customer === customer) ? "" : total);
+          const line = `\n💰 المتبقي على الفاتورة ${item.remaining}\n📄 \u2066${item.id}\u2069`;
+          const addition = (first ? section : "") + (showName ? heading : "") + line;
           if (message.length + addition.length > 3800 && message !== header) {
             finish(message);
-            message = header + section + client + line;
+            message = header + section + client + total + line;
           } else {
             message += addition;
           }

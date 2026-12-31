@@ -186,7 +186,7 @@ test("one action per age, one name per client within each age and separate invoi
   assert.match(m, /🔴 \*45 يومًا[^]*🟠 \*30 يومًا[^]*🟢 \*15 يومًا/);
   assert.equal(m.match(/👤 \*حساب A\*/g).length, 1);
   assert.equal(m.match(/📞/g).length, 3);
-  assert.equal(m.match(/💰 المتبقي 250\.5 د\.ل\n📄 \u2066INV-\d+\u2069/g).length, 5);
+  assert.equal(m.match(/💰 المتبقي على الفاتورة 250\.5 د\.ل\n📄 \u2066INV-\d+\u2069/g).length, 5);
 });
 test("long lists preserve amounts and headings on every continuation", () => {
   const { managers } = preview(Array.from({length: 130}, (_, i) => bill(30, i, "A")));
@@ -221,4 +221,45 @@ test("approved Tameer sample renders one real PNG for its 12 invoices", async ()
  const {width,height,format}=await sharp(png).metadata();
  assert.deepEqual([width,height,format],[1080,1030,"png"]);
  if(process.env.SAVE_INVOICE_SAMPLE) await sharp(png).toFile(process.env.SAVE_INVOICE_SAMPLE);
+});
+test("branch ledger total is shown once by code across ages without changing reminder totals", async () => {
+  const config = { id: "tameer", key: "test", secret: "test", company: "T", url: "https://test.garrara.ly" };
+  const sales = { branchConnections: async () => [config] };
+  const { fetchDebts } = load("erpnext-debts", { "./erpnext-sales": sales });
+  const { invoiceReminders, reminderBranches } = await import("../src/lib/invoice-reminders.ts");
+  let calls = 0;
+  const { previewInvoices } = load("preview-invoice-reminders", {
+    "./erpnext-sales": sales,
+    "./erpnext-debts": { fetchDebts },
+    "./manager-debt-read": { debtReader: () => async (url) => {
+      calls++;
+      assert.equal(url.searchParams.get("report_name"), "Garrara Customer Ledger Summary");
+      assert.deepEqual(JSON.parse(url.searchParams.get("filters")), {company:"T",from_date:"2026-01-01",to_date:day});
+      const result = [
+        {party:"A",account_currency:"LYD",closing_balance:99,closing_balance_in_account_currency:5487.125},
+        {party:"A",account_currency:"USD",closing_balance:40},
+        {party:"B",account_currency:"LYD",closing_balance:0},
+        {party:"C",account_currency:"LYD",closing_balance:-300},
+        {party:"Z",account_currency:"LYD",closing_balance:9999},
+      ];
+      return {ok:true,json:async()=>({message:{result}})};
+    }},
+    "./command-debt": {category: () => "customers"},
+    "./whatsapp-top-debts": {customerLabel:n=>n},
+    "./qararah-exchange": { tripoliDate:()=>day },
+    "./whatsapp-customer-source": {customerSource:()=>({reminderBills:async()=>[
+      bill(45,1,"A"),bill(30,2,"A"),bill(15,3,"B"),bill(15,4,"C"),bill(15,5,"D"),bill(16,6,"A")
+    ].map(row=>({...row,customer_name:"نفس الاسم"}))})},
+    "./invoice-reminders": {invoiceReminders,reminderBranches},
+    "./whatsapp-report-queue": {serializeReport:fn=>fn()},
+  });
+  const r=await previewInvoices("tameer",true);
+  assert.equal(calls,1);
+  const message=r.managers[0];
+  assert.equal(message.match(/إجمالي دين الزبون بالفرع/g).length,4);
+  assert.equal(message.match(/5,487\.125 د\.ل · 40 USD/g).length,1);
+  assert.equal(message.match(/بالفرع 0 د\.ل/g).length,2);
+  assert.match(message,/بالفرع غير متاح/);
+  assert.doesNotMatch(message,/INV-6|9,999/);
+  assert.equal(r.summaries[0].balances[0].value,1252.5);
 });

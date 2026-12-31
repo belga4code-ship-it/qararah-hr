@@ -13,7 +13,9 @@ export type DirectoryCustomer = { code: string; name: string; group: string; pho
 export type CustomerCredit = { id: string; name: string; group: string; currency: string; balance: number };
 export type DebtReport = { rows: DebtRow[]; customerCredits: CustomerCredit[]; customers: DirectoryCustomer[]; date: string; branch: string; branchId: string; fetchedAt: string; agingAvailable: boolean; activityAvailable: boolean; directoryAvailable?: boolean };
 
-export async function fetchDebts(branch: string, date: string, options: { reader?: import("./manager-debt-read").DebtReader; balancesOnly?: boolean; skipAging?: boolean; classificationGroups?: string[] | "all" } = {}): Promise<DebtReport> {
+export async function fetchDebts(branch: string, date: string, options: {
+  onLedgerBalance?: (code: string, group: string, currency: string, balance: number) => void;
+  reader?: import("./manager-debt-read").DebtReader; balancesOnly?: boolean; skipAging?: boolean; classificationGroups?: string[] | "all" } = {}): Promise<DebtReport> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0, 10) !== date) throw new Error("تاريخ التقرير غير صحيح.");
   const config = (await branchConnections()).find(item => item.id === branch);
@@ -71,6 +73,11 @@ export async function fetchDebts(branch: string, date: string, options: { reader
   for (const row of ledger) {
     const balance = Number(row.closing_balance_in_account_currency ?? row.closing_balance);
     const currency = String(row.account_currency || row.currency || "عملة غير محددة");
+    if (options.onLedgerBalance && row.party) {
+      // Preserve explicit zero and credit balances before the debtor-only filter.
+      const closing = ledgerValue(row, "closing_balance");
+      if (closing != null) options.onLedgerBalance(String(row.party), String(row.customer_group || ""), currency, closing);
+    }
     if (row.party) ledgerByCustomer.set(String(row.party), {
       sales: Number(row.invoiced_amount) || 0, balance: Number.isFinite(balance) ? balance : 0,
       currency,
