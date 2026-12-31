@@ -6,6 +6,7 @@ import { itemCategory, itemUnit } from "@/lib/sales-analysis";
 import { stockSearch } from "@/lib/stock-search";
 import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, reportSourceLabel, type CacheInfo } from "../ReportPresentation";
 import StockTransferSuggestions from "./StockTransferSuggestions";
+import { PriceCells, priceHeaders, priceValues, useInvoicePrices } from "./InvoicePrices";
 
 const reports = [["Stock Balance", "رصيد المخزون"], ["Stock Ageing", "أعمار المخزون"], ["Stock Ledger", "حركات المخزون"]];
 const number = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 });
@@ -28,7 +29,8 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
   const [visibleFields, setVisibleFields] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [snapshot, setSnapshot] = useState({ branch, report, from, to });
+  const [snapshot, setSnapshot] = useState({ branch, report, from, to, item });
+  const [showAllPrices, setShowAllPrices] = useState(false);
   const columns = (result?.columns ?? []).filter(column => visibleFields.includes(column.fieldname));
   const matches = stockSearch(search, loadedWarehouse);
   const warehouseNames = [...new Set((result?.rows ?? []).map(row => String(row.warehouse || "")).filter(Boolean))];
@@ -42,8 +44,14 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
       (movement === "low" && balance <= minimum) || (movement === "negative" && balance < 0);
     return snapshot.report !== "Stock Balance" || (categoryMatches && matchesMovement);
   });
+  const lookup = Boolean(search.trim() || loadedWarehouse || snapshot.item);
+  const showPrices = snapshot.report === "Stock Balance" && (lookup || showAllPrices);
+  const codes = showPrices ? [...new Set(rows.map(row => String(row.item_code ?? "")).filter(Boolean))] : [];
+  const invoices = useInvoicePrices(snapshot.branch, snapshot.to, codes);
+  const priceColumns = showPrices && priceHeaders.map(label => <th key={label}>{label}</th>);
   async function load(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(""); setResult(null); setVelocity(null);
+    invoices.reset(); setShowAllPrices(false);
     try {
       const response = await fetch("/api/qararah365/stock?" + new URLSearchParams({ branch, report, from, to, warehouse, item, refresh: force ? "1" : "0" }), { cache: "no-store" });
       const data = await response.json();
@@ -51,7 +59,7 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
       const preferred = ["item_code", "item_name", "item_group", "warehouse", "stock_uom", "bal_qty", "bal_val", "in_qty", "out_qty", "reserved_stock"];
       const selected = report === "Stock Balance" ? data.columns.filter((c: { fieldname: string }) => preferred.includes(c.fieldname)) : data.columns;
       setVisibleFields((selected.length ? selected : data.columns).map((c: { fieldname: string }) => c.fieldname));
-      setResult(data); setSnapshot({ branch, report, from, to });
+      setResult(data); setSnapshot({ branch, report, from, to, item });
       setSearch(""); setLoadedWarehouse("");
       setForce(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر جلب المخزون."); }
@@ -86,9 +94,11 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
       const Excel = (await import("exceljs")).default;
       const workbook = new Excel.Workbook();
       const sheet = workbook.addWorksheet("المخزون", { views: [{ rightToLeft: true }] });
-      sheet.addRow([...columns.map(c => c.label), ...(snapshot.report === "Stock Balance" ? ["التصنيف", "وحدة القياس"] : []), ...(velocity ? ["مبيعات الفترة بكل المستودعات", "تغطية تقديرية بالأيام"] : [])]);
+      sheet.addRow([...columns.map(c => c.label), ...(snapshot.report === "Stock Balance" ? ["التصنيف", "وحدة القياس"] : []),
+        ...(showPrices ? priceHeaders : []), ...(velocity ? ["مبيعات الفترة بكل المستودعات", "تغطية تقديرية بالأيام"] : [])]);
       for (const row of rows) {
         sheet.addRow([...columns.map(c => row[c.fieldname] ?? ""), ...(snapshot.report === "Stock Balance" ? [itemCategory({ entity: row.item_code }), itemUnit(row)] : []),
+          ...(showPrices ? priceValues(invoices.prices.get(String(row.item_code))) : []),
           ...(velocity ? [velocity[String(row.item_code)] ?? 0, coverage(row) ?? ""] : [])]);
       }
       sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
@@ -130,13 +140,20 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
         </div>
         <p role="status">{rows.length ? `${result.branch} · ${reportNumber(rows.length)} من ${reportNumber(result.rows.length)} صف`
           : "لا توجد نتائج مطابقة. راجع البحث وفلاتر التقرير."}</p>
-        {snapshot.report === "Stock Balance" && rows.length > 0 && (search.trim() || loadedWarehouse) &&
+        {snapshot.report === "Stock Balance" && rows.length > 0 && !lookup &&
+          <label><input type="checkbox" checked={showAllPrices} onChange={e => setShowAllPrices(e.target.checked)} /> عرض أسعار الفواتير لكل النتائج</label>}
+        {showPrices && rows.length > 0 && <p>أسعار الوحدة بعملة الفاتورة في الفرع حتى {snapshot.to}، لجميع المستودعات وبدون المرتجعات.
+          {invoices.loading && " جارٍ جلب الأسعار…"}
+          {invoices.failed && <button type="button" onClick={invoices.retry}>إعادة جلب الأسعار المتعذرة</button>}
+        </p>}
+        {snapshot.report === "Stock Balance" && rows.length > 0 && lookup &&
           <div className="bi-table report-responsive"><table aria-label="رصيد الأصناف حسب المستودع">
-            <thead><tr><th>اسم الصنف</th><th>المستودع</th><th>كمية الرصيد</th><th>كود الصنف</th></tr></thead>
+            <thead><tr><th>اسم الصنف</th><th>المستودع</th><th>كمية الرصيد</th>{priceColumns}<th>كود الصنف</th></tr></thead>
             <tbody>{rows.map((row, index) => <tr key={index}>
               <td data-label="اسم الصنف">{row.item_name || row.item_code || "—"}</td>
               <td data-label="المستودع">{row.warehouse || "غير محدد"}</td>
               <td data-label="كمية الرصيد"><strong>{row.bal_qty == null || row.bal_qty === "" ? "—" : reportNumber(Number(row.bal_qty))}</strong> {itemUnit(row)}</td>
+              <PriceCells prices={invoices.prices.get(String(row.item_code))} />
               <td data-label="كود الصنف"><bdi>{row.item_code}</bdi></td>
             </tr>)}</tbody>
           </table></div>}
@@ -166,15 +183,17 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
         {!search.trim() && !loadedWarehouse && <StockTransferSuggestions key={result.fetchedAt} stock={result} branches={branches} branch={snapshot.branch} from={snapshot.from} to={snapshot.to} />}
       </>}
       <details className="bi-tools"><summary>اختيار أعمدة التقرير</summary>{result.columns.map(c => <label key={c.fieldname}><input type="checkbox" checked={visibleFields.includes(c.fieldname)} onChange={e => setVisibleFields(current => e.target.checked ? [...current, c.fieldname] : current.filter(f => f !== c.fieldname))} />{c.label}</label>)}</details>
-      <div className="bi-tools"><button onClick={() => void excel()}>تصدير Excel</button></div>
-      <ReportPrintButtons />
+      <div className="bi-tools"><button disabled={invoices.loading} onClick={() => void excel()}>تصدير Excel</button></div>
+      <ReportPrintButtons disabled={invoices.loading} />
       <div className="report-detail">
       <div className="bi-table report-responsive"><table><thead><tr>{columns.map(c => <th key={c.fieldname}>{c.label}</th>)}
         {snapshot.report === "Stock Balance" && <><th>التصنيف</th><th>الوحدة</th></>}
+        {priceColumns}
         {velocity && <><th>كمية مباعة بالشركة</th><th>تغطية بالأيام</th></>}
       </tr></thead><tbody>{rows.map((row, index) => <tr key={index}>
         {columns.map(c => <td key={c.fieldname} data-label={c.label}>{typeof row[c.fieldname] === "number" ? number.format(row[c.fieldname] as number) : row[c.fieldname] ?? "—"}</td>)}
         {snapshot.report === "Stock Balance" && <><td data-label="التصنيف">{itemCategory({ entity: row.item_code })}</td><td data-label="الوحدة">{itemUnit(row)}</td></>}
+        {showPrices && <PriceCells prices={invoices.prices.get(String(row.item_code))} />}
         {velocity && <><td data-label="كمية مباعة بالشركة">{number.format(velocity[String(row.item_code)] ?? 0)}</td><td data-label="التغطية بالأيام">{coverage(row) === null ? "—" : number.format(coverage(row)!)}</td></>}
       </tr>)}</tbody></table></div>
       </div>

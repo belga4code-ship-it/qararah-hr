@@ -1,0 +1,62 @@
+import { useEffect, useState } from "react";
+import { priceBatchSize, type ItemPrices } from "@/lib/stock-invoice-prices";
+
+export const priceHeaders = ["سعر آخر شراء", "سعر آخر فاتورة بيع", "تاريخ آخر فاتورة بيع"];
+const rateFormat = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 6 });
+
+function display(price: ItemPrices["sale"] | undefined, date = false) {
+  if (price === undefined) return "جارٍ الجلب…";
+  if (price === "error") return "تعذّر الجلب";
+  if (!price) return "لا توجد فاتورة";
+  if (date) return price.date.split("-").reverse().join("/");
+  return rateFormat.format(price.rate) + " " + (price.currency === "LYD" ? "د.ل" : price.currency) + " / " + price.unit;
+}
+
+export function priceValues(prices?: ItemPrices) {
+  return [display(prices?.purchase), display(prices?.sale), display(prices?.sale, true)];
+}
+
+export function PriceCells({ prices }: { prices?: ItemPrices }) {
+  return <>{priceValues(prices).map((value, i) =>
+    <td key={priceHeaders[i]} data-label={priceHeaders[i]}><bdi>{value}</bdi></td>)}</>;
+}
+
+export function useInvoicePrices(branch: string, to: string, codes: string[]) {
+  const [prices, setPrices] = useState(new Map<string, ItemPrices>());
+  const missing = codes.filter(code => !prices.has(code));
+  const params = new URLSearchParams({ branch, to });
+  let size = 0;
+  for (const code of missing.slice(0, priceBatchSize)) {
+    size += encodeURIComponent(code).length + 12;
+    if (size > 4600) break;
+    params.append("code", code);
+  }
+  const query = params.has("code") ? params.toString() : "";
+  useEffect(() => {
+    if (!query) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      let batch: ItemPrices[];
+      try {
+        const response = await fetch("/api/qararah365/stock/prices?" + query, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw Error();
+        batch = await response.json();
+      } catch {
+        batch = new URLSearchParams(query).getAll("code").map(code => ({ code, sale: "error", purchase: "error" }));
+      }
+      if (!controller.signal.aborted) setPrices(previous => {
+        const next = new Map(previous);
+        for (const entry of batch) next.set(entry.code, entry);
+        return next;
+      });
+    }, 350);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [query]);
+
+  const failed = (item?: ItemPrices) => item?.sale === "error" || item?.purchase === "error";
+  return {
+    prices, loading: !!query, failed: codes.some(code => failed(prices.get(code))),
+    reset: () => setPrices(new Map()),
+    retry: () => setPrices(previous => new Map([...previous].filter(([, item]) => !failed(item)))),
+  };
+}
