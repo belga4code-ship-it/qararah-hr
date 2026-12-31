@@ -9,6 +9,26 @@ export default function InvoicePreview() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [index, setIndex] = useState(0);
+  const [sent, setSent] = useState(false);
+  async function sendTest() {
+    if (!data || !window.confirm("إرسال أول رسالة ببيانات حقيقية لمحمد فوزي فقط على الرقم المنتهي بـ6075؟")) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/whatsapp-reports/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Tameer-Test": "1" },
+        body: JSON.stringify({ action: "tameer_invoice_test", branch, expected: data.managers[0] }),
+      });
+      const result = await response.json();
+      if (response.ok && result.sent) setSent(true);
+      else setError(result.error);
+    } catch {
+      setError("تعذر تأكيد الإرسال. راجع السجل وواتساب.");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function preview() {
     setError("");
     setData(null);
@@ -36,7 +56,7 @@ export default function InvoicePreview() {
         <div>
           <h2>متابعة الفواتير كل 15 يومًا</h2>
           <p>
-            معاينة فقط دون إرسال. تظهر الفواتير المفتوحة التي أكملت اليوم 15 أو 30 أو 45 يومًا وهكذا من تاريخ إصدار
+            المعاينة لا ترسل رسائل تلقائيًا. تظهر الفواتير المفتوحة التي أكملت اليوم 15 أو 30 أو 45 يومًا وهكذا من تاريخ إصدار
             الفاتورة بتوقيت ليبيا.
           </p>
         </div>
@@ -76,7 +96,7 @@ export default function InvoicePreview() {
               <>
                 <label>
                   اختيار الرسالة
-                  <select value={index} onChange={(e) => setIndex(Number(e.target.value))}>
+                  <select disabled={busy} value={index} onChange={(e) => setIndex(Number(e.target.value))}>
                     {messages.map((_, i) => (
                       <option key={i} value={i}>
                         رسالة {i + 1} لمدير الفرع
@@ -85,6 +105,12 @@ export default function InvoicePreview() {
                   </select>
                 </label>
                 <pre className={styles.previewBox}>{messages[index]}</pre>
+                {branch === "tameer" && index === 0 && !data.invalid && (
+                  sent ? <p role="status">أُرسلت رسالة الاختبار للبوت. تحقق من وصولها للمدير.</p> :
+                  <button className={styles.primaryButton} disabled={busy} onClick={sendTest}>
+                    إرسال اختبار واحد لمدير التعمير · 6075
+                  </button>
+                )}
               </>
             ) : (
               <p>لا توجد فواتير مطابقة للتذكير اليوم.</p>

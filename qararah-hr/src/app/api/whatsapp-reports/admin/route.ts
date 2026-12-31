@@ -46,6 +46,17 @@ export async function POST(request: Request) {
   const input = await request.json().catch(() => null);
   if (!input || typeof input !== "object") return Response.json({ error: "طلب غير صالح." }, { status: 400 });
   const db = createAdminClient();
+  if (input.action === "tameer_invoice_test") {
+    if (request.headers.get("x-tameer-test") !== "1" || typeof input.expected !== "string" || input.branch !== "tameer")
+      return Response.json({ error: "طلب غير صالح." }, { status: 400 });
+    try {
+      const { testTameer } = await import("@/lib/tameer-invoice-test");
+      const error = await testTameer(input.expected);
+      return error ? Response.json({ error }, { status: 409 }) : Response.json({ sent: true });
+    } catch {
+      return Response.json({ error: "تعذر تأكيد الإرسال. راجع السجل وواتساب قبل إعادة المحاولة." }, { status: 502 });
+    }
+  }
   if (input.action === "invoice_reminders_preview") {
     if (process.env.WHATSAPP_ERP_READ_ONLY_CONFIRMED !== "true" && process.env.WHATSAPP_ALLOW_ELEVATED_ERP_PILOT !== "true")
       return Response.json({error:"قراءة ERPNext غير مفعلة."}, {status:403});

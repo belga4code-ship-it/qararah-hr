@@ -127,3 +127,36 @@ test("eight managers' slots, disabled by default, scoped manager only and no rep
   await sendInvoiceBatch();
   assert.deepEqual(sends, ["sabaa"]);
 });
+test("Tameer one-off rechecks the registered manager, content and unique reservation", async t => {
+  const old = process.env;
+  process.env = { ...old, WHATSAPP_ERP_READ_ONLY_CONFIRMED: "true" };
+  t.after(() => { process.env = old; });
+  const sends = [];
+  let match = false, claimed = false;
+  const db = { from: () => ({
+    insert() { return this; }, select() { return this; },
+    single() {
+      if (claimed) return { error: { code: "23505" } };
+      claimed = true;
+      return { data: { id: 1 } };
+    },
+    update() { return this; }, eq() { return {}; },
+  }) };
+  const { testTameer } = load("tameer-invoice-test", {
+    "node:crypto": { createHash: () => ({ update: () => ({
+      digest: () => match ? "fee50bd6ef3fc7a0cbeb31a9f23167a05e82723c874ce2cb6980ce9265113d38" : "wrong",
+    }) }) },
+    "./whatsapp-manager-plan": { plan: [["combined"], ["tameer"]], localPlan: () => ({ day }) },
+    "@/lib/supabase/admin": { createAdminClient: () => db },
+    "./whatsapp-manager-schedule": { destination: async (_, slot) => ({ phone: slot[0] }) },
+    "./preview-invoice-reminders": { previewInvoices: async id => ({ today: day, managers: [id, "other"] }) },
+    "./whatsapp-qr-runtime": { sendQrText: async (phone, text) => sends.push([phone, text]) },
+  });
+  assert.ok(await testTameer("tameer"));
+  match = true;
+  assert.ok(await testTameer("changed"));
+  assert.equal(claimed, false);
+  assert.equal(await testTameer("tameer"), null);
+  assert.ok(await testTameer("tameer"));
+  assert.deepEqual(sends, [["tameer", "اختبار ببيانات حقيقية · عينة للمراجعة فقط\ntameer"]]);
+});
