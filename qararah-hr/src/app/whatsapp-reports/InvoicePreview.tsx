@@ -116,7 +116,11 @@ export default function InvoicePreview() {
                     ))}
                   </select>
                 </label>
-                <pre className={styles.previewBox}>{messages[index]}</pre>
+                <div className={styles.previewBox}>
+                  <pre dir="rtl">{messages[index].split(/(\*[^*\n]+\*)/g).map((part, i) =>
+                    i % 2 ? <strong key={i}>{part.slice(1, -1)}</strong> : part
+                  )}</pre>
+                </div>
                 {tameerTest && index === 0 && !data.invalid && (
                   sent ? <p role="status">أُرسلت رسالة الاختبار للبوت. تحقق من وصولها للمدير.</p> :
                   <button className={styles.primaryButton} disabled={busy} onClick={sendTest}>

@@ -24,18 +24,18 @@ test("exact posting milestones ignore payment dates, invoice due date and duplic
   assert.equal(data.invoices, 8);
   assert.equal(data.customers, 8);
   assert.equal(data.managers.length, 1);
-  assert.doesNotMatch(data.managers[0], /INV-(14|16|29|31) /);
-  assert.match(data.managers[0], /INV-105 · 105/);
+  assert.doesNotMatch(data.managers[0], /INV-(14|16|29|31)\b/);
+  assert.match(data.managers[0], /105 يومًا[^]*INV-105/);
   assert.match(data.managers[0], /ارفع الحالة/);
 });
-test("no settled or credit invoices, no message on empty day, partial and mixed stages grouped once", () => {
+test("no settled or credit invoices, no message on empty day, partial and mixed stages grouped by age", () => {
   assert.deepEqual(preview([0, -1].map((n, i) => ({ ...bill(30, i), outstanding_amount: n }))).managers, []);
   const r = preview([bill(15, 11, "A"), { ...bill(45, 12, "A"), outstanding_amount: 125.125 }, bill(16, 13, "A")]);
   assert.equal(r.customers, 1);
   assert.equal(r.invoices, 2);
   assert.match(r.managers[0], /125.125 د.ل/);
   assert.doesNotMatch(r.managers[0], /INV-13|إجمالي|375.625/);
-  assert.equal(r.managers[0].match(/حساب A/g).length, 1);
+  assert.equal(r.managers[0].match(/حساب A/g).length, 2);
   assert.match(r.managers[0], /كتابةً/);
 });
 test("10 customers per message, no minimum balance, missing dates not invented", () => {
@@ -167,8 +167,21 @@ test("Tameer sample covers today's exact 15, 30 and 45 day invoices only", () =>
   const data = invoiceReminders("التعمير", day, rows, true);
   assert.equal(data.invoices, 15);
   assert.equal(data.customers, 15);
-  for (const age of [15, 30, 45]) assert.ok(data.managers[0].includes("INV-" + age + " "));
-  assert.doesNotMatch(data.managers.join(" "), /INV-(14|16|29|31|44|46|60|75|90|222) /);
+  for (const age of [15, 30, 45]) assert.ok(data.managers[0].includes("INV-" + age + "\u2069"));
+  assert.doesNotMatch(data.managers.join(" "), /INV-(14|16|29|31|44|46|60|75|90|222)\b/);
   assert.equal(invoiceReminders("التعمير", day, [bill(60)], true).managers.length, 0);
   assert.equal(invoiceReminders("التعمير", day, [bill(60)]).invoices, 1);
+});
+test("one action per age, one name per client within each age and separate invoice lines", () => {
+  const [m] = preview([bill(15), bill(45, 1, "A"), bill(45, 2, "A"), bill(30), bill(45, 3)]).managers;
+  assert.match(m, /🔴 \*45 يومًا[^]*🟠 \*30 يومًا[^]*🟢 \*15 يومًا/);
+  assert.equal(m.match(/👤 \*حساب A\*/g).length, 1);
+  assert.equal(m.match(/📞/g).length, 3);
+  assert.equal(m.match(/💰 المتبقي 250\.5 د\.ل\n📄 \u2066INV-\d+\u2069/g).length, 5);
+});
+test("long lists preserve amounts and headings on every continuation", () => {
+  const { managers } = preview(Array.from({length: 130}, (_, i) => bill(30, i, "A")));
+  assert.ok(managers.length > 1);
+  assert.ok(managers.every(m => m.length <= 3800 && m.includes("🟠") && m.includes("حساب A")));
+  assert.equal(new Set(managers.join("").match(/INV-\d+/g)).size, 130);
 });

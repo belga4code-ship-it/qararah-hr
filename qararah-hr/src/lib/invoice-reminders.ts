@@ -74,32 +74,38 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
     ordered.sort((a, b) => Number(sample.has(b)) - Number(sample.has(a)));
   }
   const managers: string[] = [];
-  const header = "متابعة التحصيل · " + branch + "\n" + today + " · الأيام من تاريخ إصدار الفاتورة";
-  let message = header,
-    count = 0;
-  for (const [index, { name, items }] of ordered.entries()) {
-    const title = index + 1 + ". " + name;
-    const action = request(items[0].days);
-    const lines = items.map((b) => b.id + " · " + b.days + " يومًا · المتبقي " + b.remaining);
-    const block = [title, ...lines, action].join("\n");
-    if (count === 10 || (count && message.length + block.length > 3700)) {
-      managers.push(message);
-      message = header;
-      count = 0;
-    }
-    message += "\n\n" + title;
-    for (const line of lines) {
-      if (message.length + line.length + action.length > 3900) {
-        managers.push(message);
-        message = header + "\n\n" + title + " (تابع)";
-        count = 0;
+  const date = today.split("-").reverse().join("/");
+  const header = `📊 *متابعة التحصيل – ${branch}*\n📅 \u2066${date}\u2069\nالأيام من تاريخ إصدار الفاتورة`;
+  for (let start = 0; start < ordered.length; start += 10) {
+    // Pick distinct customers first, then group their invoices by age within this message.
+    const batch = ordered.slice(start, start + 10);
+    const ages = new Set(batch.flatMap(g => g.items.map(item => item.days)));
+    let message = header;
+    for (const age of [...ages].sort((a, b) => b - a)) {
+      const label = age === 15 ? "تذكير بالسداد" : age === 30 ? "متابعة السداد" :
+        age >= 90 ? "رفع للإدارة" : age === 75 ? "مراجعة خطة التحصيل" : "متابعة عاجلة";
+      const color = age === 15 ? "🟢" : age === 30 ? "🟠" : "🔴";
+      const section = `\n\n${color} *${age} يومًا – ${label}*\n📞 ${request(age)}`;
+      let first = true;
+      for (const { name, items } of batch) {
+        let showName = true;
+        for (const item of items) {
+          if (item.days !== age) continue;
+          const client = `\n\n👤 *${name}*`;
+          const line = `\n💰 المتبقي ${item.remaining}\n📄 \u2066${item.id}\u2069`;
+          const addition = (first ? section : "") + (showName ? client : "") + line;
+          if (message.length + addition.length > 3800 && message !== header) {
+            managers.push(message);
+            message = header + section + client + line;
+          } else {
+            message += addition;
+          }
+          first = showName = false;
+        }
       }
-      message += "\n" + line;
     }
-    message += "\n" + action;
-    count++;
+    managers.push(message);
   }
-  if (count) managers.push(message);
   return {
     branch,
     today,
