@@ -23,6 +23,7 @@ const permissions = [
   ["evaluations.view_all", "مشاهدة تقييمات الموظفين"], ["evaluations.evaluate", "تقييم الموظفين"],
   ["evaluations.assign", "تعيين المقيّمين"], ["reports.view_all", "مشاهدة التقارير"],
   ["reports.export", "تصدير التقارير"], ["audit.view", "مشاهدة سجل التدقيق"],
+  ["qararah365.stock", "شاشة المخزون كاملة لكل الفروع، بما فيها القيم المالية والتصدير"],
 ];
 
 const branchManagerPermissions = [

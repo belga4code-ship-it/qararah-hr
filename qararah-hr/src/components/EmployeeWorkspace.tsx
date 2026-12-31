@@ -75,6 +75,7 @@ export default async function EmployeeWorkspace({ children, userName, email, rol
   const canSee = (href: string) => {
     if (href === "/whatsapp-reports" || href === "/qararah365/sync") return !!reportAccess?.canManage;
     if (href === catalogAdminUrl) return true;
+    if (href === "/qararah365/stock") return !!reportAccess || hasPermission("qararah365.stock");
     if (href.startsWith("/qararah365")) return !!reportAccess;
     if (href === "/") return true;
     if (href === "/employees") return hasRole("admin", "hr", "branch_manager", "auditor") || hasPermission("employees.view_all", "employees.edit", "employees.manage_accounts");

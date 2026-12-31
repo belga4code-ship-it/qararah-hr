@@ -22,7 +22,7 @@ function component(name, mocks = {}) {
   return out.default;
 }
 
-async function render(email, access, open = false) {
+async function render(email, access, open = false, permissions = []) {
   const Workspace = component("EmployeeWorkspace",{
     "@/components/MobileWorkspaceNavigation":{default:component("MobileWorkspaceNavigation",
       open ? {react:{useState:()=>[true,()=>{}]}} : {})},
@@ -33,9 +33,14 @@ async function render(email, access, open = false) {
   });
   return renderToStaticMarkup(await Workspace({
     userName:"Demo",email,roleLabel:"مدير النظام",breadcrumb:"الرئيسية",
-    initialAccessProfile:{role:"admin",user_roles:["hr","employee","branch_manager"]},
+    initialAccessProfile:{role:"admin",user_roles:["hr","employee","branch_manager"],additional_permissions:permissions},
   }));
 }
+test("stock permission alone shows only stock in the 365 menus on desktop and phone",async()=>{
+  const html=await render("branch@example.test",null,true,["qararah365.stock"]);
+  assert.equal(html.split('href="/qararah365/stock"').length - 1,2);
+  assert.doesNotMatch(html,/href="\/qararah365(?!\/stock")|\/whatsapp-reports/);
+});
 test("manager desktop and phone keep attendance and the authorized 365 group",async()=>{
   const html=await render("MFK@qararah.test",{canManage:false},true);
   for(const text of ["الرئيسية","البصمة","قرارة 365","employee search","/qararah365/reps","/qararah365/command","/attendance"]) assert.ok(html.includes(text),text);

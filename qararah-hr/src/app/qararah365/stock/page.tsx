@@ -1,9 +1,8 @@
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import EmployeeWorkspace from "@/components/EmployeeWorkspace";
-import { qararahReportReader } from "@/lib/qararah-report-access";
+import { qararahStockReader } from "@/lib/qararah-report-access";
 import { salesConnections } from "@/lib/erpnext-sales";
-import { createClient } from "@/lib/supabase/server";
 import StockWorkspace from "./StockWorkspace";
 import "../sales.css";
 import "./stock.css";
@@ -12,9 +11,10 @@ export const instant = false;
 
 export default async function StockPage() {
   await connection();
-  if (!await qararahReportReader()) redirect("/");
-  const { data: { user } } = await (await createClient()).auth.getUser();
+  const access = await qararahStockReader();
+  if (!access) redirect("/");
+  const { user } = access;
   return <EmployeeWorkspace userName={user?.email || "مستخدم النظام"} email={user?.email || ""} roleLabel="" breadcrumb="إدارة المخزون">
-    <StockWorkspace branches={await salesConnections()} />
+    <StockWorkspace branches={(await salesConnections()).map(({ id, name, configured }) => ({ id, name, configured }))} />
   </EmployeeWorkspace>;
 }

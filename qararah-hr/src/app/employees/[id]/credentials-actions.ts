@@ -20,6 +20,7 @@ export async function saveEmployeeCredentials(
   }
   const allowedRoles = ["employee", "accountant", "branch_manager", "hr", "admin", "auditor", "yard_supervisor"];
   const allowedPermissions = ["employees.view_all", "employees.view_sensitive", "employees.edit", "employees.manage_accounts", "attendance.view_all", "attendance.manage", "attendance.import", "effects.view_all", "effects.create", "effects.approve", "effects.manage_deductions", "goals.view_all", "goals.manage", "evaluations.view_all", "evaluations.evaluate", "evaluations.assign", "reports.view_all", "reports.export", "audit.view"];
+  allowedPermissions.push("qararah365.stock");
   const roles = [...new Set(input.roles)];
   const additionalPermissions = [...new Set(input.additionalPermissions)];
   if (!roles.length || roles.some((role) => !allowedRoles.includes(role))) return { error: "اختر صفة واحدة على الأقل من الصفات المتاحة." };

@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { qararahReportReader } from "@/lib/qararah-report-access";
+import { qararahReportReader, qararahStockReader } from "@/lib/qararah-report-access";
 import type { DriveFallback } from "./qararah-drive-fallback";
 
 const TTL = 15 * 60 * 1000;
@@ -20,7 +20,8 @@ export async function cachedQararahReport<T extends object>(
   preferDrive = false,
 ): Promise<T & { _cache: { savedAt: string; stale: boolean; stored: boolean; source: "live" | "cache" | "drive";
   coverage?: { from: string; to: string }; driveFileId?: string; note?: string } }> {
-  const access = await qararahReportReader();
+  // Keys are built server-side. Stock-only users keep their normal cache RLS.
+  const access = key.startsWith("stock:") ? await qararahStockReader() : await qararahReportReader();
   if (!access) throw new Error("غير مصرح.");
   const db = access.supabase;
   const { data: record } = await db.from("qararah365_report_cache").select("payload,saved_at")

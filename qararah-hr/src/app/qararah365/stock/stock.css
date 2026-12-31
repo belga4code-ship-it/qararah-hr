@@ -13,3 +13,21 @@
 @media print {
   .bi-page details { display: none !important; }
 }
+.bi-page .bi-filters label { min-width: min(100%, 170px); }
+.bi-page .bi-filters input, .bi-page .bi-filters select { min-width: 0; max-width: 100%; }
+.stock-lookup {
+  margin: 16px 0; padding: 16px; border: 1px solid #c4dfd9;
+  border-radius: 14px; background: #f5fbf9;
+}
+.stock-search { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.stock-search label { display: grid; gap: 6px; flex: 1 1 210px; min-width: 0; font-weight: 700; }
+.stock-search label:first-child { flex: 2 1 300px; }
+.stock-search :is(input, select, button) {
+  width: 100%; min-width: 0; border: 1px solid #9dbeb8; border-radius: 8px;
+  background: white; padding: 10px; font: inherit; font-weight: 400; color: #183b4b;
+}
+.stock-search button { width: auto; color: #176e65; cursor: pointer; }
+.stock-lookup p { margin: 10px 0 0; color: #355e59; }
+.stock-lookup .bi-table { margin-top: 10px; max-height: 42vh; }
+.stock-lookup strong { color: #12685c; }
+@media print { .stock-lookup { display: none; } }

@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import type { StockResult } from "@/lib/erpnext-stock";
 import { itemCategory, itemUnit } from "@/lib/sales-analysis";
+import { stockSearch } from "@/lib/stock-search";
 import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, reportSourceLabel, type CacheInfo } from "../ReportPresentation";
 import StockTransferSuggestions from "./StockTransferSuggestions";
 
@@ -10,14 +11,14 @@ const reports = [["Stock Balance", "رصيد المخزون"], ["Stock Ageing", 
 const number = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 });
 
 export default function StockWorkspace({ branches }: { branches: { id: string; name: string; configured: boolean }[] }) {
-  const today = new Date().toISOString().slice(0, 10);
-  const initial = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
   const [branch, setBranch] = useState(branches[0].id);
   const [report, setReport] = useState("Stock Balance");
-  const [from, setFrom] = useState(initial);
-  const [to, setTo] = useState(today);
+  const [from, setFrom] = useState(() => new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10));
+  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [warehouse, setWarehouse] = useState("");
   const [item, setItem] = useState("");
+  const [search, setSearch] = useState("");
+  const [loadedWarehouse, setLoadedWarehouse] = useState("");
   const [category, setCategory] = useState("الكل");
   const [movement, setMovement] = useState("all");
   const [minimum, setMinimum] = useState(0);
@@ -29,7 +30,10 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
   const [error, setError] = useState("");
   const [snapshot, setSnapshot] = useState({ branch, report, from, to });
   const columns = (result?.columns ?? []).filter(column => visibleFields.includes(column.fieldname));
+  const matches = stockSearch(search, loadedWarehouse);
+  const warehouseNames = [...new Set((result?.rows ?? []).map(row => String(row.warehouse || "")).filter(Boolean))];
   const rows = (result?.rows ?? []).filter(row => {
+    if (!matches(row)) return false;
     const code = { entity: row.item_code, stock_uom: row.stock_uom };
     const categoryMatches = category === "الكل" || itemCategory(code) === category;
     const balance = Number(row.bal_qty);
@@ -48,6 +52,7 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
       const selected = report === "Stock Balance" ? data.columns.filter((c: { fieldname: string }) => preferred.includes(c.fieldname)) : data.columns;
       setVisibleFields((selected.length ? selected : data.columns).map((c: { fieldname: string }) => c.fieldname));
       setResult(data); setSnapshot({ branch, report, from, to });
+      setSearch(""); setLoadedWarehouse("");
       setForce(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر جلب المخزون."); }
     finally { setBusy(false); }
@@ -109,6 +114,33 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
     {error && <p role="alert" className="bi-error">{error}</p>}
     {result && <>
       <Freshness cache={result._cache} fetchedAt={result.fetchedAt} />
+      <section className="stock-lookup" aria-label="البحث في الأصناف المحمّلة">
+        <div className="stock-search">
+          <label>البحث باسم الصنف أو الكود
+            <input type="search" value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="اكتب جزءاً من اسم الصنف أو كوده" />
+          </label>
+          {warehouseNames.length > 1 && <label>المستودع ضمن النتائج
+            <select value={loadedWarehouse} onChange={e => setLoadedWarehouse(e.target.value)}>
+              <option value="">كل المستودعات المحمّلة</option>
+              {warehouseNames.map(name => <option key={name}>{name}</option>)}
+            </select>
+          </label>}
+          {(search || loadedWarehouse) && <button type="button" onClick={() => { setSearch(""); setLoadedWarehouse(""); }}>مسح البحث</button>}
+        </div>
+        <p role="status">{rows.length ? `${result.branch} · ${reportNumber(rows.length)} من ${reportNumber(result.rows.length)} صف`
+          : "لا توجد نتائج مطابقة. راجع البحث وفلاتر التقرير."}</p>
+        {snapshot.report === "Stock Balance" && rows.length > 0 && (search.trim() || loadedWarehouse) &&
+          <div className="bi-table report-responsive"><table aria-label="رصيد الأصناف حسب المستودع">
+            <thead><tr><th>اسم الصنف</th><th>المستودع</th><th>كمية الرصيد</th><th>كود الصنف</th></tr></thead>
+            <tbody>{rows.map((row, index) => <tr key={index}>
+              <td data-label="اسم الصنف">{row.item_name || row.item_code || "—"}</td>
+              <td data-label="المستودع">{row.warehouse || "غير محدد"}</td>
+              <td data-label="كمية الرصيد"><strong>{row.bal_qty == null || row.bal_qty === "" ? "—" : reportNumber(Number(row.bal_qty))}</strong> {itemUnit(row)}</td>
+              <td data-label="كود الصنف"><bdi>{row.item_code}</bdi></td>
+            </tr>)}</tbody>
+          </table></div>}
+      </section>
       <ReportBrief title="تحليل المخزون" source={result.branch + " · " + reportSourceLabel(result._cache) + " · " + snapshot.to} date={result.fetchedAt}
         points={snapshot.report === "Stock Balance" ? [
           "عدد صفوف الأصناف المعروضة " + reportNumber(rows.length) + ".",
@@ -131,7 +163,7 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
         </div>
         <p>الكميات معروضة بوحداتها الأصلية، ومنها المتر الطولي والمربع.</p>
         {velocity && <p>التغطية تستخدم مبيعات الصنف في الشركة خلال الفترة ومخزون المستودع المعروض. مبيعات الصنف تشمل جميع مستودعات الشركة.</p>}
-        <StockTransferSuggestions key={result.fetchedAt} stock={result} branches={branches} branch={snapshot.branch} from={snapshot.from} to={snapshot.to} />
+        {!search.trim() && !loadedWarehouse && <StockTransferSuggestions key={result.fetchedAt} stock={result} branches={branches} branch={snapshot.branch} from={snapshot.from} to={snapshot.to} />}
       </>}
       <details className="bi-tools"><summary>اختيار أعمدة التقرير</summary>{result.columns.map(c => <label key={c.fieldname}><input type="checkbox" checked={visibleFields.includes(c.fieldname)} onChange={e => setVisibleFields(current => e.target.checked ? [...current, c.fieldname] : current.filter(f => f !== c.fieldname))} />{c.label}</label>)}</details>
       <div className="bi-tools"><button onClick={() => void excel()}>تصدير Excel</button></div>
