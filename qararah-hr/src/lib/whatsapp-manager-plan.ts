@@ -26,9 +26,12 @@ const clock = new Intl.DateTimeFormat("en-GB", {
 export function localPlan(now: Date) {
   const f = Object.fromEntries(clock.formatToParts(now).map((p) => [p.type, p.value]));
   const minutes = Number(f.hour) * 60 + Number(f.minute);
+  const day = [f.year, f.month, f.day].join("-");
+  // One approved catch-up. Database leases enforce order and spacing across restarts.
+  const recovery = day === "2026-12-31" && minutes >= 720 && minutes < 1320;
   return {
-    day: [f.year, f.month, f.day].join("-"),
-    due: plan.filter((s) => minutes >= s[3] && minutes < 720).map((s) => s[0]),
+    day,
+    due: plan.filter((s) => recovery || (minutes >= s[3] && minutes < 720)).map((s) => s[0]),
   };
 }
 export type Snapshot = { unit: string; day: string; total: number; rows: ReportCell[][]; warnings: string[] };

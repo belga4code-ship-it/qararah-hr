@@ -38,7 +38,10 @@ test("Tripoli slots, eight scopes and no FK", () => {
     assert.equal(localPlan(date(t)).due.length, i),
   );
   assert.equal(localPlan(date("09:29")).due.length, 8);
-  assert.equal(localPlan(date("12:00")).due.length, 0);
+  assert.equal(localPlan(date("12:00")).due.length, 9);
+  assert.equal(localPlan(date("22:00")).due.length, 0);
+  assert.equal(localPlan(new Date("2027-01-01T12:00:00+02:00")).due.length, 0);
+  assert.deepEqual(localPlan(new Date("2027-01-01T07:00:00+02:00")).due, ["gr"]);
 });
 test("full balance before threshold, 20/100 after threshold, totals from all eight same-day snapshots only", () => {
   const data = source([9999, 10000, 10001]);

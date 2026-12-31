@@ -85,7 +85,11 @@ export async function managerTick(now = new Date()) {
     const ready = await update({ state: "sending", snapshot: data, recipient: target.phone }, "preparing");
     if (ready.error || !ready.data) throw Error("Lost claim");
     started = true;
-    await sendManagerPreview(target.phone, caption, image);
+    await sendManagerPreview(target.phone, caption, image, async () => {
+      const ack = await db.from(table).update({ delivered_at: new Date().toISOString() })
+        .eq("token", job.lease).eq("recipient", target.phone).in("state", ["sending", "sent", "unknown"]);
+      if (ack.error) throw Error("Receipt unavailable");
+    });
     const sent = await update({ state: "sent", sent_at: new Date().toISOString() }, "sending");
     if (sent.error || !sent.data) throw Error("Confirmation unavailable");
   } catch {
