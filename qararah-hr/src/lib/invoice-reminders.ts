@@ -25,7 +25,7 @@ function request(age: number) {
   return "ارفع الحالة للإدارة اليوم مع آخر إجراء وموعد السداد المقترح.";
 }
 
-export function invoiceReminders(branch: string, today: string, bills: OpenBill[]) {
+export function invoiceReminders(branch: string, today: string, bills: OpenBill[], tameerTest = false) {
   const now = calendar(today);
   if (!Number.isFinite(now)) throw Error("Invalid day");
   const groups = new Map<string, { name: string; items: Due[] }>();
@@ -50,6 +50,7 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
       continue;
     }
     const days = (now - posted) / 86400000;
+    if (tameerTest && ![15, 30, 45].includes(days)) continue;
     if (days < 15 || days % 15 !== 0 || Math.round(value * 1000) <= 0) continue;
     const group = groups.get(bill.customer) ?? {
       name: clean(bill.customer_name || bill.customer),
@@ -63,6 +64,15 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
   const ordered = [...groups.values()]
     .map((g) => ({ ...g, items: g.items.sort((a, b) => b.days - a.days) }))
     .sort((a, b) => b.items[0].days - a.items[0].days);
+  if (tameerTest) {
+    // Put a representative of each available age in the first test message.
+    const sample = new Set<typeof ordered[number]>();
+    for (const age of [45, 30, 15]) {
+      const client = ordered.find(g => g.items.some(item => item.days === age));
+      if (client) sample.add(client);
+    }
+    ordered.sort((a, b) => Number(sample.has(b)) - Number(sample.has(a)));
+  }
   const managers: string[] = [];
   const header = "متابعة التحصيل · " + branch + "\n" + today + " · الأيام من تاريخ إصدار الفاتورة";
   let message = header,

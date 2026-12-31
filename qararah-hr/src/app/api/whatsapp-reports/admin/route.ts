@@ -62,7 +62,7 @@ export async function POST(request: Request) {
       return Response.json({error:"قراءة ERPNext غير مفعلة."}, {status:403});
     try {
       const { previewInvoices } = await import("@/lib/preview-invoice-reminders");
-      const result = await previewInvoices(input.branch);
+      const result = await previewInvoices(input.branch, input.tameerTest === true);
       if (!result) return Response.json({error:"اختر فرعًا من القائمة."},{status:400});
       return Response.json(result,{headers:{"Cache-Control":"private, no-store"}});
     } catch {

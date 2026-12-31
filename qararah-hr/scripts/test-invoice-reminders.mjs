@@ -149,7 +149,7 @@ test("Tameer one-off rechecks the registered manager, content and unique reserva
     "./whatsapp-manager-plan": { plan: [["combined"], ["tameer"]], localPlan: () => ({ day }) },
     "@/lib/supabase/admin": { createAdminClient: () => db },
     "./whatsapp-manager-schedule": { destination: async (_, slot) => ({ phone: slot[0] }) },
-    "./preview-invoice-reminders": { previewInvoices: async id => ({ today: day, managers: [id, "other"] }) },
+    "./preview-invoice-reminders": { previewInvoices: async (id, exact) => ({ today: day, managers: [exact ? id : "all", "other"] }) },
     "./whatsapp-qr-runtime": { sendQrText: async (phone, text) => sends.push([phone, text]) },
   });
   assert.ok(await testTameer("tameer"));
@@ -159,4 +159,16 @@ test("Tameer one-off rechecks the registered manager, content and unique reserva
   assert.equal(await testTameer("tameer"), null);
   assert.ok(await testTameer("tameer"));
   assert.deepEqual(sends, [["tameer", "اختبار ببيانات حقيقية · عينة للمراجعة فقط\ntameer"]]);
+});
+test("Tameer sample covers today's exact 15, 30 and 45 day invoices only", () => {
+  const rows = [14, 15, 16, 29, 30, 31, 44, 45, 46, 60, 75, 90].map(n => bill(n));
+  rows.push(...Array.from({length: 12}, (_, i) => bill(45, 100+i)));
+  rows.push({...bill(30, 222), outstanding_amount: 0});
+  const data = invoiceReminders("التعمير", day, rows, true);
+  assert.equal(data.invoices, 15);
+  assert.equal(data.customers, 15);
+  for (const age of [15, 30, 45]) assert.ok(data.managers[0].includes("INV-" + age + " "));
+  assert.doesNotMatch(data.managers.join(" "), /INV-(14|16|29|31|44|46|60|75|90|222) /);
+  assert.equal(invoiceReminders("التعمير", day, [bill(60)], true).managers.length, 0);
+  assert.equal(invoiceReminders("التعمير", day, [bill(60)]).invoices, 1);
 });

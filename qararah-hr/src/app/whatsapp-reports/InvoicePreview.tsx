@@ -9,6 +9,8 @@ export default function InvoicePreview() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [index, setIndex] = useState(0);
+  const [exact, setExact] = useState(true);
+  const tameerTest = branch === "tameer" && exact;
   const [sent, setSent] = useState(false);
   async function sendTest() {
     if (!data || !window.confirm("إرسال أول رسالة ببيانات حقيقية لمحمد فوزي فقط على الرقم المنتهي بـ6075؟")) return;
@@ -38,7 +40,7 @@ export default function InvoicePreview() {
       const response = await fetch("/api/whatsapp-reports/admin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "invoice_reminders_preview", branch }),
+        body: JSON.stringify({ action: "invoice_reminders_preview", branch, tameerTest }),
       });
       const result = await response.json();
       if (response.ok) setData(result);
@@ -80,6 +82,16 @@ export default function InvoicePreview() {
             ))}
           </select>
         </label>
+        {branch === "tameer" && (
+          <label>
+            <input type="checkbox" checked={exact} disabled={busy} onChange={e => {
+              setExact(e.target.checked);
+              setData(null);
+              setError("");
+            }} />
+            اختبار التعمير فقط · فواتير أكملت اليوم 15 أو 30 أو 45 يومًا بالضبط. الإرسال لأول رسالة فقط.
+          </label>
+        )}
         <button className={styles.primaryButton} disabled={busy} onClick={preview}>
           {busy ? "جارٍ جلب الفواتير…" : "معاينة تنبيهات اليوم"}
         </button>
@@ -105,7 +117,7 @@ export default function InvoicePreview() {
                   </select>
                 </label>
                 <pre className={styles.previewBox}>{messages[index]}</pre>
-                {branch === "tameer" && index === 0 && !data.invalid && (
+                {tameerTest && index === 0 && !data.invalid && (
                   sent ? <p role="status">أُرسلت رسالة الاختبار للبوت. تحقق من وصولها للمدير.</p> :
                   <button className={styles.primaryButton} disabled={busy} onClick={sendTest}>
                     إرسال اختبار واحد لمدير التعمير · 6075

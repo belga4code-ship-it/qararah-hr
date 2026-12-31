@@ -15,7 +15,7 @@ export async function testTameer(expected: string) {
   if (!target || createHash("sha256").update(target.phone).digest("hex") !==
     "fee50bd6ef3fc7a0cbeb31a9f23167a05e82723c874ce2cb6980ce9265113d38")
     return "تحقق من اتصال البوت وصلاحية مدير التعمير ورقمه.";
-  const preview = await previewInvoices("tameer");
+  const preview = await previewInvoices("tameer", true);
   if (!preview || preview.invalid || preview.today !== localPlan(new Date()).day ||
     preview.managers[0] !== expected) return "تغيرت بيانات الفواتير أو لم تكتمل. أعد المعاينة.";
   const logs = () => db.from("whatsapp_report_logs");
