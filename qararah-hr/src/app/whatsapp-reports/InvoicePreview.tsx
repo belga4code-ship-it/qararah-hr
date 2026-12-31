@@ -1,37 +1,47 @@
 "use client";
-import { useState } from "react";
+import Image from "next/image";
+import { useState, useRef } from "react";
 import { reminderBranches, type invoiceReminders } from "@/lib/invoice-reminders";
 import styles from "./workspace-classes";
 
 export default function InvoicePreview() {
   const [branch, setBranch] = useState("sabaa");
-  const [data, setData] = useState<ReturnType<typeof invoiceReminders> | null>(null);
+  const [data, setData] = useState<(ReturnType<typeof invoiceReminders> & { image: string | null }) | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [index, setIndex] = useState(0);
   const [exact, setExact] = useState(true);
   const tameerTest = branch === "tameer" && exact;
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState(0);
+  const sending = useRef(false);
   async function sendTest() {
-    if (!data || !window.confirm("إرسال أول رسالة ببيانات حقيقية لمحمد فوزي فقط على الرقم المنتهي بـ6075؟")) return;
+    if (!data?.image || !tameerTest || index !== 0 || busy || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setError("");
     try {
       const response = await fetch("/api/whatsapp-reports/admin", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Tameer-Test": "1" },
-        body: JSON.stringify({ action: "tameer_invoice_test", branch, expected: data.managers[0] }),
+        body: JSON.stringify({
+          action: "tameer_invoice_test",
+          branch,
+          expected: data.managers[0],
+          requestId: crypto.randomUUID(),
+        }),
       });
       const result = await response.json();
-      if (response.ok && result.sent) setSent(true);
+      if (response.ok && result.sent) setSent((n) => n + 1);
       else setError(result.error);
     } catch {
       setError("تعذر تأكيد الإرسال. راجع السجل وواتساب.");
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
-  async function preview() {
+  async function preview(selected = 0) {
+    setSent(0);
     setError("");
     setData(null);
     setIndex(0);
@@ -40,11 +50,13 @@ export default function InvoicePreview() {
       const response = await fetch("/api/whatsapp-reports/admin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "invoice_reminders_preview", branch, tameerTest }),
+        body: JSON.stringify({ action: "invoice_reminders_preview", branch, tameerTest, index: selected }),
       });
       const result = await response.json();
-      if (response.ok) setData(result);
-      else setError(result.error);
+      if (response.ok) {
+        setIndex(result.index);
+        setData(result);
+      } else setError(result.error);
     } catch {
       setError("تعذر تحميل المعاينة.");
     } finally {
@@ -58,8 +70,8 @@ export default function InvoicePreview() {
         <div>
           <h2>متابعة الفواتير كل 15 يومًا</h2>
           <p>
-            المعاينة لا ترسل رسائل تلقائيًا. تظهر الفواتير المفتوحة التي أكملت اليوم 15 أو 30 أو 45 يومًا وهكذا من تاريخ إصدار
-            الفاتورة بتوقيت ليبيا.
+            المعاينة لا ترسل رسائل تلقائيًا. تظهر الفواتير المفتوحة التي أكملت اليوم 15 أو 30 أو 45 يومًا وهكذا من
+            تاريخ إصدار الفاتورة بتوقيت ليبيا.
           </p>
         </div>
       </div>
@@ -84,15 +96,20 @@ export default function InvoicePreview() {
         </label>
         {branch === "tameer" && (
           <label>
-            <input type="checkbox" checked={exact} disabled={busy} onChange={e => {
-              setExact(e.target.checked);
-              setData(null);
-              setError("");
-            }} />
+            <input
+              type="checkbox"
+              checked={exact}
+              disabled={busy}
+              onChange={(e) => {
+                setExact(e.target.checked);
+                setData(null);
+                setError("");
+              }}
+            />
             اختبار التعمير فقط · فواتير أكملت اليوم 15 أو 30 أو 45 يومًا بالضبط. الإرسال لأول رسالة فقط.
           </label>
         )}
-        <button className={styles.primaryButton} disabled={busy} onClick={preview}>
+        <button className={styles.primaryButton} disabled={busy} onClick={() => preview()}>
           {busy ? "جارٍ جلب الفواتير…" : "معاينة تنبيهات اليوم"}
         </button>
         {error && <p role="alert">{error}</p>}
@@ -108,7 +125,7 @@ export default function InvoicePreview() {
               <>
                 <label>
                   اختيار الرسالة
-                  <select disabled={busy} value={index} onChange={(e) => setIndex(Number(e.target.value))}>
+                  <select disabled={busy} value={index} onChange={(e) => preview(Number(e.target.value))}>
                     {messages.map((_, i) => (
                       <option key={i} value={i}>
                         رسالة {i + 1} لمدير الفرع
@@ -117,15 +134,37 @@ export default function InvoicePreview() {
                   </select>
                 </label>
                 <div className={styles.previewBox}>
-                  <pre dir="rtl">{messages[index].split(/(\*[^*\n]+\*)/g).map((part, i) =>
-                    i % 2 ? <strong key={i}>{part.slice(1, -1)}</strong> : part
-                  )}</pre>
+                  {data.image && (
+                    <Image
+                      unoptimized
+                      src={"data:image/png;base64," + data.image}
+                      alt={"ملخص فواتير الرسالة " + (index + 1) + " · " + data.branch}
+                      width={1080}
+                      height={568 + 154 * data.summaries[index].rows.length}
+                      style={{ display: "block", width: "100%", maxWidth: 540, height: "auto", margin: "auto" }}
+                    />
+                  )}
+                  <pre dir="rtl">
+                    {messages[index]
+                      .split(/(\*[^*\n]+\*)/g)
+                      .map((part, i) => (i % 2 ? <strong key={i}>{part.slice(1, -1)}</strong> : part))}
+                  </pre>
                 </div>
                 {tameerTest && index === 0 && !data.invalid && (
-                  sent ? <p role="status">أُرسلت رسالة الاختبار للبوت. تحقق من وصولها للمدير.</p> :
-                  <button className={styles.primaryButton} disabled={busy} onClick={sendTest}>
-                    إرسال اختبار واحد لمدير التعمير · 6075
-                  </button>
+                  <div>
+                    <p>كل ضغطة ترسل الصورة والتفاصيل أعلاه لمحمد فوزي فقط على واتساب.</p>
+                    <button
+                      type="button"
+                      className={styles.primaryButton}
+                      disabled={busy || !data.image}
+                      onClick={sendTest}
+                    >
+                      {busy ? "جارٍ الإرسال…" : "إرسال اختبار بالصورة لمدير التعمير · 6075"}
+                    </button>
+                    {sent > 0 && !error && (
+                      <p role="status">أُرسل الاختبار عبر البوت. عدد الإرسالات من هذه المعاينة {sent}.</p>
+                    )}
+                  </div>
                 )}
               </>
             ) : (

@@ -8,7 +8,7 @@ export type OpenBill = {
   party_account_currency: string;
 };
 
-type Due = { id: string; days: number; remaining: string };
+type Due = { id: string; days: number; remaining: string; unit: string; mills: number };
 const clean = (text: string) => text.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/gu, " ").trim();
 function calendar(date: string) {
   const ms = Date.parse(date);
@@ -23,6 +23,25 @@ function request(age: number) {
   if (age === 60) return "متابعة عاجلة. راجع سبب عدم السداد واتفق على خطة تحصيل.";
   if (age === 75) return "راجع خطة التحصيل اليوم ووثّق نتيجة الاتصال.";
   return "ارفع الحالة للإدارة اليوم مع آخر إجراء وموعد السداد المقترح.";
+}
+
+type Counts = { customers: number; invoices: number; balances: { unit: string; value: number }[] };
+export type InvoiceSummary = Counts & {
+  branch: string;
+  today: string;
+  test: boolean;
+  rows: (Counts & { age: number; label: string })[];
+};
+function ageLabel(age: number) {
+  return age === 15
+    ? "تذكير بالسداد"
+    : age === 30
+      ? "متابعة السداد"
+      : age >= 90
+        ? "رفع للإدارة"
+        : age === 75
+          ? "مراجعة خطة التحصيل"
+          : "متابعة عاجلة";
 }
 
 export function invoiceReminders(branch: string, today: string, bills: OpenBill[], tameerTest = false) {
@@ -58,7 +77,7 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
     };
     const remaining =
       value.toLocaleString("en-US", { maximumFractionDigits: 3 }) + " " + (unit === "LYD" ? "د.ل" : unit);
-    group.items.push({ id: clean(bill.name), remaining, days });
+    group.items.push({ id: clean(bill.name), remaining, days, unit, mills: Math.round(value * 1000) });
     groups.set(bill.customer, group);
   }
   const ordered = [...groups.values()]
@@ -66,28 +85,55 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
     .sort((a, b) => b.items[0].days - a.items[0].days);
   if (tameerTest) {
     // Put a representative of each available age in the first test message.
-    const sample = new Set<typeof ordered[number]>();
+    const sample = new Set<(typeof ordered)[number]>();
     for (const age of [45, 30, 15]) {
-      const client = ordered.find(g => g.items.some(item => item.days === age));
+      const client = ordered.find((g) => g.items.some((item) => item.days === age));
       if (client) sample.add(client);
     }
     ordered.sort((a, b) => Number(sample.has(b)) - Number(sample.has(a)));
   }
   const managers: string[] = [];
+  const summaries: InvoiceSummary[] = [];
+  let page: { customer: number; item: Due }[] = [];
+  function finish(message: string) {
+    const rows = new Map<number, typeof page>();
+    for (const entry of page) {
+      const age = entry.item.days;
+      if (!rows.has(age)) rows.set(age, []);
+      rows.get(age)!.push(entry);
+    }
+    function totals(entries: typeof page) {
+      const amounts = new Map<string, number>();
+      for (const { item } of entries) amounts.set(item.unit, (amounts.get(item.unit) ?? 0) + item.mills);
+      return {
+        customers: new Set(entries.map((e) => e.customer)).size,
+        invoices: entries.length,
+        balances: Array.from(amounts, ([unit, mills]) => ({ unit, value: mills / 1000 })),
+      };
+    }
+    summaries.push({
+      branch,
+      today,
+      test: tameerTest,
+      ...totals(page),
+      rows: Array.from(rows, ([age, entries]) => ({ age, label: ageLabel(age), ...totals(entries) })),
+    });
+    managers.push(message);
+    page = [];
+  }
   const date = today.split("-").reverse().join("/");
   const header = `📊 *متابعة التحصيل – ${branch}*\n📅 \u2066${date}\u2069\nالأيام من تاريخ إصدار الفاتورة`;
   for (let start = 0; start < ordered.length; start += 10) {
     // Pick distinct customers first, then group their invoices by age within this message.
     const batch = ordered.slice(start, start + 10);
-    const ages = new Set(batch.flatMap(g => g.items.map(item => item.days)));
+    const ages = new Set(batch.flatMap((g) => g.items.map((item) => item.days)));
     let message = header;
     for (const age of [...ages].sort((a, b) => b - a)) {
-      const label = age === 15 ? "تذكير بالسداد" : age === 30 ? "متابعة السداد" :
-        age >= 90 ? "رفع للإدارة" : age === 75 ? "مراجعة خطة التحصيل" : "متابعة عاجلة";
+      const label = ageLabel(age);
       const color = age === 15 ? "🟢" : age === 30 ? "🟠" : "🔴";
       const section = `\n\n${color} *${age} يومًا – ${label}*\n📞 ${request(age)}`;
       let first = true;
-      for (const { name, items } of batch) {
+      for (const [customer, { name, items }] of batch.entries()) {
         let showName = true;
         for (const item of items) {
           if (item.days !== age) continue;
@@ -95,22 +141,24 @@ export function invoiceReminders(branch: string, today: string, bills: OpenBill[
           const line = `\n💰 المتبقي ${item.remaining}\n📄 \u2066${item.id}\u2069`;
           const addition = (first ? section : "") + (showName ? client : "") + line;
           if (message.length + addition.length > 3800 && message !== header) {
-            managers.push(message);
+            finish(message);
             message = header + section + client + line;
           } else {
             message += addition;
           }
+          page.push({ customer, item });
           first = showName = false;
         }
       }
     }
-    managers.push(message);
+    finish(message);
   }
   return {
     branch,
     today,
     customers: ordered.length,
     managers,
+    summaries,
     invalid,
     invoices: ordered.reduce((n, g) => n + g.items.length, 0),
   };

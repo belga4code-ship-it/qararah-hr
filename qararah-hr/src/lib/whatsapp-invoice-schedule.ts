@@ -2,7 +2,8 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { plan, localPlan } from "./whatsapp-manager-plan";
 import { destination } from "./whatsapp-manager-schedule";
-import { sendQrText } from "./whatsapp-qr-runtime";
+import { invoiceImage } from "./invoice-summary-image";
+import { sendManagerPreview } from "./whatsapp-qr-runtime";
 import { previewInvoices } from "./preview-invoice-reminders";
 
 const clock = new Intl.DateTimeFormat("en-GB", {
@@ -59,9 +60,10 @@ export async function sendInvoiceBatch(now = new Date()) {
   if (!result.managers.length) return;
   let sent = 0;
   try {
-    for (const text of result.managers) {
+    for (const [i, text] of result.managers.entries()) {
+      const image = await invoiceImage(result.summaries[i]);
       if (!(await allowed())) throw Error("Scope changed");
-      await sendQrText(target.phone, text);
+      await sendManagerPreview(target.phone, text, image);
       sent++;
     }
   } finally {

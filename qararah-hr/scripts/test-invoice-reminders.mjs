@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import sharp from "sharp";
+import {randomUUID} from "node:crypto";
+import {join} from "node:path";
 import { invoiceReminders, reminderBranches } from "../src/lib/invoice-reminders.ts";
 
 const day = "2026-12-31";
@@ -117,7 +120,8 @@ test("eight managers' slots, disabled by default, scoped manager only and no rep
     "@/lib/supabase/admin": { createAdminClient: () => db },
     "./whatsapp-manager-schedule": { destination: async (_, slot) => ({ phone: slot[2] }) },
     "./preview-invoice-reminders": { previewInvoices: async () => preview([bill(15)]) },
-    "./whatsapp-qr-runtime": { sendQrText: async (phone) => sends.push(phone) },
+    "./invoice-summary-image":{invoiceImage:async summary => Buffer.from(String(summary.invoices))},
+    "./whatsapp-qr-runtime": { sendManagerPreview: async (phone,caption,image) => {assert.equal(image.toString(),"1");sends.push(phone);} },
   });
   assert.equal(reminderWindow(new Date(day + "T12:00+02:00")), undefined);
   await sendInvoiceBatch();
@@ -127,17 +131,17 @@ test("eight managers' slots, disabled by default, scoped manager only and no rep
   await sendInvoiceBatch();
   assert.deepEqual(sends, ["sabaa"]);
 });
-test("Tameer one-off rechecks the registered manager, content and unique reservation", async t => {
+test("Tameer per-click test rechecks the registered manager, content and unique reservation", async t => {
   const old = process.env;
   process.env = { ...old, WHATSAPP_ERP_READ_ONLY_CONFIRMED: "true" };
   t.after(() => { process.env = old; });
   const sends = [];
-  let match = false, claimed = false;
+  let match = false; const claims=new Set(); const click=randomUUID();
   const db = { from: () => ({
-    insert() { return this; }, select() { return this; },
+    insert(row) { this.key=row.message_id;return this; }, select() { return this; },
     single() {
-      if (claimed) return { error: { code: "23505" } };
-      claimed = true;
+      if (claims.has(this.key)) return { error: { code: "23505" } };
+      claims.add(this.key);
       return { data: { id: 1 } };
     },
     update() { return this; }, eq() { return {}; },
@@ -149,16 +153,21 @@ test("Tameer one-off rechecks the registered manager, content and unique reserva
     "./whatsapp-manager-plan": { plan: [["combined"], ["tameer"]], localPlan: () => ({ day }) },
     "@/lib/supabase/admin": { createAdminClient: () => db },
     "./whatsapp-manager-schedule": { destination: async (_, slot) => ({ phone: slot[0] }) },
-    "./preview-invoice-reminders": { previewInvoices: async (id, exact) => ({ today: day, managers: [exact ? id : "all", "other"] }) },
-    "./whatsapp-qr-runtime": { sendQrText: async (phone, text) => sends.push([phone, text]) },
+    "./preview-invoice-reminders": { previewInvoices: async (id, exact) => ({ today: day, summaries:["sample"], managers: [exact ? id : "all", "other"] }) },
+    "./invoice-summary-image":{invoiceImage:async summary => Buffer.from(summary)},
+    "./whatsapp-qr-runtime": { sendManagerPreview: async (phone, text,image) => {assert.equal(image.toString(),"sample");sends.push([phone, text]);} },
   });
-  assert.ok(await testTameer("tameer"));
+  assert.ok(await testTameer("tameer",click));
   match = true;
-  assert.ok(await testTameer("changed"));
-  assert.equal(claimed, false);
-  assert.equal(await testTameer("tameer"), null);
-  assert.ok(await testTameer("tameer"));
+  assert.ok(await testTameer("changed",click));
+  assert.equal(claims.size, 0);
+  assert.equal(await testTameer("tameer",click), null);
+  assert.ok(await testTameer("tameer",click));
   assert.deepEqual(sends, [["tameer", "اختبار ببيانات حقيقية · عينة للمراجعة فقط\ntameer"]]);
+  assert.equal(await testTameer("tameer",randomUUID()),null);
+  assert.equal(sends.length,2);
+  assert.ok(await testTameer("tameer",""));
+  assert.equal(sends.length,2);
 });
 test("Tameer sample covers today's exact 15, 30 and 45 day invoices only", () => {
   const rows = [14, 15, 16, 29, 30, 31, 44, 45, 46, 60, 75, 90].map(n => bill(n));
@@ -184,4 +193,32 @@ test("long lists preserve amounts and headings on every continuation", () => {
   assert.ok(managers.length > 1);
   assert.ok(managers.every(m => m.length <= 3800 && m.includes("🟠") && m.includes("حساب A")));
   assert.equal(new Set(managers.join("").match(/INV-\d+/g)).size, 130);
+});
+test("page totals count distinct customers, separate currencies and never include another page", () => {
+ const result=preview([bill(45,1,"a"),bill(45,2,"a"),{...bill(30,3,"a"),party_account_currency:"USD"},...Array.from({length:10},(_,i)=>bill(15,100+i))]);
+ const [first,last]=result.summaries;
+ assert.equal(first.customers,10);
+ assert.equal(first.invoices,12);
+ assert.deepEqual(first.balances,[{unit:"LYD",value:2755.5},{unit:"USD",value:250.5}]);
+ assert.deepEqual(first.rows.map(r=>[r.age,r.customers,r.invoices]),[[45,1,2],[30,1,1],[15,9,9]]);
+ assert.equal(last.invoices,1);
+ const long=preview(Array.from({length:130},(_,i)=>bill(45,i,"A")));
+ assert.deepEqual(long.summaries.map(s=>s.invoices),long.managers.map(m=>m.match(/INV-/g).length));
+});
+test("approved Tameer sample renders one real PNG for its 12 invoices", async () => {
+ const rows=[382,4374,350,1197,3039,2207,7058,130,320,2558,3765,165520].map((v,i)=>({
+  ...bill(i<9?45:i===11?15:30,i,"c"+(i===5?4:i===9?1:i)),outstanding_amount:v,
+ }));
+ const [summary]=invoiceReminders("التعمير",day,rows,true).summaries;
+ assert.equal(summary.customers,10);
+ assert.equal(summary.invoices,12);
+ assert.equal(summary.balances[0].value,190900);
+ assert.deepEqual(summary.rows.map(r=>r.balances[0].value),[19057,6323,165520]);
+ const {invoiceImage}=load("invoice-summary-image",{
+   "node:path":{join},sharp:{default:sharp},"./whatsapp-report-queue":{serializeReport:fn=>fn()},
+ });
+ const png=await invoiceImage(summary);
+ const {width,height,format}=await sharp(png).metadata();
+ assert.deepEqual([width,height,format],[1080,1030,"png"]);
+ if(process.env.SAVE_INVOICE_SAMPLE) await sharp(png).toFile(process.env.SAVE_INVOICE_SAMPLE);
 });

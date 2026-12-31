@@ -51,7 +51,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "طلب غير صالح." }, { status: 400 });
     try {
       const { testTameer } = await import("@/lib/tameer-invoice-test");
-      const error = await testTameer(input.expected);
+      const error = await testTameer(input.expected, input.requestId);
       return error ? Response.json({ error }, { status: 409 }) : Response.json({ sent: true });
     } catch {
       return Response.json({ error: "تعذر تأكيد الإرسال. راجع السجل وواتساب قبل إعادة المحاولة." }, { status: 502 });
@@ -64,7 +64,10 @@ export async function POST(request: Request) {
       const { previewInvoices } = await import("@/lib/preview-invoice-reminders");
       const result = await previewInvoices(input.branch, input.tameerTest === true);
       if (!result) return Response.json({error:"اختر فرعًا من القائمة."},{status:400});
-      return Response.json(result,{headers:{"Cache-Control":"private, no-store"}});
+      const { invoiceImage } = await import("@/lib/invoice-summary-image");
+      const index = Number.isInteger(input.index) && input.index >= 0 && input.index < result.summaries.length ? input.index : 0;
+      const image = result.summaries[index] ? (await invoiceImage(result.summaries[index])).toString("base64") : null;
+      return Response.json({ ...result, image, index },{headers:{"Cache-Control":"private, no-store"}});
     } catch {
       return Response.json({error:"تعذرت قراءة الفواتير. راجع اتصال الفرع وصلاحيات القراءة."},{status:502});
     }
