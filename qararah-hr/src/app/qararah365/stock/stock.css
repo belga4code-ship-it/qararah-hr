@@ -29,5 +29,9 @@
 .stock-search button { width: auto; color: #176e65; cursor: pointer; }
 .stock-lookup p { margin: 10px 0 0; color: #355e59; }
 .stock-lookup .bi-table { margin-top: 10px; max-height: 42vh; }
+@media screen and (max-width: 700px) {
+  .stock-lookup .bi-table { max-height: 60svh; overflow: auto; }
+  .stock-lookup td[data-label]::before { max-width: 45%; }
+}
 .stock-lookup strong { color: #12685c; }
 @media print { .stock-lookup { display: none; } }

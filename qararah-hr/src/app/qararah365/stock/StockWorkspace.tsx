@@ -152,7 +152,7 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
             <tbody>{rows.map((row, index) => <tr key={index}>
               <td data-label="اسم الصنف">{row.item_name || row.item_code || "—"}</td>
               <td data-label="المستودع">{row.warehouse || "غير محدد"}</td>
-              <td data-label="كمية الرصيد"><strong>{row.bal_qty == null || row.bal_qty === "" ? "—" : reportNumber(Number(row.bal_qty))}</strong> {itemUnit(row)}</td>
+              <td data-label="كمية الرصيد"><span><strong>{row.bal_qty == null || row.bal_qty === "" ? "—" : reportNumber(Number(row.bal_qty))}</strong> {itemUnit(row)}</span></td>
               <PriceCells prices={invoices.prices.get(String(row.item_code))} />
               <td data-label="كود الصنف"><bdi>{row.item_code}</bdi></td>
             </tr>)}</tbody>
