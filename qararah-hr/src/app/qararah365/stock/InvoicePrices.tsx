@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { priceKey } from "@/lib/stock-review";
 import { priceBatchSize, type ItemPrices } from "@/lib/stock-invoice-prices";
 
 export const priceHeaders = ["سعر آخر شراء", "سعر آخر فاتورة بيع", "تاريخ آخر فاتورة بيع"];
@@ -21,14 +22,16 @@ export function PriceCells({ prices }: { prices?: ItemPrices }) {
     <td key={priceHeaders[i]} data-label={priceHeaders[i]}><bdi>{value}</bdi></td>)}</>;
 }
 
-export function useInvoicePrices(branch: string, to: string, codes: string[]) {
+export function useInvoicePrices(to: string, items: { branch: string; code: string }[]) {
   const [prices, setPrices] = useState(new Map<string, ItemPrices>());
-  const missing = codes.filter(code => !prices.has(code));
+  const missing = items.filter(item => !prices.has(priceKey(item.branch, item.code)));
+  const branch = missing[0]?.branch ?? "";
+  const codes = [...new Set(missing.filter(item => item.branch === branch).map(item => item.code))];
   const params = new URLSearchParams({ branch, to });
   let size = 0;
-  for (const code of missing.slice(0, priceBatchSize)) {
+  for (const code of codes.slice(0, priceBatchSize)) {
     size += encodeURIComponent(code).length + 12;
-    if (size > 4600) break;
+    if (size > 4600 && params.has("code")) break;
     params.append("code", code);
   }
   const query = params.has("code") ? params.toString() : "";
@@ -46,16 +49,18 @@ export function useInvoicePrices(branch: string, to: string, codes: string[]) {
       }
       if (!controller.signal.aborted) setPrices(previous => {
         const next = new Map(previous);
-        for (const entry of batch) next.set(entry.code, entry);
+        const received = new Map(batch.map(entry => [entry.code, entry]));
+        for (const code of new URLSearchParams(query).getAll("code"))
+          next.set(priceKey(branch, code), received.get(code) ?? { code, sale: "error", purchase: "error" });
         return next;
       });
     }, 350);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query]);
+  }, [query, branch]);
 
   const failed = (item?: ItemPrices) => item?.sale === "error" || item?.purchase === "error";
   return {
-    prices, loading: !!query, failed: codes.some(code => failed(prices.get(code))),
+    prices, loading: !!query, failed: items.some(({ branch, code }) => failed(prices.get(priceKey(branch, code)))),
     reset: () => setPrices(new Map()),
     retry: () => setPrices(previous => new Map([...previous].filter(([, item]) => !failed(item)))),
   };

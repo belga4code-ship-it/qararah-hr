@@ -28,10 +28,26 @@
 }
 .stock-search button { width: auto; color: #176e65; cursor: pointer; }
 .stock-lookup p { margin: 10px 0 0; color: #355e59; }
-.stock-lookup .bi-table { margin-top: 10px; max-height: 42vh; }
-@media screen and (max-width: 700px) {
-  .stock-lookup .bi-table { max-height: 60svh; overflow: auto; }
-  .stock-lookup td[data-label]::before { max-width: 45%; }
-}
 .stock-lookup strong { color: #12685c; }
 @media print { .stock-lookup { display: none; } }
+.stock-lookup a { display: inline-block; margin-top: 12px; color: #12685c; font-weight: 700; }
+.stock-page .stock-stale { background: #fffbf1; border-color: #eed9ad; }
+.stock-page .stock-stale strong { color: #934813; }
+.stock-page .stock-pages { justify-content: center; }
+#stock-results { scroll-margin-top: 76px; }
+@media screen and (max-width: 700px) {
+  .stock-page .bi-filters, .stock-page .stock-search { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .stock-page .bi-tools label, .stock-page .bi-tools select { min-width: 0; max-width: 100%; }
+  .stock-page .bi-tools select { flex: 1; }
+  .stock-page .bi-tools label { width: 100%; }
+  .stock-page .bi-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .stock-page .bi-cards strong { font-size: 21px; overflow-wrap: anywhere; }
+  .stock-page .report-responsive tr { display: flex; flex-direction: column; padding: 8px; }
+  .stock-page .report-responsive td[data-label]::before { max-width: 44%; }
+  .stock-page .report-responsive td[data-field="item_name"] {
+    order: -3; font-weight: 700; background: #e9f6f2; color: #13584e; border-radius: 7px;
+  }
+  .stock-page td[data-field="_branch"] { order: -2; }
+  .stock-page td[data-field="bal_qty"] { order: -1; color: #12685c; font-weight: 700; }
+  .stock-page .stock-pages { position: sticky; top: 0; z-index: 1; padding: 8px; gap: 8px; }
+}
