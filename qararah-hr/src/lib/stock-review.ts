@@ -36,3 +36,42 @@ export function reviewBalance(rows: StockRow[], to: string, prices: (row: StockR
   }
   return { stale, never, value, missingValue, pending, failed };
 }
+
+function total(rows: StockRow[], field: "bal_qty" | "bal_val") {
+  let sum = 0;
+  for (const row of rows) {
+    const raw = row[field];
+    if (!String(raw ?? "").trim() || !Number.isFinite(Number(raw))) return null;
+    sum += Number(raw);
+  }
+  return sum;
+}
+
+export function compareStock(rows: StockRow[], unitOf: (row: StockRow) => string) {
+  const items = new Map<string, { code: string; unit: string; rows: StockRow[] }>();
+  for (const row of rows) {
+    const code = String(row.item_code ?? "");
+    const unit = unitOf(row);
+    const key = JSON.stringify([code, unit]);
+    const item = items.get(key) ?? { code, unit, rows: [] };
+    item.rows.push(row);
+    items.set(key, item);
+  }
+  return [...items].map(([key, item]) => {
+    const branches = new Map<string, StockRow[]>();
+    for (const row of item.rows) {
+      const id = String(row._branchId ?? "");
+      const entries = branches.get(id) ?? [];
+      entries.push(row);
+      branches.set(id, entries);
+    }
+    const balances = [...branches].map(([id, entries]) => ({
+      id, entries, quantity: total(entries, "bal_qty"), value: total(entries, "bal_val"),
+    })).sort((a, b) => (b.quantity ?? -Infinity) - (a.quantity ?? -Infinity));
+    return {
+      key, code: item.code, unit: item.unit, balances,
+      name: item.rows.find(row => row.item_name)?.item_name ?? "صنف بدون اسم",
+      quantity: total(item.rows, "bal_qty"), value: total(item.rows, "bal_val"),
+    };
+  });
+}

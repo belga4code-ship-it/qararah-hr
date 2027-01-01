@@ -6,7 +6,8 @@ import { combineBalances, priceKey, reviewBalance } from "@/lib/stock-review";
 import type { StockResult, StockRow } from "@/lib/erpnext-stock";
 import { itemCategory, itemUnit } from "@/lib/sales-analysis";
 import { stockSearch } from "@/lib/stock-search";
-import { Freshness, ReportBrief, ReportPrintButtons, reportNumber, reportSourceLabel, type CacheInfo } from "../ReportPresentation";
+import { Freshness, ReportBrief, ReportPrintButtons, reportSourceLabel, type CacheInfo } from "../ReportPresentation";
+import StockComparison from "./StockComparison";
 import StockTransferSuggestions from "./StockTransferSuggestions";
 import { PriceCells, priceHeaders, priceValues, useInvoicePrices } from "./InvoicePrices";
 
@@ -16,10 +17,10 @@ const localDate = (daysAgo = 0) => new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Africa/Tripoli", year: "numeric", month: "2-digit", day: "2-digit",
 }).format(Date.now() - daysAgo * 86400000);
 const reports = [["Stock Balance", "رصيد المخزون"], ["Stock Ageing", "أعمار المخزون"], ["Stock Ledger", "حركات المخزون"]];
-const number = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 3 });
+const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 
 export default function StockWorkspace({ branches }: { branches: { id: string; name: string; configured: boolean }[] }) {
-  const [branch, setBranch] = useState(branches.find(b => b.configured)?.id ?? "");
+  const [branch, setBranch] = useState("all");
   const [report, setReport] = useState("Stock Balance");
   const [from, setFrom] = useState(() => localDate(90));
   const [to, setTo] = useState(() => localDate());
@@ -58,9 +59,13 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
   const combined = snapshot.branch === "all";
   const warehouseLabel = (row: StockRow) => (combined ? row._branch + " · " : "") + String(row.warehouse || "غير محدد");
   const matches = stockSearch(search, "");
+  // The same SKU may be described differently in another branch.
+  const matchedCodes = combined && search.trim()
+    ? new Set(result?.rows.filter(matches).map(row => String(row.item_code))) : null;
   const warehouseNames = [...new Set((result?.rows ?? []).map(row => row.warehouse ? warehouseLabel(row) : "").filter(Boolean))];
   const filtered = (result?.rows ?? []).filter(row => {
-    if (!matches(row) || (loadedWarehouse && loadedWarehouse !== warehouseLabel(row))) return false;
+    if (loadedWarehouse && loadedWarehouse !== warehouseLabel(row)) return false;
+    if (matchedCodes ? !matchedCodes.has(String(row.item_code)) : !matches(row)) return false;
     const code = { entity: row.item_code, stock_uom: row.stock_uom };
     const categoryMatches = category === "الكل" || itemCategory(code) === category;
     const balance = Number(row.bal_qty);
@@ -77,7 +82,9 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
   const invoices = useInvoicePrices(snapshot.to, showPrices ? filtered.filter(row => row.item_code != null)
     .map(row => ({ branch: branchOf(row), code: String(row.item_code) })) : []);
   const pricesFor = (row: StockRow) => invoices.prices.get(priceKey(branchOf(row), String(row.item_code)));
-  const review = reviewBalance(analyze ? filtered : [], snapshot.to, pricesFor);
+  const review = reviewBalance(showPrices ? filtered : [], snapshot.to, pricesFor);
+  const stale = new Set(review.stale);
+  const comparing = balanceReport && Boolean(search.trim() || snapshot.item.trim());
   const rows = !analyze ? filtered : analysis === "stale" ? review.stale : analysis === "never" ? review.never : filtered;
   const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
@@ -120,7 +127,8 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
       const selected = report === "Stock Balance" ? data.columns.filter((c: { fieldname: string }) => preferred.includes(c.fieldname)) : data.columns;
       setVisibleFields((selected.length ? selected : data.columns).map((c: { fieldname: string }) => c.fieldname));
       setResult(data); setSnapshot({ branch, report, from, to, item });
-      setSearch(""); setLoadedWarehouse(""); setMovement("all"); setCategory("الكل"); setAnalysis("off");
+      if (report !== "Stock Balance") setSearch("");
+      setLoadedWarehouse(""); setMovement("all"); setCategory("الكل"); setAnalysis("off");
       setForce(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر جلب المخزون."); }
     finally { setBusy(false); setProgress(""); }
@@ -181,11 +189,14 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
     <header><p className="bi-eyebrow">قرارة 365 — ذكاء الأعمال</p><h1>تحليل المخزون</h1></header>
     <form className="bi-filters" onSubmit={load}>
       <label>الفرع<select value={branch} onChange={e => setBranch(e.target.value)}>{report === "Stock Balance" && <option value="all">جميع الفروع</option>}{branches.map(b => <option key={b.id} value={b.id} disabled={!b.configured}>{b.name}</option>)}</select></label>
-      <label>التقرير<select value={report} onChange={e => { setReport(e.target.value); if (branch === "all") setBranch(branches.find(b => b.configured)?.id ?? ""); }}>{reports.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label>التقرير<select value={report} onChange={e => { setReport(e.target.value); if (e.target.value === "Stock Balance") setBranch("all"); else if (branch === "all") setBranch(branches.find(b => b.configured)?.id ?? ""); }}>{reports.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <label>من<input type="date" required value={from} onChange={e => setFrom(e.target.value)} /></label>
       <label>إلى<input type="date" required value={to} onChange={e => setTo(e.target.value)} /></label>
       <label>المستودع<input value={warehouse} placeholder="كل المستودعات" onChange={e => setWarehouse(e.target.value)} /></label>
-      <label>كود الصنف<input value={item} placeholder="كل الأصناف" onChange={e => setItem(e.target.value)} /></label>
+      {report === "Stock Balance" && !result && <label>البحث باسم الصنف أو الكود
+        <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="كل الأصناف" />
+      </label>}
+      <label>كود الصنف المطابق (اختياري)<input value={item} placeholder="كل الأصناف" onChange={e => setItem(e.target.value)} /></label>
       <label><span><input type="checkbox" checked={force} onChange={e => setForce(e.target.checked)} /> تحديث مباشر</span></label>
       <button disabled={busy || !branches.some(b => (branch === "all" || b.id === branch) && b.configured)}>{busy ? "جارٍ الجلب… " + progress : "جلب التقرير"}</button>
     </form>
@@ -218,7 +229,7 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
           </label>}
           {(search || loadedWarehouse) && <button type="button" onClick={() => { setSearch(""); setLoadedWarehouse(""); setPage(0); }}>مسح البحث</button>}
         </div>
-        <p role="status">{review.pending ? "جارٍ فحص المبيعات · متبقٍ " + review.pending + " صف" : rows.length ? `${result.branch} · ${reportNumber(rows.length)} من ${reportNumber(result.rows.length)} صف`
+        <p role="status">{analyze && review.pending ? "جارٍ فحص المبيعات · متبقٍ " + review.pending + " صف" : rows.length ? `${result.branch} · ${number.format(rows.length)} من ${number.format(result.rows.length)} صف`
           : "لا توجد نتائج مطابقة. راجع البحث وفلاتر التقرير."}</p>
         {snapshot.report === "Stock Balance" && filtered.length > 0 && !lookup && !analyze &&
           <label><input type="checkbox" checked={showAllPrices} onChange={e => setShowAllPrices(e.target.checked)} /> عرض أسعار الفواتير لكل النتائج</label>}
@@ -228,23 +239,25 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
         </p>}
         {analyze && <p>نحسب الرصيد الموجب بتكلفة المخزون حسب آخر بيع بالفرع حتى {snapshot.to}، بصرف النظر عن بداية الفترة.
           بدون فاتورة سابقة · {review.never.length} صف خارج قيمة الراكد.</p>}
-        {(review.failed > 0 || review.missingValue > 0) && <p role="alert">مستبعد من القيمة · تعذّر التحقق من البيع في {review.failed} صف، والتكلفة غير متاحة في {review.missingValue} صف.</p>}
+        {analyze && (review.failed > 0 || review.missingValue > 0) && <p role="alert">مستبعد من القيمة · تعذّر التحقق من البيع في {review.failed} صف، والتكلفة غير متاحة في {review.missingValue} صف.</p>}
+        {comparing && rows.length > 0 && <StockComparison key={search} rows={rows} branch={result.branch}
+          pricesFor={pricesFor} stale={stale} partial={partial || (analyze && (review.pending > 0 || review.failed > 0))} />}
         {rows.length > 0 && <a href="#stock-results">عرض النتائج ↓</a>}
       </section>
       <ReportBrief title="تحليل المخزون" source={[result.branch, scope, sourceLabel, snapshot.to].filter(Boolean).join(" · ")} date={result.fetchedAt}
         points={snapshot.report === "Stock Balance" ? [
           ...(analyze ? ["قيمة الراكد لأكثر من 120 يوماً ضمن البحث · " + staleValue] : []),
-          "عدد صفوف الأصناف المعروضة " + reportNumber(rows.length) + ".",
-          "صفوف برصيد سالب " + reportNumber(rows.filter(r => Number(r.bal_qty) < 0).length) + ".",
-          "صفوف برصيد موجب دون حركة خلال الفترة " + reportNumber(rows.filter(r => Number(r.bal_qty) > 0 && !Number(r.in_qty) && !Number(r.out_qty)).length) + ".",
-        ] : ["عدد صفوف التقرير " + reportNumber(rows.length) + "."]} />
+          "عدد صفوف الأصناف المعروضة " + number.format(rows.length) + ".",
+          "صفوف برصيد سالب " + number.format(rows.filter(r => Number(r.bal_qty) < 0).length) + ".",
+          "صفوف برصيد موجب دون حركة خلال الفترة " + number.format(rows.filter(r => Number(r.bal_qty) > 0 && !Number(r.in_qty) && !Number(r.out_qty)).length) + ".",
+        ] : ["عدد صفوف التقرير " + number.format(rows.length) + "."]} />
       <div className="bi-summary">{result.branch} · {snapshot.from} — {snapshot.to} · {rows.length} صف</div>
       {snapshot.report === "Stock Balance" && <>
         <div className="bi-cards"><article><span>قيمة الرصيد المعروض</span><strong>{number.format(rows.reduce((sum, r) => sum + (Number(r.bal_val) || 0), 0))} د.ل</strong></article>
           {analyze && <article className="stock-stale"><span>قيمة الراكد ضمن البحث · أكثر من 120 يوماً</span>
             <strong>{staleValue}</strong><span>{review.stale.length} صف راكد</span></article>}
         </div>
-        {warehouses.size > 0 && <details><summary>مقارنة المستودعات</summary>
+        {!comparing && warehouses.size > 0 && <details><summary>مقارنة المستودعات</summary>
           <div className="bi-table"><table><thead><tr><th>المستودع</th><th>عدد صفوف الأصناف</th><th>قيمة الرصيد د.ل</th></tr></thead>
             <tbody>{[...warehouses].map(([name, entry]) => <tr key={name}><td>{name}</td><td>{entry.items}</td><td>{number.format(entry.value)}</td></tr>)}</tbody>
           </table></div>
@@ -260,8 +273,8 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
         {!combined && !analyze && !search.trim() && !loadedWarehouse && <StockTransferSuggestions key={result.fetchedAt} stock={result} branches={branches} branch={snapshot.branch} from={snapshot.from} to={snapshot.to} />}
       </>}
       <details className="bi-tools"><summary>اختيار أعمدة التقرير</summary>{result.columns.map(c => <label key={c.fieldname}><input type="checkbox" disabled={c.fieldname === "_branch"} checked={visibleFields.includes(c.fieldname)} onChange={e => setVisibleFields(current => e.target.checked ? [...current, c.fieldname] : current.filter(f => f !== c.fieldname))} />{c.label}</label>)}</details>
-      <div className="bi-tools"><button disabled={invoices.loading || review.pending > 0} onClick={() => void excel()}>تصدير Excel</button></div>
-      <ReportPrintButtons disabled={invoices.loading || review.pending > 0} />
+      <div className="bi-tools"><button disabled={invoices.loading} onClick={() => void excel()}>تصدير Excel</button></div>
+      <ReportPrintButtons disabled={invoices.loading} />
       <section id="stock-results" aria-label="نتائج المخزون">
       {lastPage > 0 && <nav className="bi-tools stock-pages" aria-label="صفحات المخزون">
         <button disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>السابق</button>
@@ -273,7 +286,7 @@ export default function StockWorkspace({ branches }: { branches: { id: string; n
         {snapshot.report === "Stock Balance" && <><th>التصنيف</th><th>الوحدة</th></>}
         {priceColumns}
         {velocity && <><th>كمية مباعة بالشركة</th><th>تغطية بالأيام</th></>}
-      </tr></thead><tbody>{visible.map((row, index) => <tr key={index}>
+      </tr></thead><tbody>{visible.map((row, index) => <tr key={index} className={stale.has(row) ? "unsold" : undefined}>
         {columns.map(c => <td key={c.fieldname} data-field={c.fieldname} data-label={c.label}>{typeof row[c.fieldname] === "number" ? number.format(row[c.fieldname] as number) : row[c.fieldname] ?? "—"}</td>)}
         {snapshot.report === "Stock Balance" && <><td data-label="التصنيف">{itemCategory({ entity: row.item_code })}</td><td data-label="الوحدة">{itemUnit(row)}</td></>}
         {showPrices && <PriceCells prices={pricesFor(row)} />}

@@ -3,7 +3,7 @@ import { priceKey } from "@/lib/stock-review";
 import { priceBatchSize, type ItemPrices } from "@/lib/stock-invoice-prices";
 
 export const priceHeaders = ["سعر آخر شراء", "سعر آخر فاتورة بيع", "تاريخ آخر فاتورة بيع"];
-const rateFormat = new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 6 });
+const rateFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
 
 function display(price: ItemPrices["sale"] | undefined, date = false) {
   if (price === undefined) return "جارٍ الجلب…";

@@ -51,3 +51,22 @@
   .stock-page td[data-field="bal_qty"] { order: -1; color: #12685c; font-weight: 700; }
   .stock-page .stock-pages { position: sticky; top: 0; z-index: 1; padding: 8px; gap: 8px; }
 }
+.stock-comparison { margin-top: 18px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stock-comparison h2 { font-size: 18px; margin: 0; }
+.stock-comparison article { margin-top: 12px; border: 1px solid #c4dfd9; border-radius: 12px; background: white; }
+.stock-comparison article > header { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; padding: 14px; gap: 12px; }
+.stock-comparison h3 { margin: 0 0 4px; font-size: 19px; }
+.stock-comparison header span, .stock-comparison small { color: #47635f; display: block; font-size: 14px; }
+.stock-comparison header strong { font-size: 21px; display: block; }
+.stock-comparison .bi-table { border: 0; max-height: none; }
+.stock-comparison .bi-table :is(th, td) { padding: 12px; font-size: 15px; }
+.stock-comparison button { background: #12685c; color: white; padding: 10px 16px; border: 0; border-radius: 8px; margin-top: 10px; cursor: pointer; }
+.stock-page .bi-table tr.unsold { background: #fff1f0; color: #992222; }
+.stock-page .unsold strong, .stock-page .unsold .unsold-label { color: #992222; }
+@media screen and (max-width: 700px) {
+  .stock-comparison article { padding: 8px; }
+  .stock-comparison article > header { padding: 6px; }
+  .stock-comparison .bi-table tr { margin: 8px 0 0; }
+  .stock-comparison .bi-table td > * { min-width: 0; }
+  .stock-comparison .bi-table td:last-child { border-bottom: 0; }
+}
