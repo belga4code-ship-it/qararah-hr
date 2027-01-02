@@ -29,7 +29,7 @@ const input = load("center-input");
 const day = "2026-03-12";
 const base = { item_group: "الواح رخام", item_code: "A1", item_name: "Dany Royal 60", stock_uom: "m2" };
 const second = { ...base, item_code: "A2", item_name: "Dany Royal 120" };
-function fixture(catalog = [base, second], balances, offline = false, controls = owner) {
+function fixture(catalog = [base, second], balances, offline = false, controls = owner, cryptoModule = modules["node:crypto"]) {
   const calls = [];
   let session;
   const user = {
@@ -142,6 +142,7 @@ function fixture(catalog = [base, second], balances, offline = false, controls =
     },
   });
   const pilot = load("pilot", {
+    "node:crypto": cryptoModule,
     "./supabase/admin": { createAdminClient: () => db },
     "./whatsapp-owner": controls,
     "./whatsapp-center-input": input,
@@ -639,4 +640,41 @@ test("first menu option 3 opens authorized debt branches by number and by tap", 
   assert.doesNotMatch(menu.text, /السبعة/);
   user.allowed_commands = user.allowed_commands.filter(key => !key.startsWith("customer_group_collections"));
   assert.doesNotMatch((await send("00")).text, /مديونية الزبائن/);
+});
+
+test("previous month in sales and report menus, aliases, downloads and revoked access", async () => {
+  const { send, user, click } = fixture();
+  const menu = await send("قسم المبيعات");
+  assert.match(rows(menu)[2].title, /الشهر السابق/);
+  const month = await select(send, menu, 1);
+  assert.match(rows(month)[0].title, /الشهر السابق/);
+  assert.match(rows(month)[1].title, /المندوبين/);
+  assert.match(rows(month)[2].title, /مقارنة الفروع/);
+  assert.match(rows(month)[3].title, /تحميل/);
+  const previous = await select(send, month, 1);
+  assert.deepEqual(previous.imageReport.summary, ["lastMonth", "gr", "sabaa"]);
+  assert.match(rows(previous)[0].title, /مبيعات الشهر/);
+  const download = await select(send, previous, 4);
+  const pdf = await click(download, 0);
+  assert.deepEqual(pdf.document.summary, previous.imageReport.summary);
+  for (const word of ["الشهر السابق","الشهر الماضي","الشهر اللي فات","مبيعات الشهر السابق"]) {
+    assert.deepEqual((await send(word)).imageReport.summary, previous.imageReport.summary);
+  }
+  await send("مبيعات الشهر");
+  assert.deepEqual((await send("١")).imageReport.summary, previous.imageReport.summary);
+  user.allowed_commands = [];
+  assert.match((await send("الشهر السابق")).text, /صلاحية/);
+});
+test("Tameer manager previous month excludes holding from image and Excel permissions",async()=>{
+  const {send,user,commands,click} = fixture(undefined,undefined,false,owner,{
+    createHash:()=>({update:()=>({digest:()=>"fee50bd6ef3fc7a0cbeb31a9f23167a05e82723c874ce2cb6980ce9265113d38"})}),
+  });
+  commands.push({branch_id:"holding",report_key:"sales_center",enabled:true,phrase:"sales_centerholding"});
+  user.allowed_commands.push("sales_centerholding");
+  const previous=await send("الشهر السابق");
+  assert.deepEqual(previous.imageReport.summary,["lastMonth","gr","sabaa"]);
+  const excel = await click(await select(send,previous,4),1);
+  assert.deepEqual(excel.document.formats,["excel"]);
+  assert.deepEqual(excel.document.summary,previous.imageReport.summary);
+  assert.ok(!excel.document.retryPermissions.includes("sales_centerholding"));
 });

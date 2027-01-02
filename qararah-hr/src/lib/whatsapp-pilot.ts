@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { createAdminClient } from "./supabase/admin";
 import { cancelBranchDialogue } from "./whatsapp-branch-dialogue-store";
 import { branchOptions, branchDetailRequest, isBranchDetailMenu } from "./whatsapp-branch-dialogue-policy";
@@ -34,7 +35,7 @@ type User = NonNullable<Parameters<typeof canRunCommand>[0]> & {
 };
 type Command = NonNullable<Parameters<typeof canRunCommand>[1]>;
 type Action = (typeof pilotOptions)[number][0];
-type Period = "month" | "week" | "branches";
+type Period = "month" | "lastMonth" | "week" | "branches";
 type Entry = { label: string; command: string; detail?: string };
 type ListSpec = { title: string; entries: Entry[] };
 type Trial = {
@@ -62,6 +63,9 @@ const aliases = new Map<string, Action>([
   ["الاسعار", "prices"],
   ["الاسبوع", "week"],
   ["الشهر", "month"],
+  ["الشهر اللي فات", "lastMonth"],
+  ["الشهر الماضي", "lastMonth"],
+  ["مبيعات الشهر السابق", "lastMonth"],
   ["الفروع", "branches"],
   ["المزيد", "more"],
   ["القائمه", "home"],
@@ -404,8 +408,13 @@ export async function handlePilot(
     return send("مرحبتين بيك يا " + user.name + " 👋\nاختار من قائمة قرارة أو ابعث اسم الصنف.",
       root, {}, "help", {}, { title: "قائمة قرارة", entries });
   }
-  if (action === "sales")
-    return send("📊 مبيعات الشهر · مبيعات الأسبوع · مقارنة الفروع", ["month", "week", "branches"]);
+  if (action === "sales") {
+    if (!access.has("sales_center")) return denied();
+    return send("📊 اختار تقرير المبيعات", ["month", "week", "lastMonth"], {}, "help", {}, {
+      title: "تقارير المبيعات",
+      entries: choices(["month", "week", "lastMonth", "branches"]),
+    });
+  }
   if (action === "finance")
     return send("💰 تحصيل الشهر · مديونيات الشهر · أرباح الشهر", ["receipts", "debts", "profit"]);
   if (action === "stock") {
@@ -548,6 +557,7 @@ export async function handlePilot(
     assertAccess();
     if (
       action === "month" ||
+      action === "lastMonth" ||
       action === "week" ||
       action === "branches" ||
       action === "pdf" ||
@@ -557,18 +567,25 @@ export async function handlePilot(
       const period = format ? trial.period : action;
       if (!period || period === "pdf" || period === "excel") return expired();
       if (!access.has("sales_center")) return denied();
-      const report = await periodReport(ids("sales_center"), period, today);
+      // The Tameer manager's previous-month rollup excludes FK, including downloads.
+      const excludeHolding = period === "lastMonth" && createHash("sha256").update(phone).digest("hex") ===
+        "fee50bd6ef3fc7a0cbeb31a9f23167a05e82723c874ce2cb6980ce9265113d38";
+      const salesIds = ids("sales_center").filter(id => !excludeHolding || id !== "holding");
+      if (!salesIds.length) return denied();
+      const report = await periodReport(salesIds, period, today);
       const retryPermissions = commands
         .filter(
           (c) =>
             c.report_key === "sales_center" &&
-            ids("sales_center").includes(c.branch_id) &&
+            salesIds.includes(c.branch_id) &&
             canRunCommand(user, c),
         )
         .map((c) => c.phrase);
+      const switchMonth = period === "lastMonth" ? "month" : "lastMonth";
+      const entries = choices([switchMonth, "reps", "branches", "download"]);
       return send(
         report.summary.join("\n\n"),
-        ["reps", "branches", "download"],
+        [switchMonth, "branches", "download"],
         { period },
         "sales_center",
         format
@@ -577,6 +594,7 @@ export async function handlePilot(
               retryCommand: retryPermissions[0],
             }
           : { imageReport: report },
+        { title: "اختار شن تبي", entries },
       );
     }
     if (action === "receipts" || action === "debts") {

@@ -254,6 +254,7 @@ export const pilotOptions = [
   ["finance", "💰 المالية", "المالية", "finance"],
   ["stock", "📦 المخزون", "بحث المخزون", "stock"],
   ["month", "📅 مبيعات الشهر", "مبيعات الشهر", "sales_center"],
+  ["lastMonth", "📆 الشهر السابق", "الشهر السابق", "sales_center"],
   ["week", "📅 مبيعات الأسبوع", "مبيعات الأسبوع", "sales_center"],
   ["branches", "🏢 مقارنة الفروع", "مقارنة الفروع", "sales_center"],
   ["receipts", "💵 تحصيل الشهر", "تحصيل الشهر", "customer_group_collections"],
