@@ -1,12 +1,14 @@
 type InvoiceType = "Sales" | "Purchase";
 type InvoiceLine = {
+  supplier_name?: string | null; supplier?: string | null;
   name: string; posting_date: string; currency: string;
   item_code: string; idx: number; rate: number | string | null; uom: string;
 };
 export type InvoicePrice = { rate: number; currency: string; unit: string; date: string };
 // null means no eligible invoice. A failed read must never look like no history or a zero price.
 type Price = InvoicePrice | null | "error";
-export type ItemPrices = { code: string; purchase: Price; sale: Price };
+type PurchaseSource = { date: string; supplier: string | null };
+export type ItemPrices = { code: string; purchase: Price; sale: Price; purchaseSource?: PurchaseSource };
 export const priceBatchSize = 60;
 
 export function priceRequest(params: URLSearchParams) {
@@ -22,6 +24,7 @@ export function priceRequest(params: URLSearchParams) {
 type RequestPage = (path: string, params: Record<string, string>) => Promise<{ data: InvoiceLine[] }>;
 
 export async function invoicePrices(company: string, to: string, codes: string[], request: RequestPage): Promise<ItemPrices[]> {
+  const sources = new Map<string, PurchaseSource>();
   async function latest(kind: InvoiceType) {
     const found = new Map<string, Price>(codes.map(code => [code, "error"]));
     let pending = codes;
@@ -32,6 +35,7 @@ export async function invoicePrices(company: string, to: string, codes: string[]
         const child = kind + " Invoice Item";
         const { data } = await request("/api/resource/" + kind + "%20Invoice", {
           fields: JSON.stringify(["name", "currency", "posting_date", "posting_time", "creation",
+            ...(kind === "Purchase" ? ["supplier_name", "supplier"] : []),
             "items.item_code", "items.rate", "items.uom", "items.idx"]),
           filters: JSON.stringify([["company", "=", company], ["docstatus", "=", 1], ["is_return", "=", 0],
             ["posting_date", "<=", to], [child, "stock_qty", ">", 0], [child, "item_code", "in", pending]]),
@@ -48,6 +52,11 @@ export async function invoicePrices(company: string, to: string, codes: string[]
             latestLines.set(line.item_code, line);
         }
         for (const [code, line] of latestLines) {
+          // Keep the invoice identity even if its rate or unit cannot be displayed.
+          if (kind === "Purchase") sources.set(code, {
+            date: line.posting_date,
+            supplier: line.supplier_name?.trim() || line.supplier?.trim() || null,
+          });
           const rate = Number(line.rate);
           found.set(code, line.rate != null && String(line.rate).trim() && Number.isFinite(rate) && line.currency && line.uom
             ? { rate, currency: line.currency, unit: line.uom, date: line.posting_date } : "error");
@@ -64,5 +73,5 @@ export async function invoicePrices(company: string, to: string, codes: string[]
     return found;
   }
   const [purchases, sales] = await Promise.all([latest("Purchase"), latest("Sales")]);
-  return codes.map(code => ({ code, purchase: purchases.get(code)!, sale: sales.get(code)! }));
+  return codes.map(code => ({ code, purchase: purchases.get(code)!, sale: sales.get(code)!, purchaseSource: sources.get(code) }));
 }

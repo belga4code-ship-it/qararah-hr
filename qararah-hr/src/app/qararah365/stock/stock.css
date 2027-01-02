@@ -70,3 +70,14 @@
   .stock-comparison .bi-table td > * { min-width: 0; }
   .stock-comparison .bi-table td:last-child { border-bottom: 0; }
 }
+.stock-page .bi-table td[data-label="المورّد"] bdi {
+  display: inline-block;
+  max-width: 15rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media screen and (min-width: 701px) {
+  .stock-comparison .bi-table :is(th, td) { white-space: normal; padding: 10px 8px; }
+  .stock-comparison .bi-table td { min-width: 104px; }
+  .stock-comparison .bi-table td:first-child { min-width: 145px; }
+}

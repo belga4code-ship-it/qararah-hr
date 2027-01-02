@@ -23,8 +23,9 @@ test("lookup is company scoped, uses posted non-returns through cutoff and prese
   });
   assert.deepEqual(result, [
     { code: "A", sale: { rate: 0, currency: "LYD", unit: "متر مربع", date: line.posting_date },
+      purchaseSource: { date: line.posting_date, supplier: null },
       purchase: { rate: 4.5, currency: "USD", unit: "Box", date: line.posting_date } },
-    { code: "B", sale: null, purchase: null },
+    { code: "B", sale: null, purchase: null, purchaseSource: undefined },
   ]);
 });
 
@@ -46,4 +47,23 @@ test("unusable invoice data cannot be confused with a real zero or no history", 
     const [row] = await invoicePrices("GR", to, ["A"], async () => ({ data: [{ ...line, ...bad }] }));
     assert.equal(row.sale, "error");
   }
+});
+
+test("purchase date and supplier belong to the latest purchase, independent of sales and missing rates", async () => {
+  const result = await invoicePrices("GR", to, ["A", "B", "C"], async (path, params) => {
+    const purchase = path.includes("Purchase");
+    const fields = JSON.parse(params.fields);
+    assert.equal(fields.includes("supplier_name"), purchase);
+    assert.equal(fields.includes("supplier"), purchase);
+    return { data: purchase ? [
+      { ...line, posting_date: "2026-10-01", supplier_name: "  الرخام  ", supplier: "S-1" },
+      { ...line, posting_date: "2026-09-30", name: "OLD", supplier_name: "قديم" },
+      { ...line, item_code: "B", supplier_name: " ", supplier: "S-2", rate: null },
+    ] : [line] };
+  });
+  assert.deepEqual(result[0].purchaseSource, { date: "2026-10-01", supplier: "الرخام" });
+  assert.equal(result[0].sale.date, line.posting_date);
+  assert.equal(result[1].purchase, "error");
+  assert.equal(result[1].purchaseSource.supplier, "S-2");
+  assert.equal(result[2].purchaseSource, undefined);
 });

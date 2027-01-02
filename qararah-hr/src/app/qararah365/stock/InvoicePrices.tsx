@@ -2,19 +2,27 @@ import { useEffect, useState } from "react";
 import { priceKey } from "@/lib/stock-review";
 import { priceBatchSize, type ItemPrices } from "@/lib/stock-invoice-prices";
 
-export const priceHeaders = ["سعر آخر شراء", "سعر آخر فاتورة بيع", "تاريخ آخر فاتورة بيع"];
+export const priceHeaders = ["سعر آخر شراء", "تاريخ آخر فاتورة شراء", "المورّد", "سعر آخر فاتورة بيع", "تاريخ آخر فاتورة بيع"];
 const rateFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
+
+function invoiceDate(date: string) {
+  return date.split("-").reverse().join("/");
+}
 
 function display(price: ItemPrices["sale"] | undefined, date = false) {
   if (price === undefined) return "جارٍ الجلب…";
   if (price === "error") return "تعذّر الجلب";
   if (!price) return "لا توجد فاتورة";
-  if (date) return price.date.split("-").reverse().join("/");
+  if (date) return invoiceDate(price.date);
   return rateFormat.format(price.rate) + " " + (price.currency === "LYD" ? "د.ل" : price.currency) + " / " + price.unit;
 }
 
 export function priceValues(prices?: ItemPrices) {
-  return [display(prices?.purchase), display(prices?.sale), display(prices?.sale, true)];
+  const source = prices?.purchaseSource;
+  const purchase = prices?.purchase;
+  const supplier = source?.supplier || (source || (purchase && purchase !== "error") ? "المورّد غير مسجّل" : display(purchase));
+  return [display(purchase), source ? invoiceDate(source.date) : display(purchase, true), supplier,
+    display(prices?.sale), display(prices?.sale, true)];
 }
 
 export function PriceCells({ prices }: { prices?: ItemPrices }) {
