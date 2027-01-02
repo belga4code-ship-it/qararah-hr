@@ -6,27 +6,34 @@ import styles from "./workspace-classes";
 
 export default function InvoicePreview() {
   const [branch, setBranch] = useState("sabaa");
-  const [data, setData] = useState<(ReturnType<typeof invoiceReminders> & { image: string | null }) | null>(null);
+  const [data, setData] = useState<
+    | (ReturnType<typeof invoiceReminders> & {
+        image: string | null;
+        recipient: { name: string; suffix: string } | null;
+      })
+    | null
+  >(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [index, setIndex] = useState(0);
   const [exact, setExact] = useState(true);
-  const tameerTest = branch === "tameer" && exact;
   const [sent, setSent] = useState(0);
   const sending = useRef(false);
   async function sendTest() {
-    if (!data?.image || !tameerTest || index !== 0 || busy || sending.current) return;
+    if (!data?.image || !data.recipient || data.invalid || busy || sending.current) return;
     sending.current = true;
     setBusy(true);
     setError("");
     try {
       const response = await fetch("/api/whatsapp-reports/admin", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Tameer-Test": "1" },
+        headers: { "Content-Type": "application/json", "X-Branch-Invoice-Test": "1" },
         body: JSON.stringify({
-          action: "tameer_invoice_test",
+          action: "branch_invoice_test",
           branch,
-          expected: data.managers[0],
+          index,
+          exactMilestones: exact,
+          expected: data.managers[index],
           requestId: crypto.randomUUID(),
         }),
       });
@@ -50,7 +57,12 @@ export default function InvoicePreview() {
       const response = await fetch("/api/whatsapp-reports/admin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "invoice_reminders_preview", branch, tameerTest, index: selected }),
+        body: JSON.stringify({
+          action: "invoice_reminders_preview",
+          branch,
+          exactMilestones: exact,
+          index: selected,
+        }),
       });
       const result = await response.json();
       if (response.ok) {
@@ -94,21 +106,19 @@ export default function InvoicePreview() {
             ))}
           </select>
         </label>
-        {branch === "tameer" && (
-          <label>
-            <input
-              type="checkbox"
-              checked={exact}
-              disabled={busy}
-              onChange={(e) => {
-                setExact(e.target.checked);
-                setData(null);
-                setError("");
-              }}
-            />
-            اختبار التعمير فقط · فواتير أكملت اليوم 15 أو 30 أو 45 يومًا بالضبط. الإرسال لأول رسالة فقط.
-          </label>
-        )}
+        <label>
+          <input
+            type="checkbox"
+            checked={exact}
+            disabled={busy}
+            onChange={(e) => {
+              setExact(e.target.checked);
+              setData(null);
+              setError("");
+            }}
+          />
+          عرض الفواتير التي أكملت اليوم 15 أو 30 أو 45 يومًا فقط
+        </label>
         <button className={styles.primaryButton} disabled={busy} onClick={() => preview()}>
           {busy ? "جارٍ جلب الفواتير…" : "معاينة تنبيهات اليوم"}
         </button>
@@ -120,7 +130,9 @@ export default function InvoicePreview() {
             </p>
             <p>المطلوب للتحصيل في حدود دين الزبون بالفرع، ويُوزّع على أقدم الفواتير المطابقة أولًا.</p>
             {data.unverified > 0 && (
-              <p className={styles.error}>استُبعدت {data.unverified} فاتورة لتعذّر التحقق من رصيد الزبون بعملة الفاتورة.</p>
+              <p className={styles.error}>
+                استُبعدت {data.unverified} فاتورة لتعذّر التحقق من رصيد الزبون بعملة الفاتورة.
+              </p>
             )}
             {data.invalid > 0 && (
               <p className={styles.error}>تعذّر التحقق من بيانات {data.invalid} فاتورة، فاستُبعدت من المعاينة.</p>
@@ -154,16 +166,24 @@ export default function InvoicePreview() {
                       .map((part, i) => (i % 2 ? <strong key={i}>{part.slice(1, -1)}</strong> : part))}
                   </pre>
                 </div>
-                {tameerTest && index === 0 && !data.invalid && (
+                {!data.invalid && (
                   <div>
-                    <p>كل ضغطة ترسل الصورة والتفاصيل أعلاه لمحمد فوزي فقط على واتساب.</p>
+                    {data.recipient ? (
+                      <p>
+                        كل ضغطة ترسل الرسالة رقم {index + 1} وصورتها إلى {data.recipient.name} فقط على واتساب.
+                      </p>
+                    ) : (
+                      <p role="alert">الإرسال غير متاح. تحقق من اتصال واتساب وتفعيل مدير الفرع ورقمه.</p>
+                    )}
                     <button
                       type="button"
                       className={styles.primaryButton}
-                      disabled={busy || !data.image}
+                      disabled={busy || !data.image || !data.recipient}
                       onClick={sendTest}
                     >
-                      {busy ? "جارٍ الإرسال…" : "إرسال اختبار بالصورة لمدير التعمير · 6075"}
+                      {busy
+                        ? "جارٍ الإرسال…"
+                        : `إرسال اختبار بالصورة لمدير ${data.branch}${data.recipient ? " · " + data.recipient.suffix : ""}`}
                     </button>
                     {sent > 0 && !error && (
                       <p role="status">أُرسل الاختبار عبر البوت. عدد الإرسالات من هذه المعاينة {sent}.</p>

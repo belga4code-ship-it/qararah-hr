@@ -52,7 +52,7 @@ export function invoiceReminders(
   branch: string,
   today: string,
   bills: OpenBill[],
-  tameerTest: boolean,
+  exactMilestones: boolean,
   balances: ReadonlyMap<string, ReadonlyMap<string, number>>,
 ) {
   const now = calendar(today);
@@ -79,7 +79,7 @@ export function invoiceReminders(
       continue;
     }
     const days = (now - posted) / 86400000;
-    if (tameerTest && ![15, 30, 45].includes(days)) continue;
+    if (exactMilestones && ![15, 30, 45].includes(days)) continue;
     if (days < 15 || days % 15 !== 0 || Math.round(value * 1000) <= 0) continue;
     const group = groups.get(bill.customer) ?? {
       name: clean(bill.customer_name || bill.customer),
@@ -119,7 +119,7 @@ export function invoiceReminders(
       ordered.push({ name: group.name, items, total: "\n📌 إجمالي دين الزبون بالفرع " + totals.join(" · ") });
   }
   ordered.sort((a, b) => b.items[0].days - a.items[0].days);
-  if (tameerTest) {
+  if (exactMilestones) {
     // Put a representative of each available age in the first test message.
     const sample = new Set<(typeof ordered)[number]>();
     for (const age of [45, 30, 15]) {
@@ -150,7 +150,7 @@ export function invoiceReminders(
     summaries.push({
       branch,
       today,
-      test: tameerTest,
+      test: exactMilestones,
       ...totals(page),
       rows: Array.from(rows, ([age, entries]) => ({ age, label: ageLabel(age), ...totals(entries) })),
     });

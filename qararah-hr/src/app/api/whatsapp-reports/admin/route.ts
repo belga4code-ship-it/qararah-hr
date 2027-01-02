@@ -46,12 +46,12 @@ export async function POST(request: Request) {
   const input = await request.json().catch(() => null);
   if (!input || typeof input !== "object") return Response.json({ error: "طلب غير صالح." }, { status: 400 });
   const db = createAdminClient();
-  if (input.action === "tameer_invoice_test") {
-    if (request.headers.get("x-tameer-test") !== "1" || typeof input.expected !== "string" || input.branch !== "tameer")
+  if (input.action === "branch_invoice_test") {
+    if (request.headers.get("x-branch-invoice-test") !== "1" || typeof input.branch !== "string")
       return Response.json({ error: "طلب غير صالح." }, { status: 400 });
     try {
-      const { testTameer } = await import("@/lib/tameer-invoice-test");
-      const error = await testTameer(input.expected, input.requestId);
+      const { sendInvoiceTest } = await import("@/lib/branch-invoice-test");
+      const error = await sendInvoiceTest(input);
       return error ? Response.json({ error }, { status: 409 }) : Response.json({ sent: true });
     } catch {
       return Response.json({ error: "تعذر تأكيد الإرسال. راجع السجل وواتساب قبل إعادة المحاولة." }, { status: 502 });
@@ -62,12 +62,14 @@ export async function POST(request: Request) {
       return Response.json({error:"قراءة ERPNext غير مفعلة."}, {status:403});
     try {
       const { previewInvoices } = await import("@/lib/preview-invoice-reminders");
-      const result = await previewInvoices(input.branch, input.tameerTest === true);
+      const result = await previewInvoices(input.branch, input.exactMilestones === true);
       if (!result) return Response.json({error:"اختر فرعًا من القائمة."},{status:400});
       const { invoiceImage } = await import("@/lib/invoice-summary-image");
       const index = Number.isInteger(input.index) && input.index >= 0 && input.index < result.summaries.length ? input.index : 0;
       const image = result.summaries[index] ? (await invoiceImage(result.summaries[index])).toString("base64") : null;
-      return Response.json({ ...result, image, index },{headers:{"Cache-Control":"private, no-store"}});
+      const { invoiceRecipient } = await import("@/lib/branch-invoice-test");
+      const recipient = image ? await invoiceRecipient(input.branch).catch(() => null) : null;
+      return Response.json({ ...result, image, index, recipient },{headers:{"Cache-Control":"private, no-store"}});
     } catch {
       return Response.json({error:"تعذرت قراءة الفواتير. راجع اتصال الفرع وصلاحيات القراءة."},{status:502});
     }

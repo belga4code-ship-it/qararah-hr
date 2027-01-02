@@ -9,14 +9,14 @@ import { customerSource } from "./whatsapp-customer-source";
 import { invoiceReminders, type OpenBill, reminderBranches } from "./invoice-reminders";
 import { serializeReport } from "./whatsapp-report-queue";
 
-export async function previewInvoices(id: unknown, tameerTest = false) {
+export async function previewInvoices(id: unknown, exactMilestones = false) {
   const branch = reminderBranches.find(([key]) => key === id);
-  if (!branch || (tameerTest && id !== "tameer")) return null;
+  if (!branch) return null;
   return serializeReport(async () => {
     const today = tripoliDate();
     const config = (await branchConnections()).find((c) => c.id === id);
     if (!config?.key || !config.secret || !config.company) throw Error("Missing credentials");
-    const rows = await customerSource(config, today).reminderBills(tameerTest);
+    const rows = await customerSource(config, today).reminderBills(exactMilestones);
     const bills: OpenBill[] = [];
     for (const r of rows) {
       if (!r.customer || !r.customer_group) throw Error("Unclassified customer");
@@ -57,7 +57,7 @@ export async function previewInvoices(id: unknown, tameerTest = false) {
       branch[1],
       today,
       bills.filter((b) => !excluded.has(b.customer)),
-      tameerTest,
+      exactMilestones,
       balances,
     );
   });

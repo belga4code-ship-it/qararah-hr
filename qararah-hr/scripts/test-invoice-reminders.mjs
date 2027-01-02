@@ -132,7 +132,7 @@ test("eight managers' slots, disabled by default, scoped manager only and no rep
   await sendInvoiceBatch();
   assert.deepEqual(sends, ["sabaa"]);
 });
-test("Tameer per-click test rechecks the registered manager, content and unique reservation", async t => {
+test("Branch per-click test rechecks the registered manager, content and unique reservation", async t => {
   const old = process.env;
   process.env = { ...old, WHATSAPP_ERP_READ_ONLY_CONFIRMED: "true" };
   t.after(() => { process.env = old; });
@@ -147,17 +147,18 @@ test("Tameer per-click test rechecks the registered manager, content and unique 
     },
     update() { return this; }, eq() { return {}; },
   }) };
-  const { testTameer } = load("tameer-invoice-test", {
+  const { sendInvoiceTest } = load("branch-invoice-test", {
     "node:crypto": { createHash: () => ({ update: () => ({
       digest: () => match ? "fee50bd6ef3fc7a0cbeb31a9f23167a05e82723c874ce2cb6980ce9265113d38" : "wrong",
     }) }) },
-    "./whatsapp-manager-plan": { plan: [["combined"], ["tameer"]], localPlan: () => ({ day }) },
+    "./whatsapp-manager-plan": { plan: [["combined"], ["tameer","التعمير","tameer"]], localPlan: () => ({ day }) },
     "@/lib/supabase/admin": { createAdminClient: () => db },
     "./whatsapp-manager-schedule": { destination: async (_, slot) => ({ phone: slot[0] }) },
     "./preview-invoice-reminders": { previewInvoices: async (id, exact) => ({ today: day, summaries:["sample"], managers: [exact ? id : "all", "other"] }) },
     "./invoice-summary-image":{invoiceImage:async summary => Buffer.from(summary)},
     "./whatsapp-qr-runtime": { sendManagerPreview: async (phone, text,image) => {assert.equal(image.toString(),"sample");sends.push([phone, text]);} },
   });
+  const testTameer = (expected,requestId) => sendInvoiceTest({branch:"tameer",index:0,exactMilestones:true,expected,requestId});
   assert.ok(await testTameer("tameer",click));
   match = true;
   assert.ok(await testTameer("changed",click));
@@ -290,4 +291,47 @@ test("allocate oldest first across ages and pages, never transfer balances betwe
    assert.deepEqual(none.managers,[]);
    assert.deepEqual(none.summaries,[]);
  }
+});
+test("each branch sends only the selected page to its verified manager and rechecks before sending",async t=>{
+  const old=process.env;
+  process.env={...old,WHATSAPP_ERP_READ_ONLY_CONFIRMED:"true"};
+  t.after(()=>{process.env=old});
+  const {plan}=load("whatsapp-manager-plan");
+  const scopes=["gr","sabaa","ain_zara","enbaak","wadi_al_rabee","gr","gr","tameer"];
+  const sent=[],logs=[];
+  let revoked=false;
+  const pins=Object.fromEntries([...readFileSync("src/lib/branch-invoice-test.ts","utf8").matchAll(/(\w+): "([a-f0-9]{64})"/g)].map(m=>[m[1],m[2]]));
+  assert.deepEqual(Object.keys(pins).sort(),[...new Set(scopes)].sort());
+  const db={from:()=>({
+    insert(row){logs.push(row);return this},select(){return this},single(){return {data:{id:1}}},
+    update(){return this},eq(){return {}},
+  })};
+  const {sendInvoiceTest,invoiceRecipient}=load("branch-invoice-test",{
+    "node:crypto":{createHash:()=>({update:phone=>({digest:()=>pins[phone]})})},
+    "./whatsapp-manager-plan":{plan,localPlan:()=>({day})},
+    "@/lib/supabase/admin":{createAdminClient:()=>db},
+    "./whatsapp-manager-schedule":{destination:async (_,slot)=>revoked?null:{name:slot[2],phone:slot[2]}},
+    "./preview-invoice-reminders":{previewInvoices:async (branch,exact)=>({
+      today:day,managers:["first",branch+"-"+exact],summaries:["first",branch]})},
+    "./invoice-summary-image":{invoiceImage:async s=>Buffer.from(s)},
+    "./whatsapp-qr-runtime":{sendManagerPreview:async (phone,text,img)=>sent.push([phone,text,img.toString()])},
+  });
+  const request=(branch,exact=true)=>({branch,index:1,exactMilestones:exact,expected:branch+"-"+exact,requestId:randomUUID()});
+  for(const [i,[branch]] of reminderBranches.entries()){
+    const exact=i%2===0;
+    assert.deepEqual(await invoiceRecipient(branch),{name:scopes[i],suffix:scopes[i].slice(-4)});
+    assert.equal(await sendInvoiceTest({...request(branch,exact),phone:"not-a-destination"}),null);
+    assert.deepEqual(sent[i],[scopes[i],"اختبار ببيانات حقيقية · عينة للمراجعة فقط\n"+branch+"-"+exact,branch]);
+    assert.equal(logs[i].branch_id,branch);
+    assert.equal(logs[i].sender,scopes[i]);
+  }
+  for(const id of ["combined","holding","unknown"]) assert.ok(await sendInvoiceTest(request(id)));
+  assert.ok(await sendInvoiceTest({...request("gr"),index:2}));
+  assert.ok(await sendInvoiceTest({...request("gr"),expected:"sabaa-true"}));
+  assert.equal(logs.length,8);
+  const original=db.from;
+  db.from=()=>{revoked=true;return original()};
+  assert.ok(await sendInvoiceTest(request("gr")));
+  assert.equal(sent.length,8);
+  assert.equal(await invoiceRecipient("gr"),null);
 });
