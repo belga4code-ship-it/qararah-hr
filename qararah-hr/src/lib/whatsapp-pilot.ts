@@ -279,7 +279,7 @@ export async function handlePilot(
     const options: { id: string; text: string }[] = buttons.flatMap((name) => {
       const item = pilotOptions.find(([id]) => id === name);
       return item && allowed(item[3]) && (name !== "movement" || allowed("movement"))
-        ? [{ id: "qararah.pilot." + name, text: item[1] }]
+        ? [{ id: "qararah.pilot." + name, text: name === "month" && trial.period === "lastMonth" ? "📅 الشهر الحالي" : item[1] }]
         : [];
     });
     if (trial.products && !trial.selected) {
@@ -293,7 +293,7 @@ export async function handlePilot(
       );
     } else if (trial.selected || trial.period || trial.card) {
       for (const item of options)
-        if (/\.(movement|warehouses|prices|balance|download|details|cardPdf|pdf|excel)$/.test(item.id))
+        if (/\.(movement|warehouses|prices|balance|salesMore|salesBack|download|details|cardPdf|pdf|excel)$/.test(item.id))
           item.id += "." + nonce;
     }
     if (!options.length) options.push({ id: "qararah.pilot.home", text: "🏠 الرئيسية" });
@@ -349,6 +349,9 @@ export async function handlePilot(
       ...(save ? { listMenu, quickMenu: { body: "اختار شن تبي", buttons: options }, ...payload } : {}),
     };
   }
+  const reportButtons = (period: Period): Action[] => [
+    period === "lastMonth" ? "month" : "lastMonth", "branches", "salesMore",
+  ];
   function choices(names: Action[]): Entry[] {
     return names.flatMap((key) => {
       const option = pilotOptions.find((item) => item[0] === key);
@@ -410,10 +413,7 @@ export async function handlePilot(
   }
   if (action === "sales") {
     if (!access.has("sales_center")) return denied();
-    return send("📊 اختار تقرير المبيعات", ["month", "week", "lastMonth"], {}, "help", {}, {
-      title: "تقارير المبيعات",
-      entries: choices(["month", "week", "lastMonth", "branches"]),
-    });
+    return send("📊 اختار تقرير المبيعات", ["month", "week", "lastMonth"]);
   }
   if (action === "finance")
     return send("💰 تحصيل الشهر · مديونيات الشهر · أرباح الشهر", ["receipts", "debts", "profit"]);
@@ -450,6 +450,8 @@ export async function handlePilot(
           "prices",
           "balance",
           "warehouses",
+          "salesMore",
+          "salesBack",
           "download",
           "pdf",
           "excel",
@@ -546,6 +548,13 @@ export async function handlePilot(
             : offset;
       return results(trial.products ?? [], page, trial.warning);
     }
+    if (action === "salesMore" || action === "salesBack") {
+      if (!trial.period) return expired();
+      if (!access.has("sales_center")) return denied();
+      return action === "salesMore"
+        ? send("خيارات إضافية للتقرير", ["reps", "download", "salesBack"], { period: trial.period })
+        : send("خيارات تقرير الفروع", reportButtons(trial.period), { period: trial.period });
+    }
     if (action === "download") {
       if (!trial.period) return expired();
       return send(
@@ -581,11 +590,9 @@ export async function handlePilot(
             canRunCommand(user, c),
         )
         .map((c) => c.phrase);
-      const switchMonth = period === "lastMonth" ? "month" : "lastMonth";
-      const entries = choices([switchMonth, "reps", "branches", "download"]);
       return send(
         report.summary.join("\n\n"),
-        [switchMonth, "branches", "download"],
+        reportButtons(period),
         { period },
         "sales_center",
         format
@@ -594,7 +601,6 @@ export async function handlePilot(
               retryCommand: retryPermissions[0],
             }
           : { imageReport: report },
-        { title: "اختار شن تبي", entries },
       );
     }
     if (action === "receipts" || action === "debts") {

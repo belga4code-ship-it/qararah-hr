@@ -191,7 +191,7 @@ test("sales menu, weekly PDF and separate currencies for receipts and debt", asy
   );
   const weekly = await click(await click(home, 0), 1);
   assert.match(weekly.text, /week/);
-  const download = await click(weekly, 2);
+  const download = await click(await click(weekly, 2), 1);
   assert.deepEqual((await click(download, 0)).document.formats, ["pdf"]);
   const finance = await click(home, 1);
   const receipts = await click(finance, 0);
@@ -645,23 +645,35 @@ test("first menu option 3 opens authorized debt branches by number and by tap", 
 test("previous month in sales and report menus, aliases, downloads and revoked access", async () => {
   const { send, user, click } = fixture();
   const menu = await send("قسم المبيعات");
-  assert.match(rows(menu)[2].title, /الشهر السابق/);
-  const month = await select(send, menu, 1);
-  assert.match(rows(month)[0].title, /الشهر السابق/);
-  assert.match(rows(month)[1].title, /المندوبين/);
-  assert.match(rows(month)[2].title, /مقارنة الفروع/);
-  assert.match(rows(month)[3].title, /تحميل/);
-  const previous = await select(send, month, 1);
+  const labels = (message) => {
+    assert.equal(message.listMenu, undefined);
+    assert.doesNotMatch(message.text, /\*1\*/);
+    return message.quickMenu.buttons.map(b => b.text);
+  };
+  assert.match(labels(menu)[2], /الشهر السابق/);
+  const month = await click(menu, 0);
+  assert.deepEqual(labels(month), ["📆 الشهر السابق", "🏢 مقارنة الفروع", "📋 المزيد"]);
+  const previous = await click(month, 0);
   assert.deepEqual(previous.imageReport.summary, ["lastMonth", "gr", "sabaa"]);
-  assert.match(rows(previous)[0].title, /مبيعات الشهر/);
-  const download = await select(send, previous, 4);
+  assert.deepEqual(labels(previous), ["📅 الشهر الحالي", "🏢 مقارنة الفروع", "📋 المزيد"]);
+  assert.match((await click(month, 2)).text, /انتهت/);
+  const more = await click(previous, 2);
+  assert.deepEqual(labels(more), ["🏆 المندوبين", "📥 تحميل", "🔙 رجوع"]);
+  assert.equal(owner.ownerButtonCommand(more.quickMenu.buttons[0].id, phone), "المندوبين");
+  const back = await click(more, 2);
+  assert.equal(back.imageReport, undefined);
+  assert.deepEqual(labels(back), labels(previous));
+  const download = await click(await click(back, 2), 1);
   const pdf = await click(download, 0);
   assert.deepEqual(pdf.document.summary, previous.imageReport.summary);
   for (const word of ["الشهر السابق","الشهر الماضي","الشهر اللي فات","مبيعات الشهر السابق"]) {
     assert.deepEqual((await send(word)).imageReport.summary, previous.imageReport.summary);
   }
-  await send("مبيعات الشهر");
-  assert.deepEqual((await send("١")).imageReport.summary, previous.imageReport.summary);
+  assert.equal((await click(previous, 0)).imageReport.summary[0], "month");
+  assert.equal((await click(month, 1)).imageReport.summary[0], "branches");
+  user.allowed_commands = user.allowed_commands.filter(k => !k.startsWith("reps_center"));
+  const restricted = await click(await send("مبيعات الشهر"), 2);
+  assert.deepEqual(labels(restricted), ["📥 تحميل", "🔙 رجوع"]);
   user.allowed_commands = [];
   assert.match((await send("الشهر السابق")).text, /صلاحية/);
 });
@@ -673,7 +685,7 @@ test("Tameer manager previous month excludes holding from image and Excel permis
   user.allowed_commands.push("sales_centerholding");
   const previous=await send("الشهر السابق");
   assert.deepEqual(previous.imageReport.summary,["lastMonth","gr","sabaa"]);
-  const excel = await click(await select(send,previous,4),1);
+  const excel = await click(await click(await click(previous,2),1),1);
   assert.deepEqual(excel.document.formats,["excel"]);
   assert.deepEqual(excel.document.summary,previous.imageReport.summary);
   assert.ok(!excel.document.retryPermissions.includes("sales_centerholding"));
