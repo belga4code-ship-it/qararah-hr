@@ -89,10 +89,15 @@ function companyNames(main: ErpConnection): Promise<string[]> {
     url.searchParams.set("filters", JSON.stringify([["name", "like", "مصنع قرارة مصرات%"]]));
     const response = await fetch(url, { headers: { Authorization: `token ${main.key}:${main.secret}` },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(4000) });
-    if (!response.ok) return [];
+    if (!response.ok) throw new Error("Factory directory unavailable");
     const { data } = await response.json();
     return data.map((row: { name: string }) => row.name).filter((name: unknown) => typeof name === "string");
-  })().catch(() => []);
+  })().catch(() => {
+    // Keep parallel lookups coalesced, but don't mask recovery for five minutes
+    // when DNS or ERP was unavailable while resolving factory name variants.
+    if (directory?.names === names) directory.expires = Date.now() + 5000;
+    return [];
+  });
   directory = { server, expires: Date.now() + 300000, names };
   return names;
 }

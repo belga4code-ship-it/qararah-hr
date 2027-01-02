@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 
-function load(file, mocks, env, fetch) {
+function load(file, mocks, env, fetch, clock = Date) {
   const code = ts.transpileModule(readFileSync("src/lib/" + file + ".ts", "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const exports = {};
-  new Function("exports", "require", "process", "fetch", code)(
+  new Function("exports", "require", "process", "fetch", "Date", code)(
     exports,
     (key) => {
       if (key === "server-only") return {};
@@ -17,9 +17,30 @@ function load(file, mocks, env, fetch) {
     },
     { env },
     fetch,
+    clock,
   );
   return exports;
 }
+
+test("factory lookup recovers after DNS failure without a five minute negative cache", async () => {
+  let now = 1000, calls = 0;
+  const sales = load("erpnext-sales", { "./erpnext-connection-store": {} }, {
+    ERPNEXT_MAIN_API_KEY: "test", ERPNEXT_MAIN_API_SECRET: "test",
+  }, async () => {
+    if (++calls === 1) throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } });
+    return Response.json({ data: [{ name: "مصنع قرارة مصراتة" }] });
+  }, { now: () => now });
+  const name = async () => (await sales.branchConnections()).find((c) => c.id === "misrata_cut").company;
+  assert.equal(await name(), "مصنع قرارة مصراته");
+  now += 4000;
+  await name();
+  assert.equal(calls, 1);
+  now += 1500;
+  assert.deepEqual(await Promise.all([name(), name()]), ["مصنع قرارة مصراتة", "مصنع قرارة مصراتة"]);
+  now += 60000;
+  await name();
+  assert.equal(calls, 2);
+});
 
 for (const saved of [false, true]) {
   test(

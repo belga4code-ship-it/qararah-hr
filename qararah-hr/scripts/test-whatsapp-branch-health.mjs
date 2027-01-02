@@ -12,7 +12,7 @@ const env = {
   WHATSAPP_QR_ALLOWED: "true",
   WHATSAPP_ERP_READ_ONLY_CONFIRMED: "true",
 };
-function load(name, mocks = {}, now = 0) {
+function load(name, mocks = {}, now = 0, warn = () => {}) {
   const out = {};
   const source = readFileSync("src/lib/whatsapp-branch-" + name + ".ts", "utf8");
   const js = ts.transpileModule(source, {
@@ -23,7 +23,9 @@ function load(name, mocks = {}, now = 0) {
     "./whatsapp-branch-dialogue-policy": branches,
     ...mocks,
   };
-  new Function("require", "exports", "process", "Date", js)((key) => mods[key], out, { env }, now || Date);
+  new Function("require", "exports", "process", "Date", "console", js)(
+    (key) => mods[key], out, { env }, now || Date, { ...console, warn },
+  );
   return out;
 }
 const config = {
@@ -70,10 +72,72 @@ test("full check separates empty transactions, missing report access and transpo
   const text = healthText(rows, "full", true);
   assert.match(text, /لا توجد حركة/);
   assert.match(text, /2026-01-10/);
-  assert.match(text, /رفض المصادقة/);
+  assert.match(text, /رفض صلاحية قراءة API \(HTTP 403\)/);
   assert.doesNotMatch(text, /hidden/);
-  assert.doesNotMatch(healthText(rows, "full", false), /المصادقة/);
+  assert.doesNotMatch(healthText(rows, "full", false), /صلاحية قراءة API|HTTP 403/);
   assert.equal(calls.length, 9);
+});
+test("quick checks diagnose fetch causes and ERP status codes without disclosing request data", async () => {
+  const network = (code) => Object.assign(new Error("hidden endpoint"), { code });
+  const wrapped = (cause) => new TypeError("fetch failed", { cause });
+  const cyclic = new Error("hidden");
+  cyclic.cause = cyclic;
+  for (const [error, expected] of [
+    [wrapped(network("ENOTFOUND")), /فشل DNS.*ENOTFOUND/],
+    [wrapped(wrapped(network("EAI_AGAIN"))), /DNS مؤقت/],
+    [wrapped(new AggregateError([new Error("hidden"), network("ECONNREFUSED")])), /رفض الخادم الاتصال/],
+    [wrapped(network("ECONNRESET")), /انقطع الاتصال/],
+    [wrapped(network("UND_ERR_CONNECT_TIMEOUT")), /مهلة/],
+    [network("ETIMEDOUT"), /مهلة/],
+    [wrapped(network("UNABLE_TO_VERIFY_LEAF_SIGNATURE")), /SSL/],
+    [wrapped(network("ERR_TLS_CERT_ALTNAME_INVALID")), /SSL/],
+    [wrapped(network("CERT_HAS_EXPIRED")), /SSL/],
+    [wrapped(new Error("unexpected redirect")), /إعادة توجيه/],
+    [new Error("تعذر قراءة ERPNext (HTTP 401)."), /رفض المصادقة.*401/],
+    [new Error("HTTP 403 hidden"), /رفض صلاحية.*403/],
+    [new Error("HTTP 429"), /طلبات كثيرة.*429/],
+    [new Error("HTTP 503"), /خدمة ERPNext غير متاحة.*503/],
+    [new Error("HTTP 504"), /مهلة.*504/],
+    [new Error("HTTP 500"), /خطأ في خدمة ERPNext.*500/],
+    [new SyntaxError("hidden HTTP 403"), /استجابة ERPNext غير صالحة/],
+    [wrapped(cyclic), /تعذر الاتصال/],
+  ]) {
+    const { checkBranches, healthText } = fixture(async () => { throw error; });
+    const rows = await checkBranches(scope, "quick", today);
+    assert.equal(rows[0].ok, false);
+    assert.match(rows[0].issue, expected);
+    assert.match(healthText(rows, "quick", true), expected);
+    assert.doesNotMatch(healthText(rows, "quick", true), /hidden|test\.invalid/);
+    assert.doesNotMatch(healthText(rows, "quick", false), expected);
+  }
+});
+test("fast failures display milliseconds while unchecked branches show no latency", async () => {
+  const { checkBranches, healthText } = fixture(async () => ({}));
+  const [row] = await checkBranches(scope, "quick", today);
+  assert.match(row.issue, /استجابة ERPNext غير صالحة/);
+  const format = (ms, ok = false) => healthText([{ ...row, ms, ok }], "quick", true);
+  assert.match(format(0), /أقل من مللي ثانية/);
+  assert.match(format(7), /7 مللي ثانية/);
+  assert.match(format(600), /0\.6 ث/);
+  assert.doesNotMatch(format(0, null), /مللي ثانية|0\.0 ث/);
+});
+test("report DNS failures are visible in safe logs and admin guidance, with company status preserved", async () => {
+  const warnings = [];
+  const { checkBranches, healthText } = load("health", {
+    "./erpnext-sales": { branchConnections: async () => [config] },
+    "./erpnext-stock": { stockRequest: async (_, path) => {
+      if (path.includes("Company")) return { data: { name: config.company } };
+      throw new TypeError("hidden", { cause: { code: "ENOTFOUND", hostname: "test.invalid" } });
+    } },
+  }, 0, (...args) => warnings.push(args.join(" ")));
+  const rows = await checkBranches(new Map([["gr", new Set(["stock"])]]), "full", today);
+  assert.equal(rows[0].ok, true);
+  assert.equal(rows[0].checks[0].ok, false);
+  assert.match(healthText(rows, "full", true), /تفويض DNS/);
+  assert.doesNotMatch(healthText(rows, "full", false), /DNS|ENOTFOUND|النطاق/);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /"branch":"gr".*ENOTFOUND/);
+  assert.doesNotMatch(warnings[0], /hidden|test\.invalid|demo/);
 });
 test("quick checks company identity, activity uses only authorized queries, missing config stays unknown", async () => {
   const calls = [];

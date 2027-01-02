@@ -128,7 +128,8 @@ test("customer-group commands use month by default, year when supplied, and exis
   assert.equal(canRunCommand(owner, resolveReportCommand(owner, "9 السبعة 2026", commands)), true);
   assert.equal(isNumericReportCommand("9 السبعة 2026"), true);
   assert.equal(isNumericReportCommand("9-2026"), true);
-  assert.match(helpMenu(manager, commands), /8 2026/);
+  const currentYear = new Intl.DateTimeFormat("en", { timeZone: "Africa/Tripoli", year: "numeric" }).format();
+  assert.ok(helpMenu(manager, commands).includes(`8 ${currentYear}`));
   assert.doesNotMatch(helpMenu(manager, commands), /انباك/);
   assert.deepEqual(customerGroupPeriod("2026-12-20", null), { from: "2026-12-01", to: "2026-12-20" });
   assert.deepEqual(customerGroupPeriod("2026-12-20", 2026), { from: "2026-01-01", to: "2026-12-20" });
